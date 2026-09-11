@@ -2,6 +2,16 @@ theory MCP_Fixture_A
   imports "MCP-Tools.MCP_Tools"
 begin
 
+ML \<open>datatype fixture_kind = Fixture_Left | Fixture_Right\<close>
+
+mcp_codec fixture_kind = \<open>
+  {schema = MCP_Codec.String,
+   decode = fn (_: Proof.context) => fn (_: string list) => fn
+      MCP_Codec.V_String "left" => Fixture_Left
+    | MCP_Codec.V_String "right" => Fixture_Right
+    | _ => error "expected left or right"}
+\<close>
+
 setup \<open>MCP_Context_Locator.register \<^binding>\<open>fixture\<close>
   (fn root => fn target =>
     if target = "self" then (target, Proof_Context.init_global root)

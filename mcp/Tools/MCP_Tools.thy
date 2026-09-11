@@ -1,6 +1,6 @@
 theory MCP_Tools
   imports Pure
-  keywords "mcp_tool" "mcp_test" :: thy_decl
+  keywords "mcp_codec" "mcp_tool" "mcp_test" :: thy_decl
     and "print_mcp_tools" :: diag
     and "description" "params" "format" "run" "capture"
 begin
@@ -42,6 +42,7 @@ sig
   type value
   val space_of: Context.generic -> Name_Space.T
   val declare: binding -> value -> local_theory -> string * local_theory
+  val declare_global: binding -> value -> theory -> string * theory
   val check: Proof.context -> xstring * Position.T -> string
   val get: Context.generic -> string -> value
   val defined: Context.generic -> string -> bool
@@ -98,6 +99,10 @@ fun declare binding x lthy =
     val _ = notify_changed ();
   in (name, lthy') end;
 
+fun declare_global binding x thy =
+  let val (name, context') = new_entry binding x (Context.Theory thy)
+  in (notify_changed (); (name, Context.the_theory context')) end;
+
 fun check ctxt arg =
   #1 (Name_Space.check (Context.Proof ctxt) (table_of (Context.Proof ctxt)) arg);
 
@@ -145,6 +150,65 @@ end;
 \<close>
 
 section \<open>MCP tool registry\<close>
+
+ML \<open>
+signature MCP_CODEC =
+sig
+  datatype schema =
+    String | Bool | Integer | Array of schema |
+    Object of {name: string, schema: schema, description: string, required: bool} list
+  datatype value =
+    V_String of string | V_Bool of bool | V_Integer of int |
+    V_Array of value list | V_Object of (string * value) list
+  type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a}
+  val string: string T
+  val bool: bool T
+  val integer: int T
+  val list: 'a T -> 'a list T
+  val decode: 'a T -> Proof.context -> value -> 'a
+  type entry = {schema: schema, ml_name: string}
+  val declare: binding -> string -> 'a T -> local_theory -> string * local_theory
+  val declare_global: binding -> string -> 'a T -> theory -> string * theory
+  val check: Proof.context -> xstring * Position.T -> string
+  val get: Context.generic -> string -> entry
+end;
+
+structure MCP_Codec: MCP_CODEC =
+struct
+datatype schema =
+  String | Bool | Integer | Array of schema |
+  Object of {name: string, schema: schema, description: string, required: bool} list;
+datatype value =
+  V_String of string | V_Bool of bool | V_Integer of int |
+  V_Array of value list | V_Object of (string * value) list;
+type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a};
+
+fun path [] = "argument"
+  | path xs = "argument " ^ quote (space_implode "." (rev xs));
+fun expected what p = error (path p ^ " must be " ^ what);
+val string = {schema = String, decode = fn _ => fn p => fn V_String x => x | _ => expected "a string" p};
+val bool = {schema = Bool, decode = fn _ => fn p => fn V_Bool x => x | _ => expected "a boolean" p};
+val integer =
+  {schema = Integer,
+   decode = fn _ => fn p => fn V_Integer x => x | _ => expected "an integer" p};
+fun list (codec: 'a T) : 'a list T =
+  {schema = Array (#schema codec),
+   decode = fn ctxt => fn p => fn V_Array xs =>
+      map_index (fn (i, x) => #decode codec ctxt (string_of_int i :: p) x) xs
+    | _ => expected "an array" p};
+fun decode (codec: 'a T) ctxt value = #decode codec ctxt [] value;
+
+type entry = {schema: schema, ml_name: string};
+structure Registry =
+  MCP_Registry(val kind = "mcp_codec" val changed = "MCP.tools_changed" type value = entry);
+fun declare binding ml_name (codec: 'a T) lthy =
+  Registry.declare binding {schema = #schema codec, ml_name = ml_name} lthy;
+fun declare_global binding ml_name (codec: 'a T) thy =
+  Registry.declare_global binding {schema = #schema codec, ml_name = ml_name} thy;
+val check = Registry.check;
+val get = Registry.get;
+end;
+\<close>
 
 ML \<open>
 signature MCP_TOOL =
@@ -1018,6 +1082,26 @@ rather than a silent default.
 
 ML \<open>
 local
+
+fun codec_cmd ((name, range), source) thy =
+  let
+    val ml_name = ML_Context.struct_name (Proof_Context.init_global thy) ^ "." ^ name;
+    val tail =
+      ") in Theory.setup_result (fn thy => let val (_, thy') = MCP_Codec.declare_global " ^
+      ML_Syntax.atomic (ML_Syntax.make_binding (name, #1 range)) ^ " " ^
+      ML_Syntax.print_string ml_name ^ " codec thy in (codec, thy') end) end";
+  in
+    ML_Context.expression (Input.pos_of source)
+      (ML_Lex.read "val " @ ML_Lex.read_range range name @
+       ML_Lex.read " = let val codec = (" @ ML_Lex.read_source source @ ML_Lex.read tail)
+    |> Context.theory_map
+    |> (fn f => f thy)
+  end;
+
+val _ =
+  Outer_Syntax.command \<^command_keyword>\<open>mcp_codec\<close>
+    "declare a named monomorphic MCP JSON codec"
+    (Parse.name_range -- (Parse.$$$ "=" |-- Parse.ML_source) >> (Toplevel.theory o codec_cmd));
 
 (* clauses: parenthesized keyword blocks, any order, at most once *)
 
