@@ -312,9 +312,11 @@ val group = Future.new_group NONE;
   MCP_Protocol.tools_body (Proof_Context.init_global root));
 val root_reply = MCP_Bridge.invoke root "check_context" group (XML.Encode.option XML.Encode.string NONE);
 \<^assert> (#1 (XML.Decode.pair XML.Decode.string XML.Decode.self root_reply) = "ok");
+val string_value = XML.Encode.variant
+  [fn MCP_Codec.V_Null => ([], []), fn MCP_Codec.V_String s => ([], XML.Encode.string s)];
 val run_payload = XML.Encode.pair XML.Encode.string
-  (XML.Encode.pair XML.Encode.string (XML.Encode.list (XML.Encode.pair XML.Encode.string XML.Encode.string)))
-  ("root", ("MCP_Tools.shout", [("input", "bridge")]));
+  (XML.Encode.pair XML.Encode.string (XML.Encode.list (XML.Encode.pair XML.Encode.string string_value)))
+  ("root", ("MCP_Tools.shout", [("input", MCP_Codec.V_String "bridge")]));
 val run_reply = MCP_Bridge.invoke root "run_tool" group run_payload;
 \<^assert> (XML.Decode.pair XML.Decode.string XML.Decode.string run_reply = ("ok", "BRIDGE"));
 \<close>
@@ -363,9 +365,11 @@ end;
 val root = \<^theory>;
 val listing = MCP_Protocol.tools_body (Proof_Context.init_global root);
 \<^assert> (MCP_Bridge_Base.tools (Future.new_group NONE) root (XML.Encode.string "invalid-target") = listing);
+val string_value = XML.Encode.variant
+  [fn MCP_Codec.V_Null => ([], []), fn MCP_Codec.V_String s => ([], XML.Encode.string s)];
 val bad_call = XML.Encode.pair XML.Encode.string
-  (XML.Encode.pair XML.Encode.string (XML.Encode.list (XML.Encode.pair XML.Encode.string XML.Encode.string)))
-  ("ignored-legacy-root", ("MCP_Tools.shout", [("context", "invalid-target")]));
+  (XML.Encode.pair XML.Encode.string (XML.Encode.list (XML.Encode.pair XML.Encode.string string_value)))
+  ("ignored-legacy-root", ("MCP_Tools.shout", [("context", MCP_Codec.V_String "invalid-target")]));
 \<^assert> (#1 (XML.Decode.pair XML.Decode.string XML.Decode.self
   (MCP_Bridge_Base.run_tool (Future.new_group NONE) root bad_call)) = "error");
 \<close>

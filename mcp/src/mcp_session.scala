@@ -30,26 +30,34 @@ trait MCP_Backend {
   /* ML creates and canonicalizes context locators; Scala stores them as
      opaque strings. root_context obtains the locator selected by the
      connection's registry-root theory. */
-  def root_context(ctx: Tool_Context): MCP_Session.Result
+  def root_context(): MCP_Session.Result
+  def root_context_cancellable(
+    cancellation: McpApplication.Cancellation): MCP_Session.Result = root_context()
   /* Rows carry full internal names, form tags and declared params relative to
      the startup root catalogue. Exposed client names remain a Scala concern. */
-  def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply
-  def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+  def ml_tools(context: String): MCP_Session.Tools_Reply
+  def ml_tools_cancellable(context: String,
+    cancellation: McpApplication.Cancellation): MCP_Session.Tools_Reply =
+    ml_tools(context)
+  def ml_run(name: String, args: JSON.Object.T,
     context: String): MCP_Session.Result
+  def ml_run_cancellable(name: String, args: JSON.Object.T,
+    context: String,
+    cancellation: McpApplication.Cancellation): MCP_Session.Result =
+    ml_run(name, args, context)
   /* Validate and canonicalize a candidate locator without committing it. */
-  def check_context(ctx: Tool_Context, context: String): MCP_Session.Result
+  def check_context(context: String): MCP_Session.Result
+  def check_context_cancellable(context: String,
+    cancellation: McpApplication.Cancellation): MCP_Session.Result =
+    check_context(context)
   /* Declaration events trigger tools/list_changed notifications. */
   def set_changed_handler(handler: String => Unit): Unit = ()
+  def load_theory(name: String, master_dir: String): MCP_Session.Result
   def unload_theory(name: String): MCP_Session.Result
-  /* One question -- is this theory, as it now stands on disk, verified? --
-     so one tool. load_theory was a second name for this same body. */
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result
+  def check_theory(name: String, master_dir: String): MCP_Session.Result
   def list_sessions_info(): MCP_Session.Result
   def list_theories_info(session: String): MCP_Session.Result
-  /* grep: substring match over theory source text. */
   def search_sources(pattern: String): MCP_Session.Result
-  /* find: locate theories by name pattern. */
-  def find_theories(pattern: String): MCP_Session.Result
   /* doc_list (plans/doc_list, wave 5, spec "documentation for the agent"):
      the Doc.contents() catalog joined to doc sessions, computed once at
      startup (Doc_Catalog.make). */
@@ -660,34 +668,50 @@ class MCP_Session private(
      the client-edge recoding step. Operation codecs therefore manipulate XML
      values and never recode an already assembled YXML string. */
 
-  def root_context(ctx: Tool_Context): MCP_Session.Result =
-    bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
+  def root_context(): MCP_Session.Result =
+    root_context_cancellable(McpApplication.Cancellation.Never)
 
-  private def root_context_value(ctx: Tool_Context): String =
-    root_context(ctx) match {
+  override def root_context_cancellable(
+      cancellation: McpApplication.Cancellation): MCP_Session.Result =
+    bridge_result(bridge.call(McpBridgeOperations.checkContext(None), cancellation))
+
+  private def root_context_value(cancellation: McpApplication.Cancellation): String =
+    root_context_cancellable(cancellation) match {
       case MCP_Session.Ok(context) => context
       case MCP_Session.Error(message) => error(message)
     }
 
-  def ml_tools(ctx: Tool_Context): MCP_Session.Tools_Reply =
-    ml_tools(ctx, root_context_value(ctx))
+  def ml_tools(): MCP_Session.Tools_Reply =
+    ml_tools(root_context_value(McpApplication.Cancellation.Never))
 
-  def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply =
-    bridge_value(bridge.call(McpBridgeOperations.tools(context), ctx.cancellation))
+  def ml_tools(context: String): MCP_Session.Tools_Reply =
+    ml_tools_cancellable(context, McpApplication.Cancellation.Never)
 
-  def ml_run(ctx: Tool_Context, name: String,
-      args: List[(String, String)]): MCP_Session.Result =
-    ml_run(ctx, name, args, root_context_value(ctx))
+  override def ml_tools_cancellable(context: String,
+      cancellation: McpApplication.Cancellation): MCP_Session.Tools_Reply =
+    bridge_value(bridge.call(McpBridgeOperations.tools(context), cancellation))
 
-  def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+  def ml_run(name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =
+    ml_run_cancellable(name, args, context, McpApplication.Cancellation.Never)
+
+  def ml_run(name: String, args: JSON.Object.T): MCP_Session.Result =
+    ml_run(name, args, root_context_value(McpApplication.Cancellation.Never))
+
+  override def ml_run_cancellable(name: String, args: JSON.Object.T,
+      context: String,
+      cancellation: McpApplication.Cancellation): MCP_Session.Result =
     bridge_result(bridge.call(
-      McpBridgeOperations.runTool(context, name, args), ctx.cancellation))
+      McpBridgeOperations.runTool(context, name, args), cancellation))
 
   /* Validate and canonicalize an opaque context locator in ML. */
-  def check_context(ctx: Tool_Context, context: String): MCP_Session.Result =
+  def check_context(context: String): MCP_Session.Result =
+    check_context_cancellable(context, McpApplication.Cancellation.Never)
+
+  override def check_context_cancellable(context: String,
+      cancellation: McpApplication.Cancellation): MCP_Session.Result =
     bridge_result(bridge.call(
-      McpBridgeOperations.checkContext(Some(context)), ctx.cancellation))
+      McpBridgeOperations.checkContext(Some(context)), cancellation))
 
   private def image_theory(name: String): Option[String] = {
     val resources = session.resources
@@ -759,61 +783,15 @@ class MCP_Session private(
       "line " + line + " (" + kind + "): " + XML.content(List(tree))
     })
 
-  /* The verification verdict is NOT Use_Theories_Result.ok.
-
-     Node_Status.ok is `failed == 0` (document_status.scala), and when Headless
-     stops early -- check_limit exceeded or watchdog fired -- use_theories does
-     not throw and does not cancel: it returns normally, including every node
-     regardless of consolidation (`if (stopped || ok)`, headless.scala). A node
-     that never ran therefore has failed == 0 and would report ok, so trusting
-     that verdict reports an unchecked theory as verified.
-
-     A theory counts as verified only when nothing failed AND it consolidated.
-     "incomplete" is kept distinct from "error": the first means we stopped
-     waiting, the second means the prover rejected something. */
-  private def node_verdict(status: Document_Status.Node_Status): String =
-    if (!status.consolidated) "incomplete"
-    else if (status.ok) "ok"
-    else "error"
-
-  private def node_verified(status: Document_Status.Node_Status): Boolean =
-    status.ok && status.consolidated
-
-  /* Bound the prover wait explicitly; never inherit Isabelle's defaults.
-
-     check_limit defaults to 0 (unlimited) and the watchdog to 600s, which is
-     sized for batch processing of broken theories rather than an interactive
-     loop. check_limit * check_delay bounds total wall clock and is derived from
-     the request deadline so Headless gives up just before the control plane
-     cancels; the watchdog separately bounds a stall with no progress at all. */
-  private def prover_watchdog_timeout: Time =
-    Time.seconds(session.session_options.real("headless_prover_watchdog_timeout"))
-
-  /* Run use_theories and render a per-node verdict report; isError only on
-     genuine errors (server_commands.scala's Use_Theories reference idiom for
-     messages/positions), never on warnings alone -- pinned as the warning
-     policy (plans/check_theory step 1).
-
-     Exn.capture alone is not enough: it deliberately rethrows interrupts so
-     that Isabelle's own code propagates cancellation, and a cancelled
-     use_theories raises exactly that. A tool has to answer its caller, so the
-     interrupt is captured here and rendered as a cancellation. */
-  private def use_theories_result(
-    ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
-    val check_delay = session.default_check_delay
+  /* shared by load_theory and check_theory: run use_theories and render a
+     per-node status report; isError only on genuine errors (server_commands.
+     scala's Use_Theories reference idiom for messages/positions), never on
+     warnings alone -- pinned as the warning policy (plans/check_theory
+     step 1). */
+  private def use_theories_result(name: String, master_dir: String): MCP_Session.Result = {
     val result =
-      try {
-        Exn.capture {
-          session.use_theories(List(name), master_dir = master_dir,
-            check_delay = check_delay,
-            check_limit = ctx.check_limit(check_delay),
-            watchdog_timeout = prover_watchdog_timeout,
-            progress = ctx.progress)
-        }
-      }
-      catch {
-        case exn: Throwable if Exn.is_interrupt(exn) =>
-          Exn.Exn[Headless.Use_Theories_Result](exn)
+      Exn.capture {
+        session.use_theories(List(name), master_dir = master_dir, progress = new Progress)
       }
     result match {
       case Exn.Res(use_result) =>
@@ -822,38 +800,21 @@ class MCP_Session private(
           for ((node_name, status) <- use_result.nodes) yield {
             val snapshot = use_result.snapshot(node_name)
             val msgs = render_messages(snapshot.messages)
-            val header = node_name.theory + ": " + node_verdict(status)
+            val header = node_name.theory + ": " + (if (status.ok) "ok" else "error")
             if (msgs.isEmpty) header else header + "\n" + msgs.map("  " + _).mkString("\n")
           }
-        val verified = use_result.nodes.forall({ case (_, status) => node_verified(status) })
         val text = lines.mkString("\n")
         Exn.capture(rootDocument.load(new Progress)) match {
-          case Exn.Res(_) => if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
+          case Exn.Res(_) => if (use_result.ok) MCP_Session.Ok(text) else MCP_Session.Error(text)
           case Exn.Exn(exn) => MCP_Session.Error(text + "\nMCP root refresh failed: " + MCP_Server.plain_message(exn))
         }
-      case Exn.Exn(exn) if Exn.is_interrupt(exn) =>
-        MCP_Session.Error("Cancelled while checking " + quote(name))
       case Exn.Exn(exn) =>
         MCP_Session.Error(
           "Failed to load theory " + quote(name) + ": " + MCP_Server.plain_message(exn))
     }
   }
 
-  /* Answer "is this theory, as it now stands on disk, verified?".
-     Headless.use_theories does the work: it loads what is not yet loaded and
-     re-reads what is, resolving the name through the session structure or
-     under master_dir, and returns once every node consolidates or the wait
-     bound is reached.
-
-     Do NOT purge before reloading.  use_theories reads the file fresh and
-     diffs it against its own tracked prior content on each call, so on-disk
-     edits are picked up by a plain re-run.  Headless.Resources.purge_theories
-     updates only its own bookkeeping and never pushes purge_edits through
-     session.update, so purging desyncs that record from the live prover
-     document: the next use_theories diffs against a phantom empty baseline
-     and inserts the new text on top of the old, which shows up as duplicated
-     theory headers and outer syntax errors. */
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
+  def load_theory(name: String, master_dir: String): MCP_Session.Result =
     serialized_theory_mutation {
       val resolved_master_dir =
         if (master_dir.isEmpty) {
@@ -865,7 +826,7 @@ class MCP_Session private(
           }
         }
         else master_dir
-      use_theories_result(ctx, name, resolved_master_dir)
+      use_theories_result(name, resolved_master_dir)
     }
 
   /* unlike check_theory, unload_theory needs an actual document-level
@@ -901,6 +862,34 @@ class MCP_Session private(
       }
     }
 
+  /* check_theory: NO explicit purge before reload (a correction of the
+     plan's original "purge before re-reading" assumption, pinned here
+     after two corrupting experiments -- see CHANGELOG). Headless.
+     Resources.purge_theories only updates its own bookkeeping and never
+     pushes purge_edits via session.update, so a manual purge desyncs
+     Resources' record of the node's old content from what the live
+     prover document actually holds; the NEXT use_theories then diffs
+     the new file content against a phantom "no prior content" baseline
+     and inserts it on top of the still-present old text, corrupting the
+     document (observed directly: duplicated theory headers / outer
+     syntax errors). use_theories reads the file fresh and diffs against
+     its OWN correctly-tracked prior content on every call, so a plain
+     re-run already picks up on-disk edits with no purge needed. */
+  def check_theory(name: String, master_dir: String): MCP_Session.Result =
+    serialized_theory_mutation {
+      val resolved_master_dir =
+        if (master_dir.isEmpty) {
+          resolve_theory(name) match {
+            case Some((_, FileSystemTier(path))) =>
+              File.standard_path(path.dir)
+            case Some((_, _)) => master_dir
+            case None => master_dir
+          }
+        }
+        else master_dir
+      use_theories_result(name, resolved_master_dir)
+    }
+
   /* wave 3 library discovery tools: pure functions over structure/deps
      maps and store (no prover) */
 
@@ -934,15 +923,14 @@ class MCP_Session private(
     }
   }
 
-  /* Both halves delegate to Source_Search, which is a pure function of the
-     catalogue so the declared scala-unit obligations are actually reachable
-     without a live session. */
-
-  def find_theories(pattern: String): MCP_Session.Result =
-    MCP_Session.Ok(Source_Search.find_theories(theory_map, pattern))
-
-  def search_sources(pattern: String): MCP_Session.Result =
-    MCP_Session.Ok(Source_Search.search_sources(theory_map, pattern))
+  /* search_sources: find theories by name pattern. */
+  def search_sources(pattern: String): MCP_Session.Result = {
+    val matches =
+      if (pattern.isEmpty) Nil
+      else theory_map.keys.filter(_.contains(pattern)).toList.sorted
+    val header = "   matching theories"
+    MCP_Session.Ok(if (matches.isEmpty) header + " (no matches)" else header + "\n" + matches.map("   " + _).mkString("\n"))
+  }
 
   /* doc_list: the memoized catalog, glob-filtered and rendered -- see
      Doc_Catalog.render for the filtering/rendering rules. */

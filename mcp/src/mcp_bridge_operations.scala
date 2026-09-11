@@ -5,7 +5,7 @@ Typed application payload codecs for the internal PIDE bridge.
 
 package isabelle.mcp
 
-import isabelle.XML
+import isabelle.{JSON, Value, XML}
 import isabelle.mcp.pide.BridgeOperation
 
 import scala.util.control.NonFatal
@@ -44,8 +44,19 @@ private[mcp] object McpBridgeOperations {
       }
   }
 
+  private def encodeJson(value: JSON.T): XML.Body = {
+    import XML.Encode._
+    variant[JSON.T](List(
+      { case null => (Nil, Nil) },
+      { case s: String => (Nil, string(s)) },
+      { case b: Boolean => (Nil, bool(b)) },
+      { case Value.Int(n) => (Nil, int(n)) },
+      { case xs: List[_] => (Nil, list(encodeJson)(xs)) },
+      { case JSON.Object(obj) => (Nil, list(pair(string, encodeJson))(obj.toList)) }
+    ))(value)
+  }
   private val encodeArgs =
-    XML.Encode.list(XML.Encode.pair(XML.Encode.string, XML.Encode.string))
+    XML.Encode.list(XML.Encode.pair(XML.Encode.string, encodeJson))
   private val decodeStatusBody =
     XML.Decode.pair(XML.Decode.string, XML.Decode.self)
 
@@ -56,11 +67,11 @@ private[mcp] object McpBridgeOperations {
     }
 
   def runTool(context: String, name: String,
-    args: List[(String, String)]): BridgeOperation[MCP_Session.Result] =
+    args: JSON.Object.T): BridgeOperation[MCP_Session.Result] =
     statusText(
       "run_tool",
       XML.Encode.pair(XML.Encode.string,
-        XML.Encode.pair(XML.Encode.string, encodeArgs))((context, (name, args))))
+        XML.Encode.pair(XML.Encode.string, encodeArgs))((context, (name, args.toList))))
 
   /** None asks ML for the canonical registry-root context. */
   def checkContext(context: Option[String]): BridgeOperation[MCP_Session.Result] =

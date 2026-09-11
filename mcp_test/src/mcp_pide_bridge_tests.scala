@@ -5,7 +5,7 @@ Deterministic contracts for the extracted PIDE bridge boundary.
 
 package isabelle.mcp.pide
 
-import isabelle.{Bytes, Future, Markup, Path, Properties, XML, YXML}
+import isabelle.{Bytes, Future, JSON, Markup, Path, Properties, XML, YXML}
 import isabelle.mcp.{MCP_Pide_Payload_Measure, MCP_Session, MCP_Suite, McpBridgeOperations, McpBridgeProfile}
 import isabelle.mcp.control.ManualDeadlineScheduler
 
@@ -892,7 +892,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val payload =
       XML.Encode.pair(XML.Encode.string, XML.Encode.self)(("ok", marked))
     val operation = McpBridgeOperations.runTool(
-      "isabelle://context/theory/HOL.Main", "marked", Nil)
+      "isabelle://context/theory/HOL.Main", "marked", JSON.Object.empty)
 
     assertEquals(operation.decodeReply(payload), Right(MCP_Session.Ok("marked text")))
   }

@@ -8,7 +8,7 @@ lifecycle, scheduling, and completion ownership stay on the connection side.
 package isabelle.mcp.application
 
 import isabelle._
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session}
 import isabelle.mcp.pide.BridgeCancellation
 import scala.concurrent.duration.FiniteDuration
 
@@ -63,7 +63,7 @@ object McpApplication {
 trait McpApplication {
   def execute(
     operation: McpApplication.Operation,
-    ctx: Tool_Context
+    cancellation: McpApplication.Cancellation
   ): McpApplication.Outcome
 }
 
@@ -91,7 +91,7 @@ private[application] final class IsabelleMcpApplication(
         Outcome.Result(MCP_Server.text_result(message, is_error = true))
     }
 
-  private def tools_list(ctx: Tool_Context): Outcome = {
+  private def tools_list(cancellation: Cancellation): Outcome = {
     val builtins = MCP_Server.builtins
     readiness() match {
       case McpApplication.Not_Ready(_) | McpApplication.Failed(_) =>
@@ -99,10 +99,10 @@ private[application] final class IsabelleMcpApplication(
         Outcome.Result(JSON.Object("tools" -> builtin_json))
       case McpApplication.Ready(backend) =>
         val builtin_names = builtins.map(_.name).toSet
-        backend.root_context(ctx) match {
+        backend.root_context_cancellable(cancellation) match {
           case MCP_Session.Error(message) => error(message)
           case MCP_Session.Ok(context) =>
-            val reply = backend.ml_tools(ctx, context)
+            val reply = backend.ml_tools_cancellable(context, cancellation)
             val hidden = reply.builtin_activation.collect({ case (name, false) => name }).toSet
             val builtin_json = builtins.filterNot(tool => hidden(tool.name)).map(tool_json)
             val exposed = MCP_Server.exposure(reply.rows.map(_.name), builtin_names)
@@ -130,7 +130,7 @@ private[application] final class IsabelleMcpApplication(
   private def tools_call(
     name: String,
     arguments: JSON.Object.T,
-    ctx: Tool_Context
+    cancellation: Cancellation
   ): Outcome =
     readiness() match {
       case McpApplication.Not_Ready(progress) =>
@@ -140,29 +140,29 @@ private[application] final class IsabelleMcpApplication(
       case McpApplication.Ready(backend) =>
         MCP_Server.builtins.find(_.name == name) match {
           case Some(tool) =>
-            text_outcome(tool.handler(backend, ctx, MCP_Server.json_args(arguments)))
+            text_outcome(tool.handler(backend, MCP_Server.json_args(arguments), cancellation))
           case None =>
-            backend.root_context(ctx) match {
+            backend.root_context_cancellable(cancellation) match {
               case error @ MCP_Session.Error(_) => text_outcome(error)
               case MCP_Session.Ok(context) =>
                 val exposed =
                   MCP_Server.exposure(
-                    backend.ml_tools(ctx, context).rows.map(_.name),
+                    backend.ml_tools_cancellable(context, cancellation).rows.map(_.name),
                     MCP_Server.builtins.map(_.name).toSet)
                 val internal = exposed.collectFirst({ case (full, visible) if visible == name => full })
                   .getOrElse(name)
                 text_outcome(
-                  backend.ml_run(
-                    ctx, internal, MCP_Server.json_args(arguments), context))
+                  backend.ml_run_cancellable(
+                    internal, arguments, context, cancellation))
             }
         }
     }
 
-  def execute(operation: Operation, ctx: Tool_Context): Outcome =
+  def execute(operation: Operation, cancellation: Cancellation): Outcome =
     try {
       operation match {
-        case Operation.ToolsList => tools_list(ctx)
-        case Operation.ToolsCall(name, arguments) => tools_call(name, arguments, ctx)
+        case Operation.ToolsList => tools_list(cancellation)
+        case Operation.ToolsCall(name, arguments) => tools_call(name, arguments, cancellation)
       }
     }
     catch {

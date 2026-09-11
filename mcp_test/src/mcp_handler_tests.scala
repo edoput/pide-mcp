@@ -123,7 +123,7 @@ class MCP_Readiness_Tests extends MCP_Suite {
     assertEquals(tools.map(t => get_string(t, "name")).toSet,
       MCP_Server.all_builtin_names.toSet)
     /* Not_Ready carries no backend at all (case class Not_Ready(progress:
-       String)) -- ml_tools(Tool_Context.detached) being "not called" is not just an
+       String)) -- ml_tools() being "not called" is not just an
        assertion, it is structurally impossible here. */
   }
 
@@ -224,8 +224,9 @@ class MCP_Readiness_Tests extends MCP_Suite {
 class MCP_Tools_Tests extends MCP_Suite {
   test("application preserves a typed bridge timeout as a timeout outcome") {
     class Timeout_Backend extends Fake_Backend {
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
-          context: String): MCP_Session.Result =
+      override def ml_run_cancellable(name: String, args: JSON.Object.T,
+          context: String,
+          cancellation: McpApplication.Cancellation): MCP_Session.Result =
         throw MCP_Session.BridgeTimedOut(5.seconds)
     }
     val application = McpApplication.isabelle(
@@ -233,7 +234,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     assertEquals(
       application.execute(
         McpApplication.Operation.ToolsCall("shout", JSON.Object("input" -> "hello")),
-        Tool_Context.detached),
+        McpApplication.Cancellation.Never),
       McpApplication.Outcome.TimedOut(5.seconds))
   }
 
@@ -252,21 +253,23 @@ class MCP_Tools_Tests extends MCP_Suite {
         body
       }
 
-      override def root_context(ctx: Tool_Context): MCP_Session.Result = {
-        record("root", ctx.cancellation)
-        super.root_context(ctx)
+      override def root_context_cancellable(cancellation: McpApplication.Cancellation): MCP_Session.Result = {
+        record("root", cancellation)
+        super.root_context()
       }
 
-      override def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
-        record("tools", ctx.cancellation)
-        super.ml_tools(ctx, context)
+      override def ml_tools_cancellable(context: String,
+          cancellation: McpApplication.Cancellation): MCP_Session.Tools_Reply = {
+        record("tools", cancellation)
+        super.ml_tools(context)
       }
 
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
-          context: String): MCP_Session.Result = {
-        mlCancellation = Some(ctx.cancellation)
-        record("run", ctx.cancellation)
-        super.ml_run(ctx, name, args, context)
+      override def ml_run_cancellable(name: String, args: JSON.Object.T,
+          context: String,
+          cancellation: McpApplication.Cancellation): MCP_Session.Result = {
+        mlCancellation = Some(cancellation)
+        record("run", cancellation)
+        super.ml_run(name, args, context)
       }
 
     }
@@ -278,13 +281,12 @@ class MCP_Tools_Tests extends MCP_Suite {
     val backend = new Cancellable_Backend
     val application = McpApplication.isabelle(
       () => McpApplication.Ready(backend), "TEST", Nil, "MCP_Tools")
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
     application.execute(
       McpApplication.Operation.ToolsCall("shout", JSON.Object("input" -> "hello")),
-      ctx)
+      cancellation)
     application.execute(
-      McpApplication.Operation.ToolsCall("list_sessions", JSON.Object()), ctx)
-    application.execute(McpApplication.Operation.ToolsList, ctx)
+      McpApplication.Operation.ToolsCall("list_sessions", JSON.Object()), cancellation)
+    application.execute(McpApplication.Operation.ToolsList, cancellation)
     assert(backend.mlCancellation.exists(_ eq cancellation))
     assertEquals(
       backend.forwarded.map(_._1).toSet,
@@ -352,16 +354,8 @@ class MCP_Tools_Tests extends MCP_Suite {
 
   test("builtin catalogue contains exactly the retained eight tools") {
     assertEquals(MCP_Server.builtins.map(_.name).toSet,
-      Set("check_theory", "unload_theory", "list_sessions",
-        "list_theories", "search_sources", "find_theories", "doc_list", "doc_read"))
-  }
-
-  /* load_theory was a second public name for check_theory's body; the
-     collapse removes it outright rather than aliasing it. */
-  spec_test("load_theory is gone, not aliased",
-      covers = List("check_theory#T13")) {
-    assert(!MCP_Server.builtins.exists(_.name == "load_theory"))
-    assert_is_error(call_tool("load_theory", JSON.Object("name" -> "Draft.Foo")))
+      Set("load_theory", "check_theory", "unload_theory", "list_sessions",
+        "list_theories", "search_sources", "doc_list", "doc_read"))
   }
 
   spec_test("the same Handler obtains a fresh root for every list and default ML call",
@@ -370,14 +364,14 @@ class MCP_Tools_Tests extends MCP_Suite {
       var root = "isabelle://context/theory/First"
       var listed = List.empty[String]
       var executed = List.empty[String]
-      override def root_context(ctx: Tool_Context): MCP_Session.Result = MCP_Session.Ok(root)
-      override def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
+      override def root_context(): MCP_Session.Result = MCP_Session.Ok(root)
+      override def ml_tools(context: String): MCP_Session.Tools_Reply = {
         listed = listed :+ context
-        super.ml_tools(ctx, context)
+        super.ml_tools(context)
       }
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)], context: String): MCP_Session.Result = {
+      override def ml_run(name: String, args: JSON.Object.T, context: String): MCP_Session.Result = {
         executed = executed :+ context
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
     }
     val backend = new RecordingRoot
@@ -401,33 +395,26 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("tools/list includes unload_theory/check_theory") {
+  test("tools/list includes load_theory/unload_theory/check_theory") {
     val tools = get_list(rpc("tools/list"), "result", "tools")
     val names = tools.map(t => get_string(t, "name")).toSet
+    assert(names.contains("load_theory"), "missing load_theory")
     assert(names.contains("unload_theory"), "missing unload_theory")
     assert(names.contains("check_theory"), "missing check_theory")
-    assertEquals(required_args(tool_row("check_theory")), List("name"))
+    assertEquals(required_args(tool_row("load_theory")), List("name"))
   }
 
-  test("tools/call check_theory reaches backend.check_theory") {
+  test("tools/call load_theory reaches backend.load_theory") {
     val backend = new Fake_Backend
-    val reply = call_tool("check_theory",
+    val reply = call_tool("load_theory",
       JSON.Object("name" -> "Draft.Foo", "master_dir" -> "/tmp"), backend)
     assert(backend.loaded_theories.contains("Draft.Foo"),
-      "backend.check_theory was not called with the right name")
+      "backend.load_theory was not called with the right name")
     assert_no_error(reply)
   }
 
-  test("tools/call check_theory without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
-    assert_no_error(call_tool("check_theory", JSON.Object("name" -> "Bare")))
-  }
-
-  /* The split: one matches source TEXT, the other matches NAMES. */
-  test("tools/list offers search_sources and find_theories as distinct tools") {
-    val tools = get_list(rpc("tools/list"), "result", "tools")
-    val names = tools.map(t => get_string(t, "name")).toSet
-    assert(names.contains("search_sources"), "missing search_sources")
-    assert(names.contains("find_theories"), "missing find_theories")
+  test("tools/call load_theory without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
+    assert_no_error(call_tool("load_theory", JSON.Object("name" -> "Bare")))
   }
 
   /* T2 (plans/unload_theory): both error paths -- never loaded, and
@@ -444,6 +431,13 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/call unload_theory on a loaded theory succeeds") {
     assert_no_error(call_tool("unload_theory", JSON.Object("name" -> "Loaded")))
   }
+
+  test("tools/call check_theory reaches backend.check_theory") {
+    val backend = new Fake_Backend
+    val reply = call_tool("check_theory", JSON.Object("name" -> "Draft.Foo"), backend)
+    assert_no_error(reply)
+  }
+
 
   test("tools/list includes list_sessions with readOnlyHint and idempotentHint") {
     val row = tool_row("list_sessions")
@@ -666,17 +660,17 @@ class MCP_Tools_Tests extends MCP_Suite {
   spec_test("a context URL travels unchanged as a named argument while root selects the catalogue",
       covers = List("context_locator#T4", "context_locator#T5")) {
     class RecordingContext extends Fake_Backend {
-      var seen = Option.empty[(String, List[(String, String)], String)]
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)], context: String): MCP_Session.Result = {
+      var seen = Option.empty[(String, JSON.Object.T, String)]
+      override def ml_run(name: String, args: JSON.Object.T, context: String): MCP_Session.Result = {
         seen = Some((name, args, context))
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
     }
     val backend = new RecordingContext
     val target = "sorry://some/theory/1"
     assert_no_error(call_tool("shout", JSON.Object("input" -> "hello", "context" -> target), backend))
     assertEquals(backend.seen,
-      Some(("MCP_Tools.shout", List("input" -> "hello", "context" -> target), backend.fake_root_context)))
+      Some(("MCP_Tools.shout", JSON.Object("input" -> "hello", "context" -> target), backend.fake_root_context)))
   }
 
   test("tools/list expands declared params into typed schemas with defaults") {
@@ -769,8 +763,8 @@ class MCP_Tools_Tests extends MCP_Suite {
 
   test("tools/call forwards ALL json arguments as named pairs") {
     class Recording_Backend extends Fake_Backend {
-      var seen: Option[(String, List[(String, String)])] = None
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+      var seen: Option[(String, JSON.Object.T)] = None
+      override def ml_run(name: String, args: JSON.Object.T,
           context: String): MCP_Session.Result = {
         seen = Some((name, args))
         MCP_Session.Ok("ok")
@@ -781,7 +775,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     assert_no_error(reply)
     val (seen_name, seen_args) = backend.seen.getOrElse(fail("ml_run never reached"))
     assertEquals(seen_name, "MCP_Tools.shout")
-    assertEquals(seen_args.sorted, List("input" -> "x", "limit" -> "3"))
+    assertEquals(seen_args, JSON.Object("input" -> "x", "limit" -> 3))
   }
 
   /* listChanged: capability + notification wiring (spec phase 2's open
@@ -797,11 +791,11 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("serve emits list_changed through its live connection data plane") {
     class Notifying_Backend extends Fake_Backend {
       val changed = new CountDownLatch(1)
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+      override def ml_run(name: String, args: JSON.Object.T,
           context: String): MCP_Session.Result = {
         changed_handler("tools")
         changed.countDown()
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
     }
     val backend = new Notifying_Backend
@@ -857,7 +851,7 @@ class MCP_Tools_Tests extends MCP_Suite {
       val fourth_started = new CountDownLatch(1)
       val fourth_release = new CountDownLatch(1)
 
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+      override def ml_run(name: String, args: JSON.Object.T,
           context: String): MCP_Session.Result = {
         calls.incrementAndGet() match {
           case n if n <= 2 =>
@@ -869,7 +863,7 @@ class MCP_Tools_Tests extends MCP_Suite {
             if (!fourth_release.await(5, TimeUnit.SECONDS)) fail("recovered worker was not released")
           case n => fail("unexpected queued execution " + n)
         }
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
     }
 
@@ -932,11 +926,11 @@ class MCP_Tools_Tests extends MCP_Suite {
       val started = new CountDownLatch(1)
       val release = new CountDownLatch(1)
 
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+      override def ml_run(name: String, args: JSON.Object.T,
           context: String): MCP_Session.Result = {
         started.countDown()
         if (!release.await(2, TimeUnit.SECONDS)) fail("timeout fixture backend was never released")
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
     }
 
@@ -988,12 +982,12 @@ class MCP_Tools_Tests extends MCP_Suite {
       val stoppedLatch = new CountDownLatch(1)
       private var events = List.empty[String]
 
-      override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
+      override def ml_run(name: String, args: JSON.Object.T,
           context: String): MCP_Session.Result = {
         started.countDown()
         if (!release.await(2, TimeUnit.SECONDS)) fail("drain fixture backend was never released")
         synchronized { events :+= "completed" }
-        super.ml_run(ctx, name, args, context)
+        super.ml_run(name, args, context)
       }
 
       override def stop(): Unit = {
@@ -1062,8 +1056,8 @@ class MCP_Codec_Tests extends MCP_Suite {
 
 class MCP_Symbol_Tests extends MCP_Suite {
   private val echo_backend = new Fake_Backend {
-    override def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)], context: String): MCP_Session.Result =
-      MCP_Session.Ok(args.collectFirst { case ("input", value) => value }.getOrElse(""))
+    override def ml_run(name: String, args: JSON.Object.T, context: String): MCP_Session.Result =
+      MCP_Session.Ok(args.get("input").collect { case value: String => value }.getOrElse(""))
   }
 
   private val unicode = "have \"A ⟹ A\" ⇒ α ‹inner›"

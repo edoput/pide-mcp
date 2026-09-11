@@ -120,9 +120,9 @@ object MCP_Pide_Payload_Measure {
       request("request.check_context", McpBridgeOperations.checkContext(Some(context))),
       request("request.run_tool_large_source_text",
         McpBridgeOperations.runTool(context, "Fixture.large_input",
-          List("input" -> large_request_source)), Some(large_request_source_text_bytes)),
+          JSON.Object("input" -> large_request_source)), Some(large_request_source_text_bytes)),
       request("request.run_tool", McpBridgeOperations.runTool(context, "Fixture.echo",
-        List("input" -> "hello"))),
+        JSON.Object("input" -> "hello"))),
       request("request.tools", McpBridgeOperations.tools(context)))
 
     val source_text = deterministic_ascii_source(
@@ -136,11 +136,11 @@ object MCP_Pide_Payload_Measure {
       reply("reply.check_context", "operation_reply",
         McpBridgeOperations.checkContext(Some(context)), status_text("HOL.Main")),
       reply("reply.documentation_text", "documentation_text",
-        McpBridgeOperations.runTool(context, "Fixture.documentation", Nil), status_text(documentation_text)),
+        McpBridgeOperations.runTool(context, "Fixture.documentation", JSON.Object.empty), status_text(documentation_text)),
       reply("reply.structured_prover_output", "structured_prover_output",
-        McpBridgeOperations.runTool(context, "fixture_prover", Nil), status_text(prover_output)),
+        McpBridgeOperations.runTool(context, "fixture_prover", JSON.Object.empty), status_text(prover_output)),
       reply("reply.theory_source_text", "theory_source_text",
-        McpBridgeOperations.runTool(context, "Fixture.source_text", Nil), status_text(source_text),
+        McpBridgeOperations.runTool(context, "Fixture.source_text", JSON.Object.empty), status_text(source_text),
         Some(theory_source_reply_bytes)),
       reply("reply.tool_catalog", "tool_catalog", McpBridgeOperations.tools(context), tool_catalog_payload))
     val all = (requests ::: replies).sortBy(_.name)

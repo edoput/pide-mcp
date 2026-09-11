@@ -158,7 +158,7 @@ sig
     String | Bool | Integer | Array of schema |
     Object of {name: string, schema: schema, description: string, required: bool} list
   datatype value =
-    V_String of string | V_Bool of bool | V_Integer of int |
+    V_Null | V_String of string | V_Bool of bool | V_Integer of int |
     V_Array of value list | V_Object of (string * value) list
   type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a}
   val string: string T
@@ -179,7 +179,7 @@ datatype schema =
   String | Bool | Integer | Array of schema |
   Object of {name: string, schema: schema, description: string, required: bool} list;
 datatype value =
-  V_String of string | V_Bool of bool | V_Integer of int |
+  V_Null | V_String of string | V_Bool of bool | V_Integer of int |
   V_Array of value list | V_Object of (string * value) list;
 type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a};
 
@@ -1651,7 +1651,27 @@ ML \<open>
 structure MCP_Bridge_Base =
 struct
 
-val decode_args = XML.Decode.list (XML.Decode.pair XML.Decode.string XML.Decode.string);
+fun decode_value body =
+  XML.Decode.variant
+    [fn _ => MCP_Codec.V_Null,
+     fn (_, ts) => MCP_Codec.V_String (XML.Decode.string ts),
+     fn (_, ts) => MCP_Codec.V_Bool (XML.Decode.bool ts),
+     fn (_, ts) => MCP_Codec.V_Integer (XML.Decode.int ts),
+     fn (_, ts) => MCP_Codec.V_Array (XML.Decode.list decode_value ts),
+     fn (_, ts) => MCP_Codec.V_Object
+       (XML.Decode.list (XML.Decode.pair XML.Decode.string decode_value) ts)] body;
+val decode_args = XML.Decode.list (XML.Decode.pair XML.Decode.string decode_value);
+
+fun legacy_args entries =
+  let
+    fun one name (MCP_Codec.V_String s) = [(name, s)]
+      | one name (MCP_Codec.V_Bool b) = [(name, Bool.toString b)]
+      | one name (MCP_Codec.V_Integer i) = [(name, string_of_int i)]
+      | one name (MCP_Codec.V_Array xs) = maps (one name) xs
+      | one name MCP_Codec.V_Null = error ("Null is not allowed for argument " ^ quote name)
+      | one name (MCP_Codec.V_Object _) =
+          error ("Structured object reached a legacy tool argument " ^ quote name);
+  in maps (fn (name, value) => one name value) entries end;
 fun encode_status (status, output) =
   XML.Encode.pair XML.Encode.string XML.Encode.self
     (status, YXML.parse_body output);
@@ -1664,7 +1684,7 @@ fun run_tool _ root payload =
     val (_, (name, args)) =
       XML.Decode.pair XML.Decode.string
         (XML.Decode.pair XML.Decode.string decode_args) payload;
-  in encode_status (MCP_Protocol.run_tool (Proof_Context.init_global root) name args) end;
+  in encode_status (MCP_Protocol.run_tool (Proof_Context.init_global root) name (legacy_args args)) end;
 
 fun check_context _ root payload =
   let
