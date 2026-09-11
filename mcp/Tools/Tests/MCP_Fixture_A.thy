@@ -26,13 +26,16 @@ setup \<open>
   Named_Target.theory_map (fn lthy =>
     lthy
     |> MCP_Tool.declare \<^binding>\<open>alpha\<close>
-        {description = "fixture tool alpha", params = [], constraints = [],
+        {description = "fixture tool alpha",
+         schema = MCP_Codec.Object [{name = "input", schema = MCP_Codec.String,
+           description = "input", required = true}], params = [], constraints = [],
          form = MCP_Tool.String_Fun, annotations = MCP_Tool.default_annotations,
-         run = fn _ => fn args =>
-          "alpha:" ^ the_default "" (AList.lookup (op =) args "input")}
+         run = fn _ => fn MCP_Codec.V_Object args =>
+          "alpha:" ^ (case AList.lookup (op =) args "input" of
+            SOME (MCP_Codec.V_String s) => s | _ => "")}
     |> #2
     |> MCP_Tool.declare \<^binding>\<open>beta\<close>
-        {description = "fixture tool beta (bundle-scoped)", params = [], constraints = [],
+        {description = "fixture tool beta (bundle-scoped)", schema = MCP_Codec.Object [], params = [], constraints = [],
          form = MCP_Tool.String_Fun, annotations = MCP_Tool.default_annotations,
          run = fn _ => fn _ => "beta"}
     |> #2)

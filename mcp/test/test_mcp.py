@@ -87,13 +87,22 @@ def test_public_protocol():
         verdict("ping", client.request("ping").get("result") == {})
         _, tools = wait_for_shout(client)
         names = {row["name"] for row in tools}
-        verdict("exact builtin and base ML catalogue", names == BUILTINS | {"shout", "ptyp_fixture"}, names)
+        verdict("exact builtin and base ML catalogue", names == BUILTINS | {"shout", "edit_summary"}, names)
         shout = next(row for row in tools if row["name"] == "shout")
         schema = shout["inputSchema"]
         verdict("ML schema has optional context URL", schema["properties"]["context"]["type"] == "string"
                 and "context" not in schema.get("required", []), schema)
         reply = call(client, "shout", input="isabelle")
         verdict("ML tool executes", not is_err(reply) and text_of(reply) == "ISABELLE", reply)
+        edits = next(row for row in tools if row["name"] == "edit_summary")
+        edit_schema = edits["inputSchema"]["properties"]["edits"]
+        verdict("nested list-of-record schema is advertised",
+                edit_schema["type"] == "array"
+                and edit_schema["items"]["properties"]["old_text"]["type"] == "string",
+                edit_schema)
+        reply = call(client, "edit_summary", path="Demo.thy",
+                     edits=[{"old_text": "old", "new_text": "new"}])
+        verdict("structured ML tool executes", not is_err(reply) and text_of(reply) == "Demo.thy:1", reply)
         verdict("missing declared input fails", is_err(call(client, "shout")))
         verdict("unknown tool fails", is_err(call(client, "no_such_tool")))
         verdict("malformed context fails", is_err(call(client, "shout", input="hi", context="bad-url")))
@@ -128,18 +137,20 @@ def test_theory_tools_and_context():
     target_source = f'''theory {target}
 imports "MCP-Tools.MCP_Tools"
 begin
-mcp_tool target_only = \\<open>fn s => s\\<close>
-  (description \\<open>must not enter root catalogue\\<close>)
+mcp_tool target_only (description \\<open>must not enter root catalogue\\<close>)
+  for input \\<open>input\\<close> :: "string"
+  = run \\<open>fn _ => fn {{input}} => input\\<close>
 end
 '''
     source = r'''
-mcp_tool context_probe = capture \<open>fn ctxt => fn args =>
-  writeln (Context.theory_name {long = false} (Proof_Context.theory_of ctxt) ^ ":" ^
-    MCP_Combinators.arg args "message")\<close>
-  (description \<open>report invocation context\<close>)
-  (params message :: string \<open>message\<close>)
+mcp_tool context_probe (description \<open>report invocation context\<close>)
+  for message \<open>message\<close> :: "string"
+  = capture \<open>fn ctxt => fn {message} =>
+  writeln (Context.theory_name {long = false} (Proof_Context.theory_of ctxt) ^ ":" ^ message)\<close>
   (annotations read_only)
-mcp_tool hidden = \<open>fn s => s\<close> (description \<open>inactive fixture\<close>)
+mcp_tool hidden (description \<open>inactive fixture\<close>)
+  for input \<open>input\<close> :: "string"
+  = run \<open>fn _ => fn {input} => input\<close>
 declare [[mcp_tools del: hidden]]
 declare [[mcp_tools del: doc_list]]
 '''
@@ -167,7 +178,9 @@ declare [[mcp_tools del: doc_list]]
             def write_draft(body):
                 draft_path.write_text(f'theory {draft}\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n{body}\nend\n', encoding="utf-8")
             write_draft('ML \\<open>warning "fixture-warning"\\<close>\n'
-                        'mcp_tool draft_tool = \\<open>fn s => s\\<close> (description \\<open>draft\\<close>)')
+                        'mcp_tool draft_tool (description \\<open>draft\\<close>) '
+                        'for input \\<open>input\\<close> :: "string" '
+                        '= run \\<open>fn _ => fn {input} => input\\<close>')
             client.notifications.clear()
             reply = call(client, "check_theory", name=draft, master_dir=str(path))
             verdict("check_theory reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
@@ -196,8 +209,9 @@ def test_live_root_refresh():
         def write_ancestor(version):
             (path / f"{ancestor}.thy").write_text(
                 f'theory {ancestor} imports "MCP-Tools.MCP_Tools" begin\n'
-                f'mcp_tool inherited_probe = \\<open>K "{version}"\\<close> '
-                f'(description \\<open>{version}\\<close>)\nend\n', encoding="utf-8")
+                f'mcp_tool inherited_probe (description \\<open>{version}\\<close>) '
+                f'for input \\<open>ignored input\\<close> :: "string" '
+                f'= run \\<open>fn _ => fn {{input = _}} => "{version}"\\<close>\nend\n', encoding="utf-8")
         write_ancestor("version-one")
         with Client(ISABELLE + ["mcp_server", "-d", str(path), "-s", "MCP-Tools", "-T", root],
                     environment=ISABELLE_ENV) as client:

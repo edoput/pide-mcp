@@ -43,13 +43,18 @@ class Fake_Backend extends MCP_Backend {
   def ml_tools(context: String): MCP_Session.Tools_Reply = {
     val rows = MCP_Session.Tool_Row(
       "MCP_Tools.shout", "uppercase the input", "string_fun",
-      List(MCP_Session.Tool_Param("input", MCP_Session.Ptyp_String, true, None, "tool input")),
+      MCP_Session.Schema_Object(List(
+        MCP_Session.Schema_Field("input", MCP_Session.Schema_String, "tool input", true))),
       MCP_Session.Tool_Annotations.default) :: extra_ml_tools
-    val context_param = MCP_Session.Tool_Param(
-      "context", MCP_Session.Ptyp_String, false, None,
-      "Optional context URL; defaults to the startup root")
+    val context_field = MCP_Session.Schema_Field(
+      "context", MCP_Session.Schema_String,
+      "Optional target context URL; defaults to the startup root", false)
     MCP_Session.Tools_Reply(
-      rows.map(row => row.copy(params = row.params :+ context_param)), builtin_activation)
+      rows.map(row => row.copy(
+        schema = row.schema match {
+          case MCP_Session.Schema_Object(fields) => MCP_Session.Schema_Object(fields :+ context_field)
+          case schema => schema
+        })), builtin_activation)
   }
   def ml_run(name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =

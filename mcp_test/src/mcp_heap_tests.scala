@@ -75,7 +75,8 @@ val _ =
       in
         check (MCP_Tool.defined context \"MCP_Tools.shout\") \"shout not registered\";
         check (MCP_Tool.is_active context \"MCP_Tools.shout\") \"shout not active\";
-        check (MCP_Protocol.run_tool ctxt \"MCP_Tools.shout\" [(\"input\", \"abc\")] = (\"ok\", \"ABC\"))
+        check (MCP_Protocol.run_tool ctxt \"MCP_Tools.shout\"
+          (MCP_Codec.V_Object [(\"input\", MCP_Codec.V_String \"abc\")]) = (\"ok\", \"ABC\"))
           \"run_tool failed\"
       end;
       """

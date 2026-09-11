@@ -5,8 +5,9 @@ from mcp.test import test_mcp as T
 
 def main():
     source = r'''
-mcp_tool scala_echo = \<open>fn s => Scala.function1 "echo" s\<close>
-  (description \<open>Scala round trip\<close>)
+mcp_tool scala_echo (description \<open>Scala round trip\<close>)
+  for input \<open>input text\<close> :: "string"
+  = run \<open>fn _ => fn {input} => Scala.function1 "echo" input\<close>
 '''
     with T.fixture_session(source) as (path, session, theory):
         with T.Client(T.ISABELLE + ["mcp_server", "-d", str(path), "-s", session, "-T", theory],

@@ -50,7 +50,9 @@ class MCP_Boot_Failure_Tests extends MCP_Suite {
         "session CarveReloadFixtures = \"MCP-Tools\" +\n  theories CarveRoot\n")
       def ancestor(version: String): String =
         Symbol.encode(s"""theory CarveAncestor imports "MCP-Tools.MCP_Tools" begin
-mcp_tool inherited_probe = ‹K "$version"› (description ‹$version›)
+mcp_tool inherited_probe (description ‹$version›)
+  for input ‹ignored input› :: "string"
+  = run ‹fn _ => fn {input = _} => "$version"›
 end
 """)
       val root = "theory CarveRoot imports CarveAncestor begin\nend\n"
@@ -210,8 +212,10 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
       .getOrElse(fail("MCP_Tools.shout not in " + tools.toString))
     assertEquals(shout.description, "uppercase the input")
     assertEquals(shout.form, "string_fun")
-    assertEquals(shout.params.map(p => (p.name, p.typ, p.required)),
-      List(("input", MCP_Session.Ptyp_String, true), ("context", MCP_Session.Ptyp_String, false)))
+    assertEquals(shout.schema, MCP_Session.Schema_Object(List(
+      MCP_Session.Schema_Field("input", MCP_Session.Schema_String, "tool input", true),
+      MCP_Session.Schema_Field("context", MCP_Session.Schema_String,
+        "Optional target context URL; defaults to the startup root", false))))
   }
 
   spec_test("base bridge accepts an exact reply limit, reports correlated TooLarge, and recovers",
@@ -248,8 +252,9 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
         val name = "BridgeDeclaration"
         File.write(dir + Path.basic(name + ".thy"),
           "theory " + name + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
-          "mcp_tool document_probe = \\<open>fn s => s\\<close> " +
-          "(description \\<open>document fixture\\<close>)\n" +
+          "mcp_tool document_probe (description \\<open>document fixture\\<close>) " +
+          "for input \\<open>input\\<close> :: \\<open>string\\<close> " +
+          "= run \\<open>fn _ => fn {input} => input\\<close>\n" +
           "ML \\<open>OS.Process.sleep (Time.fromReal 2.0)\\<close>\nend\n")
         val loading = Future.fork(session.load_theory(name, File.standard_path(dir)))
         try {
@@ -278,25 +283,26 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
      Also A10: the fixture's own (annotations destructive) clause
      (MCP_Tools.thy) proves a declared bucket other than the default
      arrives over the same live encoder. */
-  test("bridge: ptyp_fixture's params decode to the right constructor, tag-order proof " +
-      "(A5), and its declared annotations bucket (A10)") {
+  test("bridge: structured edit schema crosses the live encoder recursively") {
     val tools = session.ml_tools().rows
-    val fixture = tools.find(_.name == "MCP_Tools.ptyp_fixture")
-      .getOrElse(fail("MCP_Tools.ptyp_fixture not in " + tools.toString))
-    assertEquals(fixture.params.map(p => (p.name, p.typ)),
-      List(
-        "p_string" -> MCP_Session.Ptyp_String,
-        "p_source" -> MCP_Session.Ptyp_Source,
-        "p_args" -> MCP_Session.Ptyp_Args,
-        "p_nat" -> MCP_Session.Ptyp_Nat,
-        "p_int" -> MCP_Session.Ptyp_Int,
-        "p_bool" -> MCP_Session.Ptyp_Bool,
-        "p_term" -> MCP_Session.Ptyp_Term,
-        "p_typ" -> MCP_Session.Ptyp_Typ,
-        "p_fact" -> MCP_Session.Ptyp_Fact,
-        "context" -> MCP_Session.Ptyp_String))
+    val fixture = tools.find(_.name == "MCP_Tools.edit_summary")
+      .getOrElse(fail("MCP_Tools.edit_summary not in " + tools.toString))
+    assertEquals(fixture.schema,
+      MCP_Session.Schema_Object(List(
+        MCP_Session.Schema_Field("path", MCP_Session.Schema_String, "file path", true),
+        MCP_Session.Schema_Field("edits", MCP_Session.Schema_Array(
+          MCP_Session.Schema_Object(List(
+            MCP_Session.Schema_Field("old_text", MCP_Session.Schema_String, "text to replace", true),
+            MCP_Session.Schema_Field("new_text", MCP_Session.Schema_String, "replacement text", true)))),
+          "ordered edits", true),
+        MCP_Session.Schema_Field("context", MCP_Session.Schema_String,
+          "Optional target context URL; defaults to the startup root", false))))
     assertEquals(fixture.annotations,
-      MCP_Session.Tool_Annotations(Some(false), Some(false), Some(true), Some(false)))
+      MCP_Session.Tool_Annotations(Some(true), Some(true), None, Some(false)))
+    assertEquals(session.ml_run("MCP_Tools.edit_summary", JSON.Object(
+      "path" -> "Demo.thy",
+      "edits" -> List(JSON.Object("old_text" -> "old", "new_text" -> "new")))),
+      MCP_Session.Ok("Demo.thy:1"))
   }
 
   test("bridge: ml_run round trip") {
@@ -608,14 +614,15 @@ class MCP_Run_Tool_Async_Tests
       File.write(dir + Path.basic(theory + ".thy"),
         "theory " + theory + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
         "ML \\<open>val lifecycle = Synchronized.var \"deadline lifecycle\" \"idle\";\\<close>\n" +
-        "mcp_tool slow = run \\<open>fn _ => fn _ => let " +
+        "mcp_tool slow (description \\<open>slow fixture\\<close>) :: \\<open>unit\\<close> = run \\<open>fn _ => fn () => let " +
         "val _ = Synchronized.change lifecycle (K \"started\"); " +
         "val result = Exn.capture_body (fn () => (OS.Process.sleep (Time.fromReal 5.0); \"done\")); " +
         "val _ = Thread_Attributes.uninterruptible_body (fn _ => Synchronized.change lifecycle " +
         "(K (if (case result of Exn.Exn exn => Exn.is_interrupt exn | Exn.Res _ => false) then \"interrupted\" else \"finished\"))); " +
-        "in Exn.release result end\\<close> (description \\<open>slow fixture\\<close>) (annotations mutating)\n" +
-        "mcp_tool state = run \\<open>fn _ => fn _ => Synchronized.value lifecycle\\<close> " +
-        "(description \\<open>lifecycle fixture\\<close>) (annotations read_only)\nend\n")
+        "in Exn.release result end\\<close> (annotations mutating)\n" +
+        "mcp_tool state (description \\<open>lifecycle fixture\\<close>) :: \\<open>unit\\<close> " +
+        "= run \\<open>fn _ => fn () => Synchronized.value lifecycle\\<close> " +
+        "(annotations read_only)\nend\n")
       val timed = MCP_Session.start(MCP_Test_Config.options + "mcp_request_timeout=1.0",
         sessionName, MCP_Test_Config.session_dirs :+ dir, theory, McpBridgeProfile.base,
         MCP_Test_Config.progress)

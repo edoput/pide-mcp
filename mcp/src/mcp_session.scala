@@ -203,52 +203,27 @@ object MCP_Session {
   case class Ok(text: String) extends Result { def ok = true }
   case class Error(message: String) extends Result { def ok = false }
 
-  /* mirrors MCP_Tool.ptyp (MCP_Tools.thy) exactly -- the isar params
-     clause's closed type universe (plans/param_schema_v2). Enum/List_Of
-     are not reachable from isar until steps 3/4 land their parsers, but
-     the ADT (like the ML datatype) carries them from this step on. */
-  sealed abstract class Ptyp
-  case object Ptyp_String extends Ptyp
-  case object Ptyp_Source extends Ptyp
-  case object Ptyp_Args extends Ptyp
-  case object Ptyp_Nat extends Ptyp
-  case object Ptyp_Int extends Ptyp
-  case object Ptyp_Bool extends Ptyp
-  case object Ptyp_Term extends Ptyp
-  case object Ptyp_Typ extends Ptyp
-  case object Ptyp_Fact extends Ptyp
-  case class Ptyp_Enum(items: List[String]) extends Ptyp
-  case class Ptyp_List_Of(elem: Ptyp) extends Ptyp
+  sealed abstract class Tool_Schema
+  case object Schema_String extends Tool_Schema
+  case object Schema_Bool extends Tool_Schema
+  case object Schema_Integer extends Tool_Schema
+  case class Schema_Array(item: Tool_Schema) extends Tool_Schema
+  case class Schema_Object(fields: List[Schema_Field]) extends Tool_Schema
+  case class Schema_Field(
+    name: String, schema: Tool_Schema, description: String, required: Boolean)
 
-  /* TAG ORDER MUST MATCH MCP_Tools.thy's encode_ptyp EXACTLY: 0 String,
-     1 Source, 2 Args, 3 Nat, 4 Int, 5 Bool, 6 Term, 7 Typ, 8 Fact,
-     9 Enum, 10 List_Of. Every nullary scalar encodes to identical bytes
-     (empty attributes, empty body), so a mis-ordered list here would
-     decode e.g. Nat as Int SILENTLY -- no exception, just a wrong json
-     type (plans/param_schema_v2, "THE HAZARD"). Recursive for List_Of,
-     hence a `def`, not a `val`. */
-  def decode_ptyp(body: XML.Body): Ptyp = {
+  def decode_schema(body: XML.Body): Tool_Schema = {
     import XML.Decode._
-    variant[Ptyp](List(
-      { case _ => Ptyp_String },
-      { case _ => Ptyp_Source },
-      { case _ => Ptyp_Args },
-      { case _ => Ptyp_Nat },
-      { case _ => Ptyp_Int },
-      { case _ => Ptyp_Bool },
-      { case _ => Ptyp_Term },
-      { case _ => Ptyp_Typ },
-      { case _ => Ptyp_Fact },
-      { case (_, ts) => Ptyp_Enum(list(string)(ts)) },
-      { case (_, ts) => Ptyp_List_Of(decode_ptyp(ts)) }))(body)
+    variant[Tool_Schema](List(
+      { case _ => Schema_String },
+      { case _ => Schema_Bool },
+      { case _ => Schema_Integer },
+      { case (_, ts) => Schema_Array(decode_schema(ts)) },
+      { case (_, ts) =>
+          Schema_Object(list(pair(string, pair(decode_schema _, pair(string, bool))))(ts)
+            .map { case (name, (schema, (description, required))) =>
+              Schema_Field(name, schema, description, required) }) }))(body)
   }
-
-  case class Tool_Param(
-    name: String,
-    typ: Ptyp,
-    required: Boolean,
-    default: Option[String],
-    description: String)
 
   /* mirrors MCP_Tool.annotations (MCP_Tools.thy) exactly -- the four MCP
      hint flags, each independently absent (no premise proven) or set
@@ -278,7 +253,7 @@ object MCP_Session {
     name: String,
     description: String,
     form: String,
-    params: List[Tool_Param],
+    schema: Tool_Schema,
     annotations: Tool_Annotations)
 
   /* The tools operation payload (plans/builtin_activation): ML rows (active,
@@ -292,12 +267,9 @@ object MCP_Session {
   def decode_tools(body: XML.Body): List[Tool_Row] = {
     import XML.Decode._
     list(pair(string, pair(string, pair(string,
-      pair(list(pair(string, pair(decode_ptyp _, pair(bool, pair(option(string), string))))),
-        decode_annotations _)))))(body)
-      .map({ case (name, (description, (form, (params, annotations)))) =>
-        Tool_Row(name, description, form,
-          params.map({ case (n, (t, (r, (d, ds)))) => Tool_Param(n, t, r, d, ds) }),
-          annotations)
+      pair(decode_schema _, decode_annotations _)))))(body)
+      .map({ case (name, (description, (form, (schema, annotations)))) =>
+        Tool_Row(name, description, form, schema, annotations)
       })
   }
 

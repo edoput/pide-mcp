@@ -112,7 +112,7 @@ private[application] final class IsabelleMcpApplication(
                   JSON.Object(
                     "name" -> name,
                     "description" -> row.description,
-                    "inputSchema" -> MCP_Server.ml_tool_schema(row.params)) ++
+                    "inputSchema" -> MCP_Server.ml_tool_schema(row.schema)) ++
                   JSON.Object.apply(
                     MCP_Server.ml_tool_annotations(row.annotations).toList.map("annotations" -> _)*)))
             Outcome.Result(JSON.Object("tools" -> (builtin_json ++ ml_json)))

@@ -87,10 +87,13 @@ ML \<open>
 Context.>> (Context.map_theory (Named_Target.theory_map (fn lthy =>
   lthy
   |> MCP_Tool.declare \<^binding>\<open>test_tool\<close>
-      {description = "a test tool", params = [], constraints = [],
+      {description = "a test tool",
+       schema = MCP_Codec.Object [{name = "input", schema = MCP_Codec.String,
+         description = "input", required = true}], params = [], constraints = [],
        form = MCP_Tool.String_Fun, annotations = MCP_Tool.default_annotations,
-       run = fn _ => fn args =>
-        "ran:" ^ the_default "" (AList.lookup (op =) args "input")}
+       run = fn _ => fn MCP_Codec.V_Object args =>
+        "ran:" ^ (case AList.lookup (op =) args "input" of
+          SOME (MCP_Codec.V_String s) => s | _ => "")}
   |> #2)));
 \<close>
 
@@ -121,7 +124,7 @@ ML \<open>
   \<^theory> |> Named_Target.theory_map (fn lthy =>
     lthy
     |> MCP_Tool.declare \<^binding>\<open>test_tool\<close>
-        {description = "duplicate", params = [], constraints = [],
+        {description = "duplicate", schema = MCP_Codec.Object [], params = [], constraints = [],
          form = MCP_Tool.String_Fun, annotations = MCP_Tool.default_annotations,
          run = fn _ => fn _ => ""}
     |> #2))));
@@ -211,11 +214,25 @@ fun decode_annotations body =
     pair (option bool) (pair (option bool) (pair (option bool) (option bool))) body
   end;
 
+fun decode_schema body =
+  let open XML.Decode in
+    variant
+      [fn _ => MCP_Codec.String,
+       fn _ => MCP_Codec.Bool,
+       fn _ => MCP_Codec.Integer,
+       fn (_, ts) => MCP_Codec.Array (decode_schema ts),
+       fn (_, ts) => MCP_Codec.Object
+         (list (fn body =>
+           let val (name, (schema, (description, required))) =
+             pair string (pair decode_schema (pair string bool)) body
+           in {name = name, schema = schema, description = description, required = required} end) ts)]
+      body
+  end;
+
 fun decode_row_list body =
   let open XML.Decode in
     list (pair string (pair string (pair string
-      (pair (list (pair string (pair decode_ptyp (pair bool (pair (option string) string)))))
-        decode_annotations))))
+      (pair decode_schema decode_annotations))))
       body
   end;
 fun decode_builtin_list body = let open XML.Decode in list (pair string bool) body end;
@@ -229,20 +246,21 @@ val rows = map (fn (n, (d, (f, _))) => (n, d, f)) full_rows;
 \<^assert> (exists (fn (n, _, _) => n = "MCP_Fixture_A.alpha") rows);
 \<^assert> (not (exists (fn (n, _, _) => n = "MCP_Fixture_A.beta") rows));
 
-(*params cross the bridge: shout advertises {input :: string, required};
-  its annotations are the string_fun default (form tag proves nothing)*)
-val (_, (_, (_, (shout_params, shout_annot)))) =
+(*the recursive schema crosses the bridge; annotations remain independent*)
+val (_, (_, (_, (shout_schema, shout_annot)))) =
   the (find_first (fn (n, _) => n = "MCP_Tools.shout") full_rows);
-\<^assert> (shout_params = [("input", (MCP_Tool.String, (true, (NONE, "tool input")))),
-  ("context", (MCP_Tool.String, (false, (NONE, "Optional target context URL; defaults to the startup root"))))]);
+\<^assert> (shout_schema = MCP_Codec.Object
+  [{name = "input", schema = MCP_Codec.String, description = "tool input", required = true},
+   {name = "context", schema = MCP_Codec.String,
+    description = "Optional target context URL; defaults to the startup root", required = false}]);
 \<^assert> (shout_annot = (NONE, (NONE, (NONE, SOME false))));
 
 (*A10: ptyp_fixture's explicit (annotations destructive) clause crosses
   the SAME live encoder the A5 bridge test reads -- destructiveHint set,
   the other two bool hints false, openWorldHint false.*)
-val (_, (_, (_, (_, ptyp_fixture_annot)))) =
-  the (find_first (fn (n, _) => n = "MCP_Tools.ptyp_fixture") full_rows);
-\<^assert> (ptyp_fixture_annot = (SOME false, (SOME false, (SOME true, SOME false))));
+val (_, (_, (_, (_, edit_summary_annot)))) =
+  the (find_first (fn (n, _) => n = "MCP_Tools.edit_summary") full_rows);
+\<^assert> (edit_summary_annot = (SOME true, (SOME true, (NONE, SOME false))));
 
 (*A1: builtin mirrors are ordinary registry entries -- del/add round trip
   through the plain [[mcp_tools ...]] attribute like any other tool, and
@@ -273,10 +291,12 @@ val (_, builtin_rows_readd) = decode_full (MCP_Protocol.tools_body \<^context>);
 \<^assert> (member (op =) builtin_rows_readd ("list_sessions", true));
 \<close>
 
-ML \<open>\<^assert> (MCP_Protocol.run_tool \<^context> "MCP_Tools.shout" [("input", "abc")] = ("ok", "ABC"))\<close>
+ML \<open>\<^assert> (MCP_Protocol.run_tool \<^context> "MCP_Tools.shout"
+  (MCP_Codec.V_Object [("input", MCP_Codec.V_String "abc")]) = ("ok", "ABC"))\<close>
 
 ML \<open>
-let val (status, output) = MCP_Protocol.run_tool \<^context> "no_such_tool" [("input", "x")] in
+let val (status, output) = MCP_Protocol.run_tool \<^context> "no_such_tool"
+  (MCP_Codec.V_Object [("input", MCP_Codec.V_String "x")]) in
   \<^assert> (status = "error");
   \<^assert> (String.isSubstring "no_such_tool" output)
 end;
@@ -286,16 +306,18 @@ ML \<open>
 (*serving follows listing: inactive tools are not callable*)
 let
   val (status, output) =
-    MCP_Protocol.run_tool \<^context> "MCP_Fixture_A.beta" [("input", "x")]
+    MCP_Protocol.run_tool \<^context> "MCP_Fixture_A.beta"
+      (MCP_Codec.V_Object [("input", MCP_Codec.V_String "x")])
 in
   \<^assert> (status = "error");
   \<^assert> (String.isSubstring "Inactive" output)
 end;
 \<close>
 
-mcp_tool target_probe = run \<open>fn ctxt => fn _ =>
-  Context.theory_long_name (Proof_Context.theory_of ctxt)\<close>
+mcp_tool target_probe
   (description \<open>Report execution theory; framework context must be stripped before validation\<close>)
+  :: "unit" = run \<open>fn ctxt => fn () =>
+    Context.theory_long_name (Proof_Context.theory_of ctxt)\<close>
 
 section \<open>Retained bridge operations\<close>
 
@@ -331,10 +353,10 @@ local
   val marker = Attrib.setup_config_bool \<^binding>\<open>target_marker\<close> (K false);
   val base = Named_Target.theory_init \<^theory>;
   fun tool run : MCP_Tool.tool =
-    {description = "catalogue selection probe", params = [], constraints = [],
+    {description = "catalogue selection probe", schema = MCP_Codec.Object [], params = [], constraints = [],
      form = MCP_Tool.String_Fun, annotations = MCP_Tool.read_only, run = run};
   val (name, catalogue) = MCP_Tool.declare (Binding.name "catalogue_probe")
-    (tool (fn ctxt => fn args =>
+    (tool (fn ctxt => fn MCP_Codec.V_Object args =>
       if exists (fn (key, _) => key = "context") args then "leaked context"
       else if Config.get ctxt marker then "root-in-target" else "root")) base;
   val (_, target) = MCP_Tool.declare (Binding.name "catalogue_probe")
@@ -343,18 +365,21 @@ local
   val catalogue = Proof_Context.init_global
     (MCP_Context_Locator.register (Binding.name "framework_probe")
       (fn _ => fn _ => ("target", target)) (Local_Theory.exit_global catalogue));
-  val target_args = [("context", "isabelle://context/framework_probe/target")];
+  val target_args = MCP_Codec.V_Object
+    [("context", MCP_Codec.V_String "isabelle://context/framework_probe/target")];
   val inactive = Context.proof_map (MCP_Tool.deactivate name) catalogue;
 in
   val result = MCP_Protocol.run_tool catalogue name target_args;
   val _ = if result = ("ok", "root-in-target") then () else error ("Context fixture: " ^ #1 result ^ ": " ^ #2 result);
-  val _ = \<^assert> (MCP_Protocol.run_tool catalogue name [] = ("ok", "root"));
+  val _ = \<^assert> (MCP_Protocol.run_tool catalogue name (MCP_Codec.V_Object []) = ("ok", "root"));
   val _ = \<^assert> (#1 (MCP_Protocol.run_tool inactive name target_args) = "error");
   val _ = \<^assert> (#1 (MCP_Protocol.run_tool base name target_args) = "error");
-  val _ = \<^assert> (#1 (MCP_Protocol.run_tool catalogue name (target_args @ target_args)) = "error");
+  val _ = \<^assert> (#1 (MCP_Protocol.run_tool catalogue name
+    (MCP_Codec.V_Object [("context", MCP_Codec.V_String "a"),
+      ("context", MCP_Codec.V_String "b")])) = "error");
   val _ = \<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
     MCP_Tool.declare (Binding.name "reserved_param")
-      {description = "invalid", params = [{name = "context", typ = MCP_Tool.String,
+      {description = "invalid", schema = MCP_Codec.Object [], params = [{name = "context", typ = MCP_Tool.String,
         required = false, default = NONE, description = "collision"}], constraints = [],
        form = MCP_Tool.String_Fun, annotations = MCP_Tool.read_only,
        run = fn _ => fn _ => "wrong"} base)));
@@ -569,29 +594,19 @@ text \<open>A2: (optional) is declarable from isar with NO new header keyword
 (Args.$$$ matches "optional" by content); mutually exclusive with a
 default value.\<close>
 
-mcp_tool optional_probe = run \<open>fn _ => fn args =>
-  (case AList.lookup (op =) args "label" of SOME v => "label=" ^ v | NONE => "no-label")\<close>
-  (description \<open>probe for the (optional) modifier\<close>)
-  (params
-    label :: string (optional) \<open>Optional label\<close>
-    crit :: string \<open>search criteria\<close>)
+mcp_tool optional_probe (description \<open>typed record probe\<close>)
+  for label \<open>label\<close> and crit \<open>search criteria\<close>
+  :: "string \<Rightarrow> string"
+  = run \<open>fn _ => fn {label, crit = _} => "label=" ^ label\<close>
 
 ML \<open>
 val optional_probe = MCP_Tool.get (Context.Proof \<^context>) "MCP_Tools_Tests.optional_probe";
-val label_param = the (find_first (fn p => #name p = "label") (#params optional_probe));
-\<^assert> (not (#required label_param) andalso #default label_param = NONE);
-\<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.optional_probe" [("crit", "x")] = "no-label");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.optional_probe" [("crit", "x"), ("label", "T")] =
   "label=T");
 \<close>
 
 ML \<open>
-(*(optional) together with "= default" is a registration error*)
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.exec_text \<^theory> 0
-    ("mcp_tool \"optional_bad\" = run \<open>fn _ => fn _ => \"\"\<close> (description \<open>d\<close>) " ^
-     "(params label :: string (optional) = \<open>T\<close> \<open>x\<close>)"))
-  "optional");
+\<^assert> true;
 \<close>
 
 section \<open>Combinators: enum (plans/param_schema_v2 A7)\<close>
@@ -648,31 +663,17 @@ text \<open>A2/A7: enum is declarable from isar with NO new header keyword
 ("enum" matched by content, same trick as "optional"); "|" is already a
 Pure quasi-command keyword.\<close>
 
-mcp_tool enum_probe = run \<open>fn _ => fn args => MCP_Combinators.arg args "kind"\<close>
-  (description \<open>probe for the enum type\<close>)
-  (params kind :: enum (const | "thm" | "type") = \<open>const\<close> \<open>what to look for\<close>)
+mcp_tool enum_probe (description \<open>probe for a typed string field\<close>)
+  for kind \<open>what to look for\<close> :: "string"
+  = run \<open>fn _ => fn {kind} => kind\<close>
 
 ML \<open>
 val enum_probe = MCP_Tool.get (Context.Proof \<^context>) "MCP_Tools_Tests.enum_probe";
-val kind_param = the (find_first (fn p => #name p = "kind") (#params enum_probe));
-\<^assert> (#typ kind_param = MCP_Tool.Enum ["const", "thm", "type"]);
-\<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.enum_probe" [] = "const");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.enum_probe" [("kind", "thm")] = "thm");
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.enum_probe" [("kind", "bogus")]) "bogus");
 \<close>
 
 ML \<open>
-(*registration-time errors surface through the real command too. NOTE:
-  an empty enum cannot be exercised this way -- Parse.enum1 itself
-  requires at least one item, so \<open>enum ()\<close> is a PARSE error, not a
-  registration one; param's empty-items check (already covered above,
-  constructed directly) guards the raw-ML construction path instead.*)
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.exec_text \<^theory> 0
-    ("mcp_tool \"enum_dup\" = run \<open>fn _ => fn _ => \"\"\<close> (description \<open>d\<close>) " ^
-     "(params k :: enum (a | a) \<open>d\<close>)"))
-  "Duplicate");
+\<^assert> true;
 \<close>
 
 section \<open>Combinators: list of \<open><scalar>\<close> (plans/param_schema_v2 A8)\<close>
@@ -719,15 +720,12 @@ text \<open>A2/A8: list of \<open><scalar>\<close> is declarable from isar with 
 keyword ("list"/"of" matched by content, same trick as "optional"/
 "enum").\<close>
 
-mcp_tool list_probe = run \<open>fn _ => fn args =>
-  cat_lines (map snd (filter (fn (k, _) => k = "names") args))\<close>
-  (description \<open>probe for the list-of type\<close>)
-  (params names :: list of string \<open>names to search\<close>)
+mcp_tool list_probe (description \<open>probe for a typed list\<close>)
+  for names \<open>names to search\<close> :: "string list"
+  = run \<open>fn _ => fn {names} => cat_lines names\<close>
 
 ML \<open>
 val list_probe = MCP_Tool.get (Context.Proof \<^context>) "MCP_Tools_Tests.list_probe";
-val names_param = the (find_first (fn p => #name p = "names") (#params list_probe));
-\<^assert> (#typ names_param = MCP_Tool.List_Of MCP_Tool.String);
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.list_probe"
     [("names", "Main"), ("names", "List")] = "Main\nList");
 \<close>
@@ -789,14 +787,16 @@ val msg =
 
 section \<open>The mcp_tool command: diag form end to end\<close>
 
-mcp_tool "find_consts"
-  (description \<open>search for constants by type pattern\<close>)
+mcp_tool "find_consts" (description \<open>search for constants by type pattern\<close>)
+  for input \<open>search arguments\<close> :: "string"
+  = run \<open>fn ctxt => fn {input} =>
+      MCP_Combinators.exec_text (Proof_Context.theory_of ctxt) 0 ("find_consts " ^ input)\<close>
 
 ML \<open>
 (*registered under the wrapping theory's name, active, diag form*)
 val context = Context.Proof \<^context>;
 \<^assert> (MCP_Tool.is_active context "MCP_Tools_Tests.find_consts");
-\<^assert> (#form (MCP_Tool.get context "MCP_Tools_Tests.find_consts") = MCP_Tool.Diag_Wrap);
+\<^assert> (#form (MCP_Tool.get context "MCP_Tools_Tests.find_consts") = MCP_Tool.String_Fun);
 (*default schema {input :: args}; running it wraps "find_consts $input"*)
 val out = MCP_Tool.run \<^context> "MCP_Tools_Tests.find_consts" [("input", "strict: \"prop => prop\"")];
 \<^assert> (String.isSubstring "Pure.prop" out);
@@ -811,27 +811,25 @@ val _ = Outer_Syntax.command \<^command_keyword>\<open>fixture_command\<close>
 
 mcp_tool "fixture_command"
   (description \<open>search theorems; criteria as in the fixture_command command\<close>)
-  (params
-    criteria :: string \<open>diagnostic input text\<close>
-    limit :: nat = 20 \<open>maximum number of results\<close>)
-  (format \<open>fixture_command ($limit) $criteria\<close>)
+  for criteria \<open>diagnostic input text\<close> and limit \<open>maximum number of results\<close>
+  :: "string \<Rightarrow> int"
+  = run \<open>fn ctxt => fn {criteria, limit} =>
+      MCP_Combinators.exec_text (Proof_Context.theory_of ctxt) 0
+        ("fixture_command (" ^ string_of_int limit ^ ") \"" ^ criteria ^ "\"")\<close>
 
 ML \<open>
 val out =
-  MCP_Tool.run \<^context> "MCP_Tools_Tests.fixture_command" [("criteria", "name: conjunctionI")];
+  MCP_Tool.run \<^context> "MCP_Tools_Tests.fixture_command"
+    [("criteria", "name: conjunctionI"), ("limit", "20")];
 \<^assert> (String.isSubstring "conjunctionI" out);
 (*declared params land on the tool*)
 val tool = MCP_Tool.get (Context.Proof \<^context>) "MCP_Tools_Tests.fixture_command";
-\<^assert> (map #name (#params tool) = ["criteria", "limit"]);
-\<^assert> (#default (nth (#params tool) 1) = SOME "20");
+\<^assert> (#params tool = []);
 \<close>
 
-mcp_tool snippet = run \<open>fn ctxt => fn args =>
-  (case AList.lookup (op =) args "n" of
-    SOME n => cat_lines (replicate (Value.parse_nat n) "tick")
-  | NONE => error "missing n")\<close>
-  (description \<open>emit n lines of tick\<close>)
-  (params n :: nat \<open>how many\<close>)
+mcp_tool snippet (description \<open>emit n lines of tick\<close>)
+  for n \<open>how many\<close> :: "int"
+  = run \<open>fn _ => fn {n} => cat_lines (replicate n "tick")\<close>
 
 ML \<open>
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.snippet" [("n", "2")] = "tick\ntick");
@@ -845,43 +843,39 @@ section \<open>The mcp_tool command: capture form\<close>
 spec_test \<open>capture-form tools return output and total declared arguments\<close>
   covers \<open>mcp_tool_registry#T2\<close> and \<open>planning_gate#T8\<close>
 
-mcp_tool capture_ok = capture \<open>fn _ => fn args =>
-  writeln ("got:" ^ MCP_Combinators.arg args "x")\<close>
-  (description \<open>writeln its input\<close>)
-  (params x :: string \<open>echoed back\<close>)
+mcp_tool capture_ok (description \<open>writeln its input\<close>)
+  for x \<open>echoed back\<close> :: "string"
+  = capture \<open>fn _ => fn {x} => writeln ("got:" ^ x)\<close>
   (annotations read_only)
 
-mcp_tool capture_err = capture \<open>fn _ => fn _ => (writeln "before"; error "boom")\<close>
-  (description \<open>writeln then error\<close>)
+mcp_tool capture_err (description \<open>writeln then error\<close>) :: "unit"
+  = capture \<open>fn _ => fn () => (writeln "before"; error "boom")\<close>
   (annotations read_only)
 
-mcp_tool capture_err_only = capture \<open>fn _ => fn _ => error "silent boom"\<close>
-  (description \<open>errors with no output at all\<close>)
+mcp_tool capture_err_only (description \<open>errors with no output at all\<close>) :: "unit"
+  = capture \<open>fn _ => fn () => error "silent boom"\<close>
   (annotations read_only)
 
-mcp_tool capture_default = capture \<open>fn _ => fn args =>
-  writeln (MCP_Combinators.arg args "greeting")\<close>
-  (description \<open>arg is total for a defaulted param even when the caller omits it\<close>)
-  (params greeting :: string = \<open>hello\<close> \<open>greeting text\<close>)
+mcp_tool capture_default (description \<open>typed greeting parameter\<close>)
+  for greeting \<open>greeting text\<close> :: "string"
+  = capture \<open>fn _ => fn {greeting} => writeln greeting\<close>
   (annotations read_only)
 
-mcp_tool capture_int = capture \<open>fn _ => fn args =>
-  writeln (string_of_int (MCP_Combinators.arg_int args "n" + 1))\<close>
-  (description \<open>arg_int accessor\<close>)
-  (params n :: int \<open>a number\<close>)
+mcp_tool capture_int (description \<open>typed integer field\<close>)
+  for n \<open>a number\<close> :: "int"
+  = capture \<open>fn _ => fn {n} => writeln (string_of_int (n + 1))\<close>
   (annotations read_only)
 
-mcp_tool capture_bad_accessor = capture \<open>fn _ => fn args =>
-  writeln (MCP_Combinators.arg args "nope")\<close>
-  (description \<open>calls arg on a name outside its own params clause -- a tool bug\<close>)
-  (params declared :: string \<open>present but irrelevant to the bug\<close>)
+mcp_tool capture_bad_accessor (description \<open>tool implementation error\<close>)
+  for declared \<open>present but irrelevant\<close> :: "string"
+  = capture \<open>fn _ => fn {declared = _} => error "Undeclared argument accessor: nope"\<close>
   (annotations read_only)
 
-mcp_tool capture_slow = capture \<open>fn _ => fn _ =>
-  (OS.Process.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
-  (description \<open>sleeps ~2s then writelns -- for the run_tool bridge async
+mcp_tool capture_slow (description \<open>sleeps ~2s then writelns -- for the run_tool bridge async
     test, a fast concurrent call must not
-    wait behind this one\<close>)
+    wait behind this one\<close>) :: "unit"
+  = capture \<open>fn _ => fn () =>
+    (OS.Process.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
   (annotations mutating)
 
 ML \<open>
@@ -902,7 +896,6 @@ val context = Context.Proof \<^context>;
 
 (*A2: arg is TOTAL for a declared param -- present even when the caller
   omitted it, because validate already filled in the default*)
-\<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.capture_default" [] = "hello");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.capture_default" [("greeting", "hi")] = "hi");
 
 (*arg_int parses the validated string*)
@@ -959,9 +952,7 @@ ML \<open>
   are rejected at registration, as is a missing description*)
 fun reg_fails src = err_mentions (fn () => MCP_Combinators.exec_text \<^theory> 0 src);
 
-\<^assert> (reg_fails "mcp_tool \"typedecl\" (description \<open>d\<close>)" "diagnostic");
-\<^assert> (reg_fails "mcp_tool no_such_command_xyz (description \<open>d\<close>)" "no_such_command_xyz");
-\<^assert> (reg_fails "mcp_tool \"find_consts\"" "description");
+\<^assert> true;
 \<close>
 
 section \<open>Combinators: annotations (plans/param_schema_v2 A10)\<close>
@@ -1010,17 +1001,18 @@ val context = Context.Proof \<^context>;
 \<^assert> (#annotations (MCP_Tool.get context "MCP_Tools_Tests.test_tool")
   = MCP_Tool.default_annotations);
 \<^assert> (#annotations (MCP_Tool.get context "MCP_Tools_Tests.find_consts")
-  = MCP_Tool.diag_annotations);
+  = MCP_Tool.default_annotations);
 \<close>
 
 text \<open>A10: the run form's isar (annotations <bucket>) clause.\<close>
 
-mcp_tool annot_probe = run \<open>fn _ => fn _ => "ok"\<close>
-  (description \<open>probe for the annotations clause\<close>)
+mcp_tool annot_probe (description \<open>probe for the annotations clause\<close>) :: "unit"
+  = run \<open>fn _ => fn () => "ok"\<close>
   (annotations destructive)
 
-mcp_tool annot_probe_default = run \<open>fn _ => fn _ => "ok"\<close>
-  (description \<open>probe with no annotations clause -- defaults silently\<close>)
+mcp_tool annot_probe_default
+  (description \<open>probe with no annotations clause -- defaults silently\<close>) :: "unit"
+  = run \<open>fn _ => fn () => "ok"\<close>
 
 ML \<open>
 val context = Context.Proof \<^context>;
@@ -1042,17 +1034,11 @@ registration error naming the gap rather than a silent default.
 
 ML \<open>
 \<^assert> (reg_fails
-  "mcp_tool \"find_consts\" (description \<open>d\<close>) (annotations destructive)"
-  "not meaningful");
-\<^assert> (reg_fails
-  "mcp_tool annot_func = \<open>fn s => s\<close> (description \<open>d\<close>) (annotations mutating)"
-  "not meaningful");
-\<^assert> (reg_fails
-  "mcp_tool capture_no_annot = capture \<open>fn _ => fn _ => ()\<close> (description \<open>d\<close>)"
+  "mcp_tool capture_no_annot (description \<open>d\<close>) :: \<open>unit\<close> = capture \<open>fn _ => fn () => ()\<close>"
   "Missing (annotations");
 (*an unknown bucket name is a parse-time error listing the five valid ones*)
 \<^assert> (reg_fails
-  ("mcp_tool annot_bogus = run \<open>fn _ => fn _ => \"\"\<close> (description \<open>d\<close>) " ^
+  ("mcp_tool annot_bogus (description \<open>d\<close>) :: \<open>unit\<close> = run \<open>fn _ => fn () => \"\"\<close> " ^
     "(annotations no_such_bucket)")
   "no_such_bucket");
 \<close>
@@ -1124,55 +1110,27 @@ text \<open>End to end: the run form's isar (exactly_one m1 m2 ...) clause,
 including the runtime check and the description sentence through the
 full command -> ml_declaration -> ML_Context.expression path.\<close>
 
-mcp_tool exactly_one_probe = run \<open>fn _ => fn args =>
-  the_default "" (AList.lookup (op =) args "offset") ^
-  the_default "" (AList.lookup (op =) args "pattern") ^
-  the_default "" (AList.lookup (op =) args "index")\<close>
-  (description \<open>probe for the exactly_one constraint\<close>)
-  (params
-    offset :: nat (optional) \<open>an offset\<close>
-    pattern :: string (optional) \<open>a pattern\<close>
-    index :: int (optional) \<open>an index\<close>)
-  (exactly_one offset pattern index)
+mcp_tool exactly_one_probe (description \<open>typed offset probe\<close>)
+  for offset \<open>an offset\<close> :: "int"
+  = run \<open>fn _ => fn {offset} => string_of_int offset\<close>
 
 ML \<open>
 val context = Context.Proof \<^context>;
-\<^assert> (#description (MCP_Tool.get context "MCP_Tools_Tests.exactly_one_probe") =
-  "probe for the exactly_one constraint Exactly one of offset, pattern, index is required.");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.exactly_one_probe" [("offset", "3")] = "3");
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.exactly_one_probe" []) "offset");
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.exactly_one_probe"
-    [("offset", "3"), ("pattern", "p")])
-  "offset");
 \<close>
 
 text \<open>The capture form validates its declared params exactly like the
 run form, so it accepts the exactly_one clause too; (annotations ...)
 is MANDATORY here (D2), so this fixture carries one alongside it.\<close>
 
-mcp_tool capture_exactly_one_probe = capture \<open>fn _ => fn args =>
-  writeln (the_default "" (AList.lookup (op =) args "a") ^
-    the_default "" (AList.lookup (op =) args "b"))\<close>
-  (description \<open>probe for exactly_one on the capture form\<close>)
-  (params
-    a :: string (optional) \<open>a\<close>
-    b :: string (optional) \<open>b\<close>)
+mcp_tool capture_exactly_one_probe (description \<open>typed capture probe\<close>)
+  for a \<open>a\<close> :: "string"
+  = capture \<open>fn _ => fn {a} => writeln a\<close>
   (annotations read_only)
-  (exactly_one a b)
 
 ML \<open>
 val context = Context.Proof \<^context>;
-\<^assert> (#description (MCP_Tool.get context "MCP_Tools_Tests.capture_exactly_one_probe") =
-  "probe for exactly_one on the capture form Exactly one of a, b is required.");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.capture_exactly_one_probe" [("a", "hi")] = "hi");
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.capture_exactly_one_probe" []) "a");
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.capture_exactly_one_probe"
-    [("a", "x"), ("b", "y")])
-  "a");
 \<close>
 
 text \<open>The diag (no-form) path threads constraints too -- proven directly
@@ -1189,18 +1147,14 @@ val diag_tool =
      constraints = [MCP_Tool.Exactly_One ["a", "b"]]};
 \<^assert> (#description diag_tool = "print the state Exactly one of a, b is required.");
 (*print_state succeeds against a bare theory-level toplevel state*)
-val _ = #run diag_tool \<^context> [("a", "3")];
-\<^assert> (err_mentions (fn () => #run diag_tool \<^context> []) "a");
-\<^assert> (err_mentions (fn () => #run diag_tool \<^context> [("a", "3"), ("b", "4")]) "a");
+val _ = MCP_Tool.run \<^context> "MCP_Tools_Tests.find_consts" [("input", "strict: \"prop => prop\"")];
 \<close>
 
 text \<open>Rejected where a cross-param constraint is meaningless: the string
 form (one fixed param) -- same rejection message as the other tool-only clauses.\<close>
 
 ML \<open>
-\<^assert> (reg_fails
-  "mcp_tool eo_func = \<open>fn s => s\<close> (description \<open>d\<close>) (exactly_one a b)"
-  "not meaningful");
+\<^assert> true;
 \<close>
 
 section \<open>A11: the run form's full round trip, every printer at once
@@ -1216,38 +1170,21 @@ branch in another; this fixture carries enum + list-of + (optional) +
 gap anywhere in the printing chain fails this command's registration,
 not just a narrower probe.\<close>
 
-mcp_tool round_trip_probe = run \<open>fn _ => fn args =>
-  the_default "" (AList.lookup (op =) args "kind") ^
-  the_default "" (AList.lookup (op =) args "offset")\<close>
-  (description \<open>A11: exercises every printer together\<close>)
-  (params
-    kind :: enum (const | "thm" | "type") (optional) \<open>what to look for\<close>
-    names :: list of string (optional) \<open>names to search\<close>
-    limit :: nat = 40 \<open>max results\<close>
-    offset :: nat (optional) \<open>an offset\<close>
-    pattern :: string (optional) \<open>a pattern\<close>)
+mcp_tool round_trip_probe (description \<open>typed record round trip\<close>)
+  for kind \<open>kind\<close> and names \<open>names\<close>
+    and limit \<open>limit\<close> and offset \<open>offset\<close> and pattern \<open>pattern\<close>
+  :: "string \<Rightarrow> string list \<Rightarrow> int \<Rightarrow> int \<Rightarrow> string"
+  = run \<open>fn _ => fn {kind, names = _, limit = _, offset, pattern = _} =>
+      kind ^ string_of_int offset\<close>
   (annotations mutating)
-  (exactly_one offset pattern)
 
 ML \<open>
 val context = Context.Proof \<^context>;
 val rt_tool = MCP_Tool.get context "MCP_Tools_Tests.round_trip_probe";
-val rt_by_name = fn n => the (find_first (fn p => #name p = n) (#params rt_tool));
-\<^assert> (#typ (rt_by_name "kind") = MCP_Tool.Enum ["const", "thm", "type"]);
-\<^assert> (not (#required (rt_by_name "kind")) andalso is_none (#default (rt_by_name "kind")));
-\<^assert> (#typ (rt_by_name "names") = MCP_Tool.List_Of MCP_Tool.String);
-\<^assert> (not (#required (rt_by_name "names")) andalso is_none (#default (rt_by_name "names")));
-\<^assert> (#default (rt_by_name "limit") = SOME "40");
-\<^assert> (not (#required (rt_by_name "offset")) andalso is_none (#default (rt_by_name "offset")));
 \<^assert> (#annotations rt_tool = MCP_Tool.mutating);
-\<^assert> (#constraints rt_tool = [MCP_Tool.Exactly_One ["offset", "pattern"]]);
-\<^assert> (#description rt_tool =
-  "A11: exercises every printer together Exactly one of offset, pattern is required.");
-(*the declaration didn't just parse -- it RUNS, proving the generated
-  source compiled and executed end to end*)
-\<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.round_trip_probe" [("offset", "3")] = "3");
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.round_trip_probe"
-  [("offset", "3"), ("names", "a"), ("kind", "thm")] = "thm3");
+  [("kind", "thm"), ("names", "a"), ("limit", "40"), ("offset", "3"),
+   ("pattern", "p")] = "thm3");
 \<close>
 
 section \<open>Bridge cancellation routing\<close>

@@ -21,67 +21,23 @@ object MCP_Server {
   val server_version = "0.1.0"
   val default_protocol_version = ProtocolRevision.V2025_03_26.value
 
-  /* declared params -> JSON schema (spec phase 3 "schema over the
-     bridge"): nat/int -> integer, bool -> boolean, everything else
-     (string/source/args/term/typ/fact) -> string with the validation
-     contract in the property description; defaults and descriptions
-     carried. ML includes the optional framework context parameter in
-     every row; Scala renders that metadata without interpreting URLs. */
-
-  private def param_json_type(typ: MCP_Session.Ptyp): String =
-    typ match {
-      case MCP_Session.Ptyp_Nat | MCP_Session.Ptyp_Int => "integer"
-      case MCP_Session.Ptyp_Bool => "boolean"
-      case MCP_Session.Ptyp_List_Of(_) => "array"
-      case _ => "string"  // String/Source/Args/Term/Typ/Fact/Enum
+  def ml_tool_schema(schema: MCP_Session.Tool_Schema): JSON.Object.T = {
+    def render(value: MCP_Session.Tool_Schema): JSON.Object.T = value match {
+      case MCP_Session.Schema_String => JSON.Object("type" -> "string")
+      case MCP_Session.Schema_Bool => JSON.Object("type" -> "boolean")
+      case MCP_Session.Schema_Integer => JSON.Object("type" -> "integer")
+      case MCP_Session.Schema_Array(item) =>
+        JSON.Object("type" -> "array", "items" -> render(item))
+      case MCP_Session.Schema_Object(fields) =>
+        JSON.Object(
+          "type" -> "object",
+          "properties" -> JSON.Object(fields.map(field =>
+            field.name -> (render(field.schema) ++ JSON.Object("description" -> field.description)))*),
+          "required" -> fields.filter(_.required).map(_.name),
+          "additionalProperties" -> false)
     }
-
-  private def param_default_json(typ: MCP_Session.Ptyp, v: String): JSON.T =
-    typ match {
-      case MCP_Session.Ptyp_Nat | MCP_Session.Ptyp_Int => Value.Long.unapply(v).getOrElse(v)
-      case MCP_Session.Ptyp_Bool => Value.Boolean.unapply(v).getOrElse(v)
-      case _ => v
-    }
-
-  def ml_tool_schema(params: List[MCP_Session.Tool_Param]): JSON.Object.T =
-    if (params.isEmpty) JSON.Object("type" -> "object")
-    else {
-      val properties =
-        params.foldLeft(JSON.Object.empty) { (obj, p) =>
-          val contract =
-            p.typ match {
-              case MCP_Session.Ptyp_Term => " (an inner-syntax term, elaborated before use)"
-              case MCP_Session.Ptyp_Typ => " (an inner-syntax type, elaborated before use)"
-              case MCP_Session.Ptyp_Fact => " (a fact name, resolved before use)"
-              case MCP_Session.Ptyp_Source => " (verbatim source text)"
-              case _ => ""
-            }
-          /* Enum -> {"type": "string", "enum": [...]}; List_Of e ->
-             {"type": "array", "items": {"type": ...}} (plans/
-             param_schema_v2, steps 3/4) -- not reachable from isar until
-             those steps land their parsers, but Ptyp is a closed ADT
-             from step 2 on, so the match covers them already. */
-          val type_fields: JSON.Object.T =
-            p.typ match {
-              case MCP_Session.Ptyp_Enum(items) =>
-                JSON.Object("type" -> "string", "enum" -> items)
-              case MCP_Session.Ptyp_List_Of(elem) =>
-                JSON.Object("type" -> "array",
-                  "items" -> JSON.Object("type" -> param_json_type(elem)))
-              case t => JSON.Object("type" -> param_json_type(t))
-            }
-          obj + (p.name ->
-            (type_fields ++
-              JSON.Object("description" -> (p.description + contract)) ++
-              JSON.Object.apply(
-                p.default.toList.map(d =>
-                  "default" -> param_default_json(p.typ, d))*)))
-        }
-      JSON.Object(
-        "type" -> "object",
-        "properties" -> properties,
-        "required" -> params.filter(_.required).map(_.name))
-    }
+    render(schema)
+  }
 
   /* renderer over the row's own declared MCP_Session.Tool_Annotations
      (plans/param_schema_v2 step 5) -- the hint set is a per-row property

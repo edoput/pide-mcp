@@ -164,7 +164,13 @@ sig
   val string: string T
   val bool: bool T
   val integer: int T
+  val unit: unit T
   val list: 'a T -> 'a list T
+  val field: string -> 'a T -> string -> bool ->
+    {name: string, schema: schema, description: string, required: bool}
+  val object: {name: string, schema: schema, description: string, required: bool} list ->
+    (Proof.context -> string list -> (string * value) list -> 'a) -> 'a T
+  val required: 'a T -> Proof.context -> string list -> (string * value) list -> string -> 'a
   val decode: 'a T -> Proof.context -> value -> 'a
   type entry = {schema: schema, ml_name: string}
   val declare: binding -> string -> 'a T -> local_theory -> string * local_theory
@@ -191,11 +197,25 @@ val bool = {schema = Bool, decode = fn _ => fn p => fn V_Bool x => x | _ => expe
 val integer =
   {schema = Integer,
    decode = fn _ => fn p => fn V_Integer x => x | _ => expected "an integer" p};
+val unit =
+  {schema = Object [],
+   decode = fn _ => fn p => fn V_Object [] => ()
+     | _ => expected "an empty object" p};
 fun list (codec: 'a T) : 'a list T =
   {schema = Array (#schema codec),
    decode = fn ctxt => fn p => fn V_Array xs =>
       map_index (fn (i, x) => #decode codec ctxt (string_of_int i :: p) x) xs
     | _ => expected "an array" p};
+fun field name (codec: 'a T) description required =
+  {name = name, schema = #schema codec, description = description, required = required};
+fun object fields decode : 'a T =
+  {schema = Object fields,
+   decode = fn ctxt => fn p => fn V_Object entries => decode ctxt p entries
+     | _ => expected "an object" p};
+fun required (codec: 'a T) ctxt p entries name =
+  (case AList.lookup (op =) entries name of
+    SOME value => #decode codec ctxt (name :: p) value
+  | NONE => error (path (name :: p) ^ " is required"));
 fun decode (codec: 'a T) ctxt value = #decode codec ctxt [] value;
 
 type entry = {schema: schema, ml_name: string};
@@ -209,6 +229,14 @@ val check = Registry.check;
 val get = Registry.get;
 end;
 \<close>
+
+setup \<open>fn thy =>
+  thy |> Named_Target.theory_map (fn lthy =>
+    lthy
+    |> MCP_Codec.declare \<^binding>\<open>string\<close> "MCP_Codec.string" MCP_Codec.string |> #2
+    |> MCP_Codec.declare \<^binding>\<open>bool\<close> "MCP_Codec.bool" MCP_Codec.bool |> #2
+    |> MCP_Codec.declare \<^binding>\<open>int\<close> "MCP_Codec.integer" MCP_Codec.integer |> #2
+    |> MCP_Codec.declare \<^binding>\<open>unit\<close> "MCP_Codec.unit" MCP_Codec.unit |> #2)\<close>
 
 ML \<open>
 signature MCP_TOOL =
@@ -235,9 +263,9 @@ sig
   val diag_annotations: annotations
   datatype constraint = Exactly_One of string list
   type tool =
-    {description: string, params: param list, constraints: constraint list,
+    {description: string, schema: MCP_Codec.schema, params: param list, constraints: constraint list,
      form: form, annotations: annotations,
-     run: Proof.context -> (string * string) list -> string}
+     run: Proof.context -> MCP_Codec.value -> string}
   val space_of: Context.generic -> Name_Space.T
   val declare: binding -> tool -> local_theory -> string * local_theory
   val check: Proof.context -> xstring * Position.T -> string
@@ -359,9 +387,9 @@ val diag_annotations = read_only;
 datatype constraint = Exactly_One of string list;
 
 type tool =
-  {description: string, params: param list, constraints: constraint list,
+  {description: string, schema: MCP_Codec.schema, params: param list, constraints: constraint list,
    form: form, annotations: annotations,
-   run: Proof.context -> (string * string) list -> string};
+   run: Proof.context -> MCP_Codec.value -> string};
 
 structure Registry =
   MCP_Registry(val kind = "mcp_tool" val changed = "MCP.tools_changed" type value = tool);
@@ -373,7 +401,35 @@ fun declare binding (tool: tool) lthy =
   then error "MCP tool parameter context is reserved for framework target selection"
   else Registry.declare binding tool lthy;
 
-fun run ctxt name args = #run (get (Context.Proof ctxt) name) ctxt args;
+fun legacy_value args =
+  let
+    fun values name = map snd (filter (fn (key, _) => key = name) args);
+    fun one name =
+      (case values name of [value] => MCP_Codec.V_String value
+      | xs => MCP_Codec.V_Array (map MCP_Codec.V_String xs));
+  in MCP_Codec.V_Object (distinct (op =) (map #1 args) |> map (fn name => (name, one name))) end;
+fun run ctxt name args =
+  let
+    val tool = get (Context.Proof ctxt) name;
+    fun scalar MCP_Codec.Integer s =
+          (case Int.fromString s of SOME i => MCP_Codec.V_Integer i
+          | NONE => error ("Invalid integer " ^ quote s))
+      | scalar MCP_Codec.Bool s = MCP_Codec.V_Bool (Value.parse_bool s)
+      | scalar _ s = MCP_Codec.V_String s;
+    fun field_value schema field =
+      let val values = map snd (filter (fn (key, _) => key = field) args) in
+        (case schema of
+          MCP_Codec.Array item => MCP_Codec.V_Array (map (scalar item) values)
+        | _ => (case values of [s] => scalar schema s | _ => MCP_Codec.V_Null))
+      end;
+    val value =
+      (case #schema tool of
+        MCP_Codec.Object fields => MCP_Codec.V_Object
+          (map_filter (fn {name, schema, ...} =>
+            if exists (fn (key, _) => key = name) args
+            then SOME (name, field_value schema name) else NONE) fields)
+      | _ => legacy_value args);
+  in #run tool ctxt value end;
 
 val _ =
   Theory.setup
@@ -546,6 +602,10 @@ sig
      constraints: MCP_Tool.constraint list} -> MCP_Tool.tool
   val capture: string -> MCP_Tool.param list -> MCP_Tool.annotations -> MCP_Tool.constraint list ->
     (Proof.context -> (string * string) list -> unit) -> MCP_Tool.tool
+  val typed_capture: string -> 'a MCP_Codec.T -> MCP_Tool.annotations ->
+    (Proof.context -> 'a -> unit) -> MCP_Tool.tool
+  val typed_run: string -> 'a MCP_Codec.T -> MCP_Tool.annotations ->
+    (Proof.context -> 'a -> string) -> MCP_Tool.tool
   val arg: (string * string) list -> string -> string
   val arg_int: (string * string) list -> string -> int
 end;
@@ -952,6 +1012,38 @@ fun constraint_sentence (MCP_Tool.Exactly_One members) =
 fun describe_constraints description constraints =
   fold (fn c => fn d => d ^ " " ^ constraint_sentence c) constraints description;
 
+fun schema_of_ptyp MCP_Tool.String = MCP_Codec.String
+  | schema_of_ptyp MCP_Tool.Source = MCP_Codec.String
+  | schema_of_ptyp MCP_Tool.Args = MCP_Codec.String
+  | schema_of_ptyp MCP_Tool.Nat = MCP_Codec.Integer
+  | schema_of_ptyp MCP_Tool.Int = MCP_Codec.Integer
+  | schema_of_ptyp MCP_Tool.Bool = MCP_Codec.Bool
+  | schema_of_ptyp MCP_Tool.Term = MCP_Codec.String
+  | schema_of_ptyp MCP_Tool.Typ = MCP_Codec.String
+  | schema_of_ptyp MCP_Tool.Fact = MCP_Codec.String
+  | schema_of_ptyp (MCP_Tool.Enum _) = MCP_Codec.String
+  | schema_of_ptyp (MCP_Tool.List_Of typ) = MCP_Codec.Array (schema_of_ptyp typ);
+
+fun schema_of_params params =
+  MCP_Codec.Object (map (fn p =>
+    {name = #name p, schema = schema_of_ptyp (#typ p),
+     description = #description p, required = #required p}) params);
+
+fun legacy_args value =
+  let
+    fun scalar name (MCP_Codec.V_String s) = [(name, s)]
+      | scalar name (MCP_Codec.V_Bool b) = [(name, Bool.toString b)]
+      | scalar name (MCP_Codec.V_Integer i) = [(name, string_of_int i)]
+      | scalar name (MCP_Codec.V_Array xs) = maps (scalar name) xs
+      | scalar name MCP_Codec.V_Null = error ("Null is not allowed for argument " ^ quote name)
+      | scalar name (MCP_Codec.V_Object _) =
+          error ("Structured object reached a legacy tool argument " ^ quote name)
+  in
+    (case value of
+      MCP_Codec.V_Object entries => maps (fn (name, x) => scalar name x) entries
+    | _ => error "MCP tool arguments must be an object")
+  end;
+
 (*string_fun: the mvp shape, schema {input :: string}; the value is
   handed to f as-is (no validation — a plain string function). Its one
   fixed param makes a cross-param constraint meaningless, same reasoning
@@ -959,14 +1051,17 @@ fun describe_constraints description constraints =
   parameter here, always [].*)
 fun func description f : MCP_Tool.tool =
   {description = description,
+   schema = MCP_Codec.Object
+     [{name = "input", schema = MCP_Codec.String, required = true,
+       description = "tool input"}],
    params =
     [{name = "input", typ = MCP_Tool.String, required = true, default = NONE,
       description = "tool input"}],
    constraints = [],
    form = MCP_Tool.String_Fun,
    annotations = MCP_Tool.default_annotations,
-   run = fn _ => fn args =>
-    (case AList.lookup (op =) args "input" of
+   run = fn _ => fn value =>
+    (case AList.lookup (op =) (legacy_args value) "input" of
       SOME input => f input
     | NONE => error "Missing required argument: input")};
 
@@ -976,9 +1071,10 @@ fun ml_run description params annotations constraints f : MCP_Tool.tool =
     val params = map param params;
     val _ = List.app (check_constraint params) constraints;
   in
-    {description = describe_constraints description constraints, params = params,
+    {description = describe_constraints description constraints,
+     schema = schema_of_params params, params = params,
      constraints = constraints, form = MCP_Tool.String_Fun, annotations = annotations,
-     run = fn ctxt => fn args => f ctxt (validate ctxt params constraints args)}
+     run = fn ctxt => fn value => f ctxt (validate ctxt params constraints (legacy_args value))}
   end;
 
 (*wrap a diagnostic command: registration-time checks here (position
@@ -1000,10 +1096,12 @@ fun diag ctxt (cmd, pos) {description, params, format = fmt, constraints} : MCP_
     val _ = check_format params fmt;
     val _ = List.app (check_constraint params) constraints;
   in
-    {description = describe_constraints description constraints, params = params,
+    {description = describe_constraints description constraints,
+     schema = schema_of_params params, params = params,
      constraints = constraints, form = MCP_Tool.Diag_Wrap, annotations = MCP_Tool.diag_annotations,
-     run = fn run_ctxt => fn args =>
+     run = fn run_ctxt => fn value =>
       let
+        val args = legacy_args value;
         val (text, shift) = assemble params fmt (validate run_ctxt params constraints args);
       in exec_text (Proof_Context.theory_of run_ctxt) shift text end}
   end;
@@ -1017,17 +1115,38 @@ fun capture description params annotations constraints f : MCP_Tool.tool =
     val _ = List.app (check_constraint params) constraints;
     val plain = XML.content_of o YXML.parse_body;
   in
-    {description = describe_constraints description constraints, params = params,
+    {description = describe_constraints description constraints,
+     schema = schema_of_params params, params = params,
      constraints = constraints, form = MCP_Tool.Capture, annotations = annotations,
-     run = fn ctxt => fn args =>
+     run = fn ctxt => fn value =>
       (case MCP_Output.captured (fn () =>
-          Print_Mode.with_modes [] (fn () => f ctxt (validate ctxt params constraints args)) ()) of
+          Print_Mode.with_modes []
+            (fn () => f ctxt (validate ctxt params constraints (legacy_args value))) ()) of
         (Exn.Res (), output) => plain output
       | (Exn.Exn exn, output) =>
           if Exn.is_interrupt exn then Exn.reraise exn
           else error (if output = "" then Runtime.exn_message exn
                       else plain output ^ "\n" ^ Runtime.exn_message exn))}
   end;
+
+fun typed_capture description (codec: 'a MCP_Codec.T) annotations f : MCP_Tool.tool =
+  let val plain = XML.content_of o YXML.parse_body in
+    {description = description, schema = #schema codec, params = [], constraints = [],
+     form = MCP_Tool.Capture, annotations = annotations,
+     run = fn ctxt => fn value =>
+      (case MCP_Output.captured (fn () =>
+          Print_Mode.with_modes [] (fn () => f ctxt (MCP_Codec.decode codec ctxt value)) ()) of
+        (Exn.Res (), output) => plain output
+      | (Exn.Exn exn, output) =>
+          if Exn.is_interrupt exn then Exn.reraise exn
+          else error (if output = "" then Runtime.exn_message exn
+                      else plain output ^ "\n" ^ Runtime.exn_message exn))}
+  end;
+
+fun typed_run description (codec: 'a MCP_Codec.T) annotations f : MCP_Tool.tool =
+  {description = description, schema = #schema codec, params = [], constraints = [],
+   form = MCP_Tool.String_Fun, annotations = annotations,
+   run = fn ctxt => fn value => f ctxt (MCP_Codec.decode codec ctxt value)};
 
 (*total accessors for a capture tool's own function: validate already
   guarantees every DECLARED parameter is present (required args checked,
@@ -1085,7 +1204,7 @@ local
 
 fun codec_cmd ((name, range), source) thy =
   let
-    val ml_name = ML_Context.struct_name (Proof_Context.init_global thy) ^ "." ^ name;
+    val ml_name = name;
     val tail =
       ") in Theory.setup_result (fn thy => let val (_, thy') = MCP_Codec.declare_global " ^
       ML_Syntax.atomic (ML_Syntax.make_binding (name, #1 range)) ^ " " ^
@@ -1377,8 +1496,102 @@ fun tool_cmd ((name, pos), (form, clauses)) lthy =
 val _ =
   Outer_Syntax.local_theory \<^command_keyword>\<open>mcp_tool\<close>
     "register an MCP tool (diagnostic-command wrap or ML escape hatch)"
-    (Parse.position Parse.name -- (Scan.option tool_form -- Scan.repeat clause)
-      >> tool_cmd);
+    (let
+      val description = clause_block "description" Parse.embedded;
+      val fields =
+        Scan.optional (Parse.$$$ "for" |--
+          Parse.and_list1 (Parse.short_ident -- Parse.embedded)) [];
+      val type_signature = Parse.$$$ "::" |-- Parse.typ;
+      datatype typed_form = Typed_Run of Input.source | Typed_Capture of Input.source;
+      val implementation = Parse.$$$ "=" |--
+        (Parse.$$$ "run" |-- Parse.ML_source >> Typed_Run ||
+         Parse.$$$ "capture" |-- Parse.ML_source >> Typed_Capture);
+
+      fun trim syms =
+        syms |> drop_prefix Symbol.is_blank |> rev |> drop_prefix Symbol.is_blank |> rev;
+      fun split_arrow text =
+        let
+          fun finish piece pieces = String.concat (trim (rev piece)) :: pieces;
+          fun scan _ piece pieces [] = rev (finish piece pieces)
+            | scan depth piece pieces (s :: ss) =
+                if s = "(" then scan (depth + 1) (s :: piece) pieces ss
+                else if s = ")" then scan (depth - 1) (s :: piece) pieces ss
+                else if depth = 0 andalso (s = "\<Rightarrow>" orelse s = "=>")
+                then scan depth [] (finish piece pieces) ss
+                else scan depth (s :: piece) pieces ss;
+        in scan 0 [] [] (Symbol.explode text) end;
+
+      fun codec_source ctxt text =
+        let
+          val text = String.concat (filter_out Symbol.is_control (trim (Symbol.explode text)));
+          fun atom name =
+            (case Long_Name.base_name name of
+              "string" => "MCP_Codec.string"
+            | "bool" => "MCP_Codec.bool"
+            | "int" => "MCP_Codec.integer"
+            | "unit" => "MCP_Codec.unit"
+            | base =>
+                let
+                  val full = MCP_Codec.check ctxt (base, Position.none);
+                  val {ml_name, ...} = MCP_Codec.get (Context.Proof ctxt) full;
+                in ml_name end);
+        in
+          if String.isSuffix " list" text then
+            "(MCP_Codec.list " ^
+              codec_source ctxt (String.substring (text, 0, size text - 5)) ^ ")"
+          else atom text
+        end;
+
+      fun record_codec ctxt fields types =
+        if null fields then
+          if types = ["unit"]
+          then "MCP_Codec.unit"
+          else error "A parameterless mcp_tool signature must be unit"
+        else if length fields <> length types then
+          error ("mcp_tool field/type arity mismatch: " ^ string_of_int (length fields) ^
+            " fields but " ^ string_of_int (length types) ^ " types")
+        else
+          let
+            val rows = map2 (fn (name, description) => fn typ =>
+              (name, description, codec_source ctxt typ)) fields types;
+            val schemas = rows |> map (fn (name, description, codec) =>
+              "MCP_Codec.field " ^ ML_Syntax.print_string name ^ " " ^ codec ^ " " ^
+                ML_Syntax.print_string description ^ " true");
+            val members = rows |> map (fn (name, _, codec) =>
+              name ^ " = MCP_Codec.required " ^ codec ^
+                " ctxt path entries " ^ ML_Syntax.print_string name);
+          in
+            "(MCP_Codec.object [" ^ commas schemas ^ "] " ^
+              "(fn ctxt => fn path => fn entries => {" ^ commas members ^ "}))"
+          end;
+
+      fun typed_tool_cmd (((((name, pos), descr), fields), typ_text), (form, annot)) lthy =
+        let
+          val plain_type = Input.text_of (Syntax.read_input typ_text)
+            |> String.translate (fn c => if Char.ord c = 127 then "" else String.str c);
+          val codec = record_codec lthy fields (split_arrow plain_type);
+          val annotations =
+            (case (form, annot) of
+              (Typed_Capture _, NONE) =>
+                error ("Missing (annotations <bucket>) clause for capture tool " ^ quote name)
+            | (_, SOME a) => a
+            | _ => MCP_Tool.default_annotations);
+          val constructor =
+            (case form of Typed_Run _ => "MCP_Combinators.typed_run"
+            | Typed_Capture _ => "MCP_Combinators.typed_capture");
+          val source = (case form of Typed_Run s => s | Typed_Capture s => s);
+        in
+          ml_declaration
+            ("MCP_Tool.declare " ^ binding_ml (name, pos) ^ " (" ^ constructor ^ " " ^
+              ML_Syntax.print_string descr ^ " " ^ codec ^ " " ^ print_annotations annotations)
+            source ")" lthy
+        end;
+    in
+      Parse.position Parse.name -- description -- fields -- type_signature --
+        (implementation -- Scan.option
+          (clause_block_ct "annotations" Parse.name >> read_annotations))
+      >> typed_tool_cmd
+    end);
 
 
 (* mcp_test: keyword reserved now (spec phase 3), command in its own wave *)
@@ -1403,7 +1616,7 @@ ML \<open>
 signature MCP_PROTOCOL =
 sig
   val tools_body: Proof.context -> XML.body
-  val run_tool: Proof.context -> string -> (string * string) list -> string * string
+  val run_tool: Proof.context -> string -> MCP_Codec.value -> string * string
 end;
 
 structure MCP_Protocol: MCP_PROTOCOL =
@@ -1445,6 +1658,26 @@ fun encode_ptyp x =
 val encode_param =
   let open XML.Encode in pair string (pair encode_ptyp (pair bool (pair (option string) string))) end;
 
+fun encode_schema schema =
+  let open XML.Encode in
+    variant
+      [fn MCP_Codec.String => ([], []),
+       fn MCP_Codec.Bool => ([], []),
+       fn MCP_Codec.Integer => ([], []),
+       fn MCP_Codec.Array item => ([], encode_schema item),
+       fn MCP_Codec.Object fields =>
+         ([], list (fn {name, schema, description, required} =>
+           pair string (pair encode_schema (pair string bool))
+             (name, (schema, (description, required)))) fields)] schema
+  end;
+
+fun with_context_schema (MCP_Codec.Object fields) =
+      MCP_Codec.Object (fields @
+        [{name = "context", schema = MCP_Codec.String, required = false,
+          description = "Optional target context URL; defaults to the startup root"}])
+  | with_context_schema schema =
+      error "MCP tool input schema must be an object";
+
 (*the four hints as (option bool) each, in the SAME field order as the
   type/scala's Tool_Annotations -- no variant/tag hazard here (unlike
   encode_ptyp): every field is independently present or absent, so
@@ -1457,12 +1690,10 @@ fun encode_annotations (a: MCP_Tool.annotations) =
 
 fun encode_row (name, tool: MCP_Tool.tool) =
   let open XML.Encode in
-    pair string (pair string (pair string (pair (list encode_param) encode_annotations)))
+    pair string (pair string (pair string
+      (pair encode_schema encode_annotations)))
       (name, (#description tool, (MCP_Tool.form_tag (#form tool),
-        (map (fn p => (#name p, (#typ p, (#required p, (#default p, #description p)))))
-          (#params tool @ [{name = "context", typ = MCP_Tool.String, required = false,
-            default = NONE, description = "Optional target context URL; defaults to the startup root"}]),
-         #annotations tool))))
+        (with_context_schema (#schema tool), #annotations tool))))
   end;
 
 (*(base name, active): the BASE name, not the theory-qualified full
@@ -1491,7 +1722,7 @@ fun tools_body ctxt =
 (*(status, output) with status = "ok" | "error"; interrupts are reraised.
   Serving follows listing: a registered-but-inactive tool is not
   callable, matching its absence from tools_body.*)
-fun run_tool catalogue name args =
+fun run_tool catalogue name value =
   (case Exn.capture_body (fn () =>
       let
         val context = Context.Proof catalogue;
@@ -1499,15 +1730,22 @@ fun run_tool catalogue name args =
         val _ =
           MCP_Tool.is_active context name orelse
             error ("Inactive MCP tool " ^ quote name);
-        val targets = map_filter (fn (key, value) => if key = "context" then SOME value else NONE) args;
+        val entries =
+          (case value of MCP_Codec.V_Object xs => xs
+          | _ => error "MCP tool arguments must be an object");
+        val targets = map_filter (fn (key, x) =>
+          if key = "context" then
+            (case x of MCP_Codec.V_String s => SOME s
+            | _ => error "Framework context argument must be a string")
+          else NONE) entries;
         val ctxt =
           (case targets of
             [] => catalogue
           | [locator] => #2 (MCP_Context_Locator.resolve_string
               (Proof_Context.theory_of catalogue) locator)
           | _ => error "Duplicate framework context argument");
-        val tool_args = filter (fn (key, _) => key <> "context") args;
-      in #run tool ctxt tool_args end) of
+        val tool_value = MCP_Codec.V_Object (filter (fn (key, _) => key <> "context") entries);
+      in #run tool ctxt tool_value end) of
     Exn.Res res => ("ok", res)
   | Exn.Exn exn =>
       if Exn.is_interrupt exn then Exn.reraise exn
@@ -1661,17 +1899,6 @@ fun decode_value body =
      fn (_, ts) => MCP_Codec.V_Object
        (XML.Decode.list (XML.Decode.pair XML.Decode.string decode_value) ts)] body;
 val decode_args = XML.Decode.list (XML.Decode.pair XML.Decode.string decode_value);
-
-fun legacy_args entries =
-  let
-    fun one name (MCP_Codec.V_String s) = [(name, s)]
-      | one name (MCP_Codec.V_Bool b) = [(name, Bool.toString b)]
-      | one name (MCP_Codec.V_Integer i) = [(name, string_of_int i)]
-      | one name (MCP_Codec.V_Array xs) = maps (one name) xs
-      | one name MCP_Codec.V_Null = error ("Null is not allowed for argument " ^ quote name)
-      | one name (MCP_Codec.V_Object _) =
-          error ("Structured object reached a legacy tool argument " ^ quote name);
-  in maps (fn (name, value) => one name value) entries end;
 fun encode_status (status, output) =
   XML.Encode.pair XML.Encode.string XML.Encode.self
     (status, YXML.parse_body output);
@@ -1684,7 +1911,8 @@ fun run_tool _ root payload =
     val (_, (name, args)) =
       XML.Decode.pair XML.Decode.string
         (XML.Decode.pair XML.Decode.string decode_args) payload;
-  in encode_status (MCP_Protocol.run_tool (Proof_Context.init_global root) name (legacy_args args)) end;
+  in encode_status (MCP_Protocol.run_tool (Proof_Context.init_global root) name
+       (MCP_Codec.V_Object args)) end;
 
 fun check_context _ root payload =
   let
@@ -1712,8 +1940,9 @@ section \<open>Demo tool\<close>
 text \<open>Registered through the commands above — the production heap
 exercises the isar surface itself, not just the ML layer under it.\<close>
 
-mcp_tool shout = \<open>String.map Char.toUpper\<close>
-  (description \<open>uppercase the input\<close>)
+mcp_tool shout (description \<open>uppercase the input\<close>)
+  for input \<open>tool input\<close> :: "string"
+  = run \<open>fn _ => fn {input} => String.map Char.toUpper input\<close>
 
 text \<open>A5 fixture (plans/param_schema_v2): one param per ptyp SCALAR
 constructor, declared here rather than in Tests/MCP_Tools_Tests.thy
@@ -1727,19 +1956,23 @@ destructive) clause doubles this fixture as the A10 bridge case (step
 5): a declared bucket other than the default arrives with the right
 hints set, over the same live encoder that would silently corrupt a
 mis-ordered wire shape.\<close>
-mcp_tool ptyp_fixture = run \<open>fn _ => fn _ => "ok"\<close>
-  (description \<open>one param per ptyp scalar constructor, for the tag-order bridge check\<close>)
-  (annotations destructive)
-  (params
-    p_string :: string \<open>d\<close>
-    p_source :: source \<open>d\<close>
-    p_args :: args \<open>d\<close>
-    p_nat :: nat \<open>d\<close>
-    p_int :: int \<open>d\<close>
-    p_bool :: bool \<open>d\<close>
-    p_term :: "term" \<open>d\<close>
-    p_typ :: "typ" \<open>d\<close>
-    p_fact :: fact \<open>d\<close>)
+ML \<open>type edit = {old_text: string, new_text: string}\<close>
+
+mcp_codec edit = \<open>
+  MCP_Codec.object
+    [MCP_Codec.field "old_text" MCP_Codec.string "text to replace" true,
+     MCP_Codec.field "new_text" MCP_Codec.string "replacement text" true]
+    (fn ctxt => fn path => fn entries =>
+      {old_text = MCP_Codec.required MCP_Codec.string ctxt path entries "old_text",
+       new_text = MCP_Codec.required MCP_Codec.string ctxt path entries "new_text"})
+\<close>
+
+mcp_tool edit_summary (description \<open>summarize structured edits for a file\<close>)
+  for path \<open>file path\<close> and edits \<open>ordered edits\<close>
+  :: "string \<Rightarrow> edit list"
+  = run \<open>fn _ => fn {path, edits} =>
+      path ^ ":" ^ string_of_int (length edits)\<close>
+  (annotations read_only)
 
 section \<open>Builtin tool mirrors\<close>
 
@@ -1764,7 +1997,8 @@ val _ =
     |> fold (fn (name, description) => fn lthy =>
         lthy
         |> MCP_Tool.declare (Binding.name name)
-            {description = description, params = [], constraints = [], form = MCP_Tool.Builtin,
+            {description = description, schema = MCP_Codec.Object [], params = [], constraints = [],
+             form = MCP_Tool.Builtin,
              (*INERT: tools_body filters Builtin rows out of ml_rows, so
                this value never reaches encode_row -- it must not
                replicate the scala row's real bucket (mcp_server.scala).*)

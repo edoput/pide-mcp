@@ -57,7 +57,9 @@ class MCP_Root_Selector_Tests extends MCP_Suite {
         "session SelectorFixtures = \"MCP-Tools\" +\n  theories SelectorAncestor\n")
       def ancestor(version: String): String = Symbol.encode(s"""theory SelectorAncestor
 imports "MCP-Tools.MCP_Tools" begin
-mcp_tool selected_probe = ‹K "$version"› (description ‹$version›)
+mcp_tool selected_probe (description ‹$version›)
+  for input ‹ignored input› :: "string"
+  = run ‹fn _ => fn {input = _} => "$version"›
 end
 """)
       val source = dir + Path.basic("SelectorAncestor.thy")

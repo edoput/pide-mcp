@@ -77,26 +77,38 @@ object MCP_Pide_Payload_Measure {
     XML.Encode.pair(XML.Encode.option(XML.Encode.bool),
       XML.Encode.pair(XML.Encode.option(XML.Encode.bool), XML.Encode.option(XML.Encode.bool))))
 
-  /* This is the inverse of MCP_Session.decode_tools' established domain
-     codec.  The fixture intentionally has no parameters, so it exercises no
-     unshared Ptyp encoder; decodeReply below proves it remains a legitimate
-     current tools reply. */
-  private def encode_tool_row(row: MCP_Session.Tool_Row): XML.Body =
-    XML.Encode.pair(XML.Encode.string,
+  private def encode_schema(schema: MCP_Session.Tool_Schema): XML.Body =
+    XML.Encode.variant[MCP_Session.Tool_Schema](List(
+      { case MCP_Session.Schema_String => (Nil, Nil) },
+      { case MCP_Session.Schema_Bool => (Nil, Nil) },
+      { case MCP_Session.Schema_Integer => (Nil, Nil) },
+      { case MCP_Session.Schema_Array(item) => (Nil, encode_schema(item)) },
+      { case MCP_Session.Schema_Object(fields) =>
+          (Nil, XML.Encode.list(XML.Encode.pair(XML.Encode.string,
+            XML.Encode.pair(encode_schema,
+              XML.Encode.pair(XML.Encode.string, XML.Encode.bool))))(
+            fields.map(field =>
+              (field.name, (field.schema, (field.description, field.required))))))
+      }))(schema)
+
+  /* Inverse of MCP_Session.decode_tools for the deterministic payload corpus. */
+  private def encode_tool_row(row: MCP_Session.Tool_Row): XML.Body = {
+    val encode_body = XML.Encode.pair(XML.Encode.string,
       XML.Encode.pair(XML.Encode.string,
         XML.Encode.pair(XML.Encode.string,
-          XML.Encode.pair(XML.Encode.list((_: MCP_Session.Tool_Param) => Nil),
-            encode_annotations))))(
-      (row.name, (row.description, (row.form, (row.params,
-        (row.annotations.read_only, (row.annotations.idempotent,
-          (row.annotations.destructive, row.annotations.open_world))))))))
+          XML.Encode.pair(encode_schema, encode_annotations))))
+    val annotations = (row.annotations.read_only, (row.annotations.idempotent,
+      (row.annotations.destructive, row.annotations.open_world)))
+    encode_body((row.name,
+      (row.description, (row.form, (row.schema, annotations)))))
+  }
 
   private def tool_catalog_payload: XML.Body = {
     val rows = (1 to 24).toList.map(index =>
       MCP_Session.Tool_Row(
         "Fixture.tool_" + f"$index%02d",
         "Deterministic tool-catalog fixture row " + index + ": " + ("description " * 12),
-        "string_fun", Nil, MCP_Session.Tool_Annotations.default))
+        "string_fun", MCP_Session.Schema_Object(Nil), MCP_Session.Tool_Annotations.default))
     XML.Encode.pair(XML.Encode.list(encode_tool_row),
       XML.Encode.list(XML.Encode.pair(XML.Encode.string, XML.Encode.bool)))(
         (rows, List("list_sessions" -> true, "check_theory" -> false)))

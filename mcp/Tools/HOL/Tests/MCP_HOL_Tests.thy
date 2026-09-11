@@ -7,7 +7,8 @@ spec_test \<open>HOL datatype and simplifier registration survives MCP import or
 
 datatype hol_registration_probe = Probe nat
 lemma probe_inject: "Probe x = Probe y \<longleftrightarrow> x = y" by simp
-mcp_tool hol_probe = \<open>I\<close> (description \<open>HOL registration probe\<close>)
+mcp_tool hol_probe (description \<open>HOL registration probe\<close>) :: "unit"
+  = run \<open>fn _ => fn () => ""\<close>
 ML \<open>\<^assert> (MCP_Tool.defined (Context.Proof \<^context>) "MCP_HOL_Tests.hol_probe")\<close>
 
 end
