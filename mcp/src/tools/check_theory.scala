@@ -10,14 +10,11 @@ object CheckTheory {
     MCP_Server.Builtin_Tool(
       name = "check_theory",
       description =
-        "Check a theory as it now stands on disk, loading it and its " +
-        "transitive dependencies if needed, by session-qualified long name " +
-        "(\"HOL-Library.Multiset\") or by path via master_dir. Reports one " +
-        "verdict per theory: ok (checked, nothing failed), error (the prover " +
-        "rejected something) or incomplete (checking stopped before " +
-        "finishing -- NOT verified). Diagnostics carry line positions. " +
-        "First check of a deep import chain outside the base image can take " +
-        "minutes; see list_theories for what is already available.",
+        "Load a theory into the prover and report diagnostics about its " +
+        "proofs. Name it by session-qualified long name " +
+        "(\"HOL-Library.Multiset\"), or by plain name with master_dir for a " +
+        "file on disk. Each theory reports ok, error, or incomplete; " +
+        "incomplete means checking did not finish, so it is not verified.",
       input_schema =
         JSON.Object(
           "type" -> "object",

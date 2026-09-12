@@ -1,7 +1,7 @@
 /*  Title:      mcp/src/tools/source_search.scala
 
-The two halves of the former search_sources: grep over theory source text, and
-find over theory names.
+Implementations of search_sources (grep over theory source text) and
+find_theories (find over theory names).
 
 Both are pure functions of the theory catalogue, with file reading injected, so
 they are exercised deterministically at the scala-unit layer rather than only

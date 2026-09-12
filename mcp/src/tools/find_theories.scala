@@ -13,11 +13,10 @@ object FindTheories {
     MCP_Server.Builtin_Tool(
       name = "find_theories",
       description =
-        "Find theories whose NAME contains a substring, like find. Scans all " +
-        "theories across all sessions and returns matching session-qualified " +
-        "long names, sorted. Matching is literal, not a regular expression. " +
-        "Empty pattern returns no results; use list_theories for a full " +
-        "enumeration of one session.",
+        "Find theories whose NAME contains a substring, like find. Returns " +
+        "the matching session-qualified long names across all sessions, " +
+        "sorted. Matching is literal, not a regular expression, and an empty " +
+        "pattern returns no results.",
       input_schema =
         JSON.Object(
           "type" -> "object",

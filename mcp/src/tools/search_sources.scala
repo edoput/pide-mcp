@@ -14,12 +14,11 @@ object SearchSources {
     MCP_Server.Builtin_Tool(
       name = "search_sources",
       description =
-        "Search the TEXT of theory sources for a substring, like grep. " +
-        "Returns theory:line: matches. Matching is literal, not a regular " +
-        "expression. Unicode notation is accepted: a term copied out of an " +
-        "earlier reply (for example ∀) matches sources that store it as " +
-        "\\<forall>. Output is capped and says so when it truncates. Empty " +
-        "pattern returns no results.",
+        "Search the TEXT of theory sources for a substring, like grep, " +
+        "reporting theory, line number and the matching line. Matching is " +
+        "literal, and Unicode is accepted: a term written ∀ matches sources " +
+        "that store it as \\<forall>. Output is capped and says so when it " +
+        "truncates.",
       input_schema =
         JSON.Object(
           "type" -> "object",

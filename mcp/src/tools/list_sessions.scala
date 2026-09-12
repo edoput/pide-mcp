@@ -10,15 +10,11 @@ object ListSessions {
     MCP_Server.Builtin_Tool(
       name = "list_sessions",
       description =
-        "List all Isabelle sessions known to the server, enumerated " +
-        "from ROOT files on the configured session directories " +
-        "(distribution, AFP if registered, etc.). Each entry shows " +
-        "session name, chapter, whether a built heap exists, and " +
-        "theory count. Mark the session the server is running as base " +
-        "image. Sessions are coarse-grained units: theories in the base " +
-        "image are queryable now; others require check_theory (slow) or " +
-        "a heap rebuild + server restart (fast, coarse). Follow with " +
-        "list_theories to see what is in a session.",
+        "List the Isabelle sessions known to the server, read from the ROOT " +
+        "files of the configured session directories. Each entry gives the " +
+        "session name, its chapter, whether a built heap exists and how many " +
+        "theories it holds; the session this server runs on is marked as the " +
+        "base image.",
       input_schema = JSON.Object("type" -> "object", "properties" -> JSON.Object.empty, "required" -> List()),
       annotations = JSON.Object("readOnlyHint" -> true, "idempotentHint" -> true, "openWorldHint" -> false),
       handler_fn = (backend, _, _) => backend.list_sessions_info())

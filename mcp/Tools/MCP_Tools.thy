@@ -1667,8 +1667,8 @@ val _ =
              annotations = MCP_Tool.default_annotations,
              run = fn _ => fn _ => error "builtin tool: dispatched Isabelle/Scala-side"}
         |> #2)
-      [("unload_theory", "Unload a theory that was loaded with check_theory."),
-       ("check_theory", "Check a theory as it now stands on disk, loading it and its dependencies if needed."),
+      [("unload_theory", "Remove a loaded theory from the prover."),
+       ("check_theory", "Load a theory into the prover and report diagnostics about its proofs."),
        ("list_sessions", "List all Isabelle sessions known to the server."),
        ("list_theories", "List all theories in a given Isabelle session."),
        ("search_sources", "Search theory source TEXT for a substring, like grep."),

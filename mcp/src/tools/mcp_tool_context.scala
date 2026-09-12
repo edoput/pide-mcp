@@ -1,12 +1,12 @@
 /*  Title:      mcp/src/tools/mcp_tool_context.scala
 
-One cancellable encoding for MCP tools.
+The execution environment a built-in tool runs in, and the encoding that
+threads it.
 
-Isabelle already supplies the error monad (Exn.Result), the async monad
-(Future) and the cancellation protocol (Progress).  What was missing is the
-Reader: a way to thread the connection's cancellation signal and remaining
-time budget through an operation without declaring every operation twice --
-once plain and once "_cancellable" with a default that discards the signal.
+Tool_Context carries what a tool may observe about its request: the
+cancellation signal and the remaining time budget.  Tool[A] is a Reader over
+Isabelle's Exn.Result that passes that context along and checks cancellation
+between steps.
 */
 
 package isabelle.mcp

@@ -10,9 +10,9 @@ object UnloadTheory {
     MCP_Server.Builtin_Tool(
       name = "unload_theory",
       description =
-        "Unload a theory that was loaded with check_theory: removes " +
-        "its PIDE document and purges the snapshot. " +
-        "Cannot unload theories baked into the base image.",
+        "Remove a loaded theory from the prover, discarding its document " +
+        "and snapshot. Theories baked into the base image cannot be " +
+        "removed.",
       input_schema =
         JSON.Object(
           "type" -> "object",

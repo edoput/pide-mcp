@@ -10,19 +10,13 @@ object DocRead {
     MCP_Server.Builtin_Tool(
       name = "doc_read",
       description =
-        "Read Isabelle documentation from its plain-text sources. `name` " +
-        "is a doc_list entry (e.g. \"isar-ref\", \"system\", \"NEWS\"). " +
-        "For manuals: without `section`, returns the table of contents -- " +
-        "chapter and section headings with their source file and line; " +
-        "with `section`, returns that section's source text (substring " +
-        "match on headings; an ambiguous match lists the candidates). " +
-        "Manual text is Isar theory source -- prose with antiquotations " +
-        "-- not the rendered pdf. For plain-text entries (NEWS, examples), " +
-        "returns file content; `lines` (e.g. \"120-180\") windows it. Long " +
-        "sections are truncated with a note; narrow with a more specific " +
-        "`section` or use search_sources over the manual's source " +
-        "session. `section` and `lines` are mutually exclusive -- section " +
-        "addresses manuals, lines addresses plain entries.",
+        "Read Isabelle documentation as plain text, never the pdf. `name` " +
+        "is a catalog entry (\"isar-ref\", \"system\", \"NEWS\"). A manual " +
+        "without `section` returns its table of contents, and with " +
+        "`section` that section's Isar source text. A plain-text entry " +
+        "returns file content, windowed by `lines` (\"120-180\"). `section` " +
+        "and `lines` are mutually exclusive, and long output is truncated " +
+        "with a note.",
       input_schema =
         JSON.Object(
           "type" -> "object",
