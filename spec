@@ -14,13 +14,41 @@ tools/call and the existing lifecycle/cancellation notifications. Resources,
 templates, resource notifications, mutable scopes, REPL implementations, the IR
 engine and the old proof-search/navigation tools are retired without shims.
 
-The Scala tools are load_theory, check_theory, unload_theory, list_sessions,
-list_theories, search_sources, doc_list and doc_read. The first two use headless
-session.use_theories and report theory status/messages. Unload preserves the
-image guard. Discovery uses the existing session catalogue; search_sources is a
-theory-name substring search. Documentation uses the existing Scala catalogue.
+The Scala tools are check_theory, unload_theory, list_sessions, list_theories,
+search_sources, find_theories, doc_list and doc_read. check_theory uses headless
+session.use_theories and reports per-theory verdicts and messages; it is the only
+such tool, since load_theory was a second public name for the same body. Unload
+preserves the image guard. Discovery uses the existing session catalogue;
+search_sources matches theory source text and find_theories matches theory names.
+Documentation uses the existing Scala catalogue.
 Keep existing public readiness responses and parameter contracts; the live-root
 readiness proof below is required before entering Ready.
+
+Verification verdict and prover bounds
+--------------------------------------
+id: D-2026-09-12-verification-verdict-and-prover-bounds
+A theory counts as verified only when nothing failed AND the node consolidated.
+Use_Theories_Result.ok is not that predicate: it is `failed == 0`, and Headless
+returns normally with every node included when it stops early, so an unchecked
+theory would report as verified. The server computes the verdict itself, per
+node, and reports an unfinished node as incomplete, distinct from error.
+Prover waits are bounded explicitly and never inherit Isabelle's defaults:
+check_limit is derived from the request's remaining deadline so Headless stops
+before the control plane cancels, and headless_prover_watchdog_timeout is a
+server option defaulting to ten seconds for an interactive loop. Longer work is
+mapped to other primitives, not to a wider bound. Control-plane cancellation
+ownership is unchanged.
+
+One cancellable tool encoding
+-----------------------------
+id: D-2026-09-12-tool-context-encoding
+Every operation that can block takes the request's Tool_Context, which carries
+the connection cancellation signal and the remaining time budget. Paired
+"_cancellable" operations are not permitted: each plain twin supplied a never-
+cancelled signal, letting a caller opt out silently. Progress is derived from
+the cancellation signal so that PIDE entry points, which already accept a
+Progress, observe a client cancel without an adapter. Builtin tools receive the
+context as an ordinary argument.
 
 Root catalogue and invocation target
 ------------------------------------
@@ -89,8 +117,9 @@ metadata is not runtime evidence; tools/planning-gate done is the acceptance
 command and must run at a stable revision with the selected installation.
 
 Replacement proof-search tools, Query_Operation/with_overlay, richer target
-states, fine-grained checking, static availability policy, notification batching,
-pre-prover discovery and load/check consolidation remain deferred.
+states, static availability policy, notification batching, pre-prover discovery,
+structured tool reports and position queries remain deferred. Load/check
+consolidation is no longer deferred; it is decided above.
 
 Stable refinement anchors
 -------------------------

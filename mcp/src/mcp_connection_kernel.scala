@@ -7,7 +7,8 @@ over a DataPlane.
 
 package isabelle.mcp.connection
 
-import isabelle.{Exn, JSON, error}
+import isabelle.{Exn, JSON, Time, error}
+import isabelle.mcp.Tool_Context
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.control.DeadlineScheduler
 import isabelle.mcp.protocol.JsonRpc
@@ -429,6 +430,11 @@ final class ConnectionKernel private (
       case _ => None
     }
 
+  private def requestToolContext(request: RequestRegistry.Admitted): Tool_Context =
+    new Tool_Context(
+      request.cancellation,
+      Time.seconds(ConnectionPolicy.RequestTimeout.seconds(policy.timing.requestTimeout)))
+
   private def executeWorker(
     request: RequestRegistry.Admitted,
     operation: McpApplication.Operation,
@@ -436,7 +442,7 @@ final class ConnectionKernel private (
   ): Unit = {
     val (disposition, response) =
       try {
-        application.execute(operation, request.cancellation) match {
+        application.execute(operation, requestToolContext(request)) match {
           case McpApplication.Outcome.Result(value) =>
             (RequestRegistry.WorkerDisposition.Success, successResponse(request.id, value))
           case McpApplication.Outcome.InvalidParams(message) =>

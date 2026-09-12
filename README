@@ -55,12 +55,28 @@ The selected session's own build checks and PIDE preparation still run at startu
 
 Tools
 -----
-- load_theory and check_theory load/check disk theories with dependencies and
-  report positioned errors and warnings through headless session.use_theories.
+- check_theory loads and checks a disk theory with its dependencies and reports
+  positioned errors and warnings through headless session.use_theories. It is
+  the only such tool: load_theory was a second public name for the same body and
+  is removed, not aliased.
 - unload_theory removes a loaded theory; image theories cannot be unloaded.
 - list_sessions and list_theories discover the session library.
-- search_sources searches theory names by substring, not source contents.
+- search_sources matches theory source text, like grep; find_theories matches
+  theory names, like find.
 - doc_list and doc_read discover and read documentation.
+
+check_theory reports one verdict per theory: ok, error, or incomplete. A theory
+counts as verified only when nothing failed AND it consolidated -- Isabelle's
+Use_Theories_Result.ok means only that nothing failed, and Headless returns every
+node when it stops waiting, so that value alone would report an unchecked theory
+as verified. "incomplete" means checking stopped before finishing; it is not a
+weaker form of "ok".
+
+Prover waits are bounded from the request deadline, and
+headless_prover_watchdog_timeout (default 10 seconds) bounds a stall with no
+progress. Isabelle's own 600s default is sized for batch processing of broken
+theories, not for an interactive loop; raise it with
+-o headless_prover_watchdog_timeout=N if a legitimately slow step needs longer.
 
 The server also advertises active ML tools declared with mcp_tool in the root's
 import chain. Keep ordinary Isabelle mcp_tools activation and bundles in theory

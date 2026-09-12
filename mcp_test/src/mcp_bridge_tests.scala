@@ -59,17 +59,17 @@ end
       val backend = MCP_Session.boot(options, "MCP-Tools", dir :: repositoryDirs,
         "CarveRoot", McpBridgeProfile.base, MCP_Test_Config.progress)
       try {
-        def inherited = backend.ml_tools().rows.find(_.name.endsWith(".inherited_probe"))
+        def inherited = backend.ml_tools(Tool_Context.detached).rows.find(_.name.endsWith(".inherited_probe"))
           .getOrElse(fail("root catalogue lost the ancestor tool"))
         val before = inherited
         assertEquals(before.description, "version-one")
-        assertEquals(backend.ml_run(before.name, List("input" -> "ignored")),
+        assertEquals(backend.ml_run(Tool_Context.detached, before.name, List("input" -> "ignored")),
           MCP_Session.Ok("version-one"))
         File.write(dir + Path.basic("CarveAncestor.thy"), ancestor("version-two"))
-        assert(backend.check_theory("CarveAncestor", File.standard_path(dir)).ok)
+        assert(backend.check_theory(Tool_Context.detached, "CarveAncestor", File.standard_path(dir)).ok)
         val after = inherited
         assertEquals(after.description, "version-two")
-        assertEquals(backend.ml_run(after.name, List("input" -> "ignored")),
+        assertEquals(backend.ml_run(Tool_Context.detached, after.name, List("input" -> "ignored")),
           MCP_Session.Ok("version-two"))
       }
       finally backend.stop()
@@ -202,10 +202,10 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
   spec_test("bridge layer executes against a live PIDE session",
       verifies = List("pide_bridge#I1"),
       covers = List("planning_gate#T8", "pide_bridge#T9")) {
-    val root = expect_ok(session.root_context())
-    assertEquals(session.check_context(root), MCP_Session.Ok(root))
-    assertEquals(session.ml_run("MCP_Tools.shout", List("input" -> "base"), root), MCP_Session.Ok("BASE"))
-    val tools = session.ml_tools().rows
+    val root = expect_ok(session.root_context(Tool_Context.detached))
+    assertEquals(session.check_context(Tool_Context.detached, root), MCP_Session.Ok(root))
+    assertEquals(session.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "base"), root), MCP_Session.Ok("BASE"))
+    val tools = session.ml_tools(Tool_Context.detached).rows
     val shout = tools.find(_.name == "MCP_Tools.shout")
       .getOrElse(fail("MCP_Tools.shout not in " + tools.toString))
     assertEquals(shout.description, "uppercase the input")
@@ -229,12 +229,12 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
       val exactText = "x" * (limit - empty.body.size).toInt
       assertEquals(PideBridgeV1.result(id, "run_tool", "ok", status(exactText)).body.size.toLong, limit)
       val root = "isabelle://context/theory/MCP_Tools"
-      assertEquals(bounded.ml_run("MCP_Tools.shout", List("input" -> exactText), root),
+      assertEquals(bounded.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> exactText), root),
         MCP_Session.Ok(exactText.toUpperCase))
-      val message = expect_error(bounded.ml_run("MCP_Tools.shout", List("input" -> (exactText + "x")), root))
+      val message = expect_error(bounded.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> (exactText + "x")), root))
       assert(message.contains("reply bridge envelope has " + (limit + 1L)), message)
       assert(message.contains("limit is " + limit), message)
-      assertEquals(bounded.ml_run("MCP_Tools.shout", List("input" -> "ok"), root), MCP_Session.Ok("OK"))
+      assertEquals(bounded.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "ok"), root), MCP_Session.Ok("OK"))
     }
     finally bounded.stop()
   }
@@ -251,12 +251,12 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
           "mcp_tool document_probe = \\<open>fn s => s\\<close> " +
           "(description \\<open>document fixture\\<close>)\n" +
           "ML \\<open>OS.Process.sleep (Time.fromReal 2.0)\\<close>\nend\n")
-        val loading = Future.fork(session.load_theory(name, File.standard_path(dir)))
+        val loading = Future.fork(session.check_theory(Tool_Context.detached, name, File.standard_path(dir)))
         try {
           assert(changed.await(5, TimeUnit.SECONDS), "declaration notification was not delivered")
           assert(!loading.is_finished, "declaration notification waited for document load completion")
-          assertEquals(session.ml_run("MCP_Tools.shout", List("input" -> "pending")), MCP_Session.Ok("PENDING"))
-          assert(session.ml_tools().rows.exists(_.name == "MCP_Tools.shout"))
+          assertEquals(session.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "pending")), MCP_Session.Ok("PENDING"))
+          assert(session.ml_tools(Tool_Context.detached).rows.exists(_.name == "MCP_Tools.shout"))
           expect_ok(loading.join)
         }
         finally {
@@ -280,7 +280,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
      arrives over the same live encoder. */
   test("bridge: ptyp_fixture's params decode to the right constructor, tag-order proof " +
       "(A5), and its declared annotations bucket (A10)") {
-    val tools = session.ml_tools().rows
+    val tools = session.ml_tools(Tool_Context.detached).rows
     val fixture = tools.find(_.name == "MCP_Tools.ptyp_fixture")
       .getOrElse(fail("MCP_Tools.ptyp_fixture not in " + tools.toString))
     assertEquals(fixture.params.map(p => (p.name, p.typ)),
@@ -300,12 +300,12 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
   }
 
   test("bridge: ml_run round trip") {
-    assertEquals(session.ml_run("MCP_Tools.shout", List("input" -> "isabelle")),
+    assertEquals(session.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "isabelle")),
       MCP_Session.Ok("ISABELLE"))
   }
 
   test("bridge: ml_run unknown tool is an error") {
-    expect_error(session.ml_run("no_such_tool", List("input" -> "x")),
+    expect_error(session.ml_run(Tool_Context.detached, "no_such_tool", List("input" -> "x")),
       containing = "no_such_tool")
   }
 
@@ -313,25 +313,25 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
       verifies = List("context_locator#A2", "context_locator#I1")) {
     /* Thy_Info keying mixes qualified and unqualified names, so take the
        canonical spelling from the session itself */
-    val locator = expect_ok(session.root_context())
-    assertEquals(session.check_context(locator), MCP_Session.Ok(locator))
-    assertEquals(session.ml_tools(locator), session.ml_tools())
+    val locator = expect_ok(session.root_context(Tool_Context.detached))
+    assertEquals(session.check_context(Tool_Context.detached, locator), MCP_Session.Ok(locator))
+    assertEquals(session.ml_tools(Tool_Context.detached, locator), session.ml_tools(Tool_Context.detached))
   }
 
   spec_test("bridge: unknown context is a typed error, not an exception",
       covers = List("context_locator#T3", "context_locator#T4")) {
     expect_error(
-      session.ml_run("MCP_Tools.shout", List("input" -> "x",
+      session.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "x",
         "context" -> "isabelle://context/theory/No_Such_Theory")),
       containing = "No_Such_Theory")
     for (target <- List("bad-url", "isabelle://context/unknown_kind/x")) {
-      expect_error(session.ml_run("MCP_Tools.shout", List("input" -> "x", "context" -> target)))
+      expect_error(session.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "x", "context" -> target)))
     }
   }
 
   spec_test("bridge: target input does not change the root catalogue",
       covers = List("context_locator#T5")) {
-    assertEquals(session.ml_tools("isabelle://context/theory/No_Such_Theory"), session.ml_tools())
+    assertEquals(session.ml_tools(Tool_Context.detached, "isabelle://context/theory/No_Such_Theory"), session.ml_tools(Tool_Context.detached))
   }
 
   /* DRIFT GATE (plans/builtin_activation, A4): the ML mirror name set
@@ -342,7 +342,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
      bridge (a Fake_Backend cannot catch either half, since it never
      round-trips the real MCP_Tools.thy). */
   test("bridge: builtin mirror name set matches the scala builtin table, both directions") {
-    val mirrors = session.ml_tools().builtin_activation.map(_._1).toSet
+    val mirrors = session.ml_tools(Tool_Context.detached).builtin_activation.map(_._1).toSet
     assertEquals(mirrors, MCP_Server.all_builtin_names.toSet)
   }
 
@@ -412,33 +412,94 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
 
   spec_test("wave 2: a well-formed fixture under master_dir loads and reports ok",
-      covers = List("load_theory#T1")) {
+      covers = List("check_theory#T5")) {
     with_fixture_dir("Wave2Good1" -> wave2_theory("Wave2Good1", wave2_good)) { dir =>
-      val text = expect_ok(session.load_theory("Wave2Good1", File.standard_path(dir)))
-      assert(text.contains("Wave2Good1: ok"), "unexpected load_theory reply: " + text)
+      val text = expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good1", File.standard_path(dir)))
+      assert(text.contains("Wave2Good1: ok"), "unexpected check_theory reply: " + text)
     }
   }
 
   spec_test("wave 2: a broken fixture is a line-positioned isError, and the session survives",
-      covers = List("load_theory#T2")) {
+      covers = List("check_theory#T6")) {
     with_fixture_dir(
       "Wave2Bad1" -> wave2_theory("Wave2Bad1", wave2_bad),
       "Wave2Good2" -> wave2_theory("Wave2Good2", wave2_good)
     ) { dir =>
       val master_dir = File.standard_path(dir)
-      val err = expect_error(session.load_theory("Wave2Bad1", master_dir))
-      assert(err.contains("line"), "load_theory error missing a line position: " + err)
-      expect_ok(session.load_theory("Wave2Good2", master_dir),
-        "the session did not survive a prior load_theory error")
+      val err = expect_error(session.check_theory(Tool_Context.detached, "Wave2Bad1", master_dir))
+      assert(err.contains("line"), "check_theory error missing a line position: " + err)
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good2", master_dir),
+        "the session did not survive a prior check_theory error")
     }
   }
 
   spec_test("wave 2: re-loading an unchanged theory is ok both times",
-      covers = List("load_theory#T4")) {
+      covers = List("check_theory#T7")) {
     with_fixture_dir("Wave2Good3" -> wave2_theory("Wave2Good3", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
-      expect_ok(session.load_theory("Wave2Good3", master_dir), "first load")
-      expect_ok(session.load_theory("Wave2Good3", master_dir), "second load")
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good3", master_dir), "first load")
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good3", master_dir), "second load")
+    }
+  }
+
+  /* Resolution through the startup session structure, with no master_dir to
+     fall back on. The positive half alone would be vacuous -- an image theory
+     contributes no node to check, so an empty node list is trivially ok -- so
+     the negative half proves the name is really being resolved. */
+  spec_test("a session-qualified name resolves without master_dir",
+      covers = List("check_theory#T8")) {
+    expect_ok(session.check_theory(Tool_Context.detached, "MCP-Tools.MCP_Tools", ""),
+      "a session-qualified image theory did not resolve without master_dir")
+    val result = session.check_theory(Tool_Context.detached, "MCP-Tools.No_Such_Theory", "")
+    assert(!result.ok,
+      "an unknown qualified name must not resolve to a vacuous success: " + result)
+  }
+
+  /* A theory whose processing reliably outlasts the wait bound. An ML sleep is
+     deterministic where a "slow proof" would be fragile. */
+  private def slow_theory(name: String, seconds: Int): String =
+    "theory " + name + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
+      "ML \\<open>OS.Process.sleep (Time.fromSeconds " + seconds + ")\\<close>\nend\n"
+
+  /* The soundness obligation. Use_Theories_Result.ok is `failed == 0`, and
+     Headless returns every node when it stops early -- so a theory that never
+     finished has failed == 0 and the OLD code reported it as verified. */
+  spec_test("a check that stops before consolidating reports incomplete, not ok",
+      covers = List("check_theory#T10")) {
+    with_fixture_dir("SlowIncomplete" -> slow_theory("SlowIncomplete", 20)) { dir =>
+      /* A tiny deadline yields check_limit = 1 poll, so the wait gives up long
+         before the theory consolidates. */
+      val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.001))
+      val result = session.check_theory(ctx, "SlowIncomplete", File.standard_path(dir))
+      assert(!result.ok,
+        "an unconsolidated theory must not be reported as verified: " + result)
+      val text = expect_error(result, containing = "incomplete")
+      assert(text.contains("incomplete"),
+        "an unfinished node must report incomplete, distinct from error: " + text)
+    }
+  }
+
+  /* Progress derived from the request cancellation is what reaches the prover:
+     headless polls progress.stopped every check_delay and converts it into an
+     interrupt, so this returns promptly instead of after the full sleep. */
+  spec_test("cancelling an in-flight check stops the prover work",
+      covers = List("check_theory#T11")) {
+    with_fixture_dir("SlowCancel" -> slow_theory("SlowCancel", 30)) { dir =>
+      /* Test_Cancellation (mcp_tool_context_tests.scala) is the same
+         connection-shaped signal: push via onCancel, pull via isCancelled. */
+      val cancellation = new Test_Cancellation
+      val ctx = new Tool_Context(cancellation, Time.seconds(60))
+      val started = Time.now()
+      val checking =
+        Future.fork(session.check_theory(ctx, "SlowCancel", File.standard_path(dir)))
+      Thread.sleep(1000)
+      assert(!checking.is_finished, "the slow fixture finished before cancellation")
+      cancellation.cancel()
+      val result = checking.join
+      val elapsed = Time.now() - started
+      assert(elapsed < Time.seconds(25),
+        "cancellation did not stop the prover work; took " + elapsed.message)
+      assert(!result.ok, "a cancelled check must not report success: " + result)
     }
   }
 
@@ -446,9 +507,9 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       covers = List("unload_theory#T1")) {
     with_fixture_dir("Wave2Unl1" -> wave2_theory("Wave2Unl1", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
-      expect_ok(session.load_theory("Wave2Unl1", master_dir), "load before unload")
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Unl1", master_dir), "load before unload")
       expect_ok(session.unload_theory("Wave2Unl1"), "unload")
-      expect_ok(session.load_theory("Wave2Unl1", master_dir), "load after unload")
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Unl1", master_dir), "load after unload")
     }
   }
 
@@ -513,13 +574,17 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
             Some(JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value))))
           kernel.handle(request(None, "notifications/initialized"))
           val masterDir = File.standard_path(dir)
-          call("load", "load_theory",
+          /* Two mutating requests, distinguished by request id rather than by
+             tool name: load_theory was a second name for this same body. */
+          call("first", "check_theory",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
-          assert(entered.await(5, TimeUnit.SECONDS), "load_theory did not enter mutation gate")
+          assert(entered.await(5, TimeUnit.SECONDS),
+            "the first check_theory did not enter the mutation gate")
 
           call("cancelled-check", "check_theory",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
-          eventually("check_theory was not admitted behind load_theory", Time.seconds(2.0)) {
+          eventually("the second check_theory was not admitted behind the first",
+              Time.seconds(2.0)) {
             registry.snapshot.activeIds.contains(RequestId.string("cancelled-check"))
           }
           kernel.handle(request(None, "notifications/cancelled",
@@ -529,8 +594,8 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
           }
           release.countDown()
 
-          eventually("load_theory did not complete after releasing mutation gate",
-              Time.seconds(5.0)) { successful("load") }
+          eventually("the first check_theory did not complete after releasing the gate",
+              Time.seconds(5.0)) { successful("first") }
           call("check", "check_theory",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
           eventually("check_theory did not run after cancelled waiter", Time.seconds(5.0)) {
@@ -556,15 +621,15 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     with_fixture_dir("Wave2Stale" -> wave2_theory("Wave2Stale", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
       val file = dir + Path.basic("Wave2Stale.thy")
-      expect_ok(session.load_theory("Wave2Stale", master_dir), "initial load")
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir), "initial load")
 
       File.write(file, wave2_theory("Wave2Stale", wave2_bad))
-      val err = expect_error(session.check_theory("Wave2Stale", master_dir))
+      val err = expect_error(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir))
       assert(err.contains("line"),
         "check_theory did not pick up the on-disk edit (purge-before-reload regressed): " + err)
 
       File.write(file, wave2_theory("Wave2Stale", wave2_good))
-      expect_ok(session.check_theory("Wave2Stale", master_dir),
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir),
         "check_theory did not recover once the fixture was fixed")
     }
   }
@@ -572,7 +637,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("wave 2: checking a never-loaded filesystem theory works (purge no-op path)",
       covers = List("check_theory#T2")) {
     with_fixture_dir("Wave2Fresh" -> wave2_theory("Wave2Fresh", wave2_good)) { dir =>
-      expect_ok(session.check_theory("Wave2Fresh", File.standard_path(dir)))
+      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Fresh", File.standard_path(dir)))
     }
   }
 
@@ -583,11 +648,11 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       "Wave2Err" -> wave2_theory("Wave2Err", wave2_bad)
     ) { dir =>
       val master_dir = File.standard_path(dir)
-      val warn_text = expect_ok(session.check_theory("Wave2Warn", master_dir),
+      val warn_text = expect_ok(session.check_theory(Tool_Context.detached, "Wave2Warn", master_dir),
         "a sorry-only fixture must be ok, not isError")
       assert(warn_text.contains("warning"),
         "check_theory ok reply on a sorry fixture should still mention the warning: " + warn_text)
-      expect_error(session.check_theory("Wave2Err", master_dir))
+      expect_error(session.check_theory(Tool_Context.detached, "Wave2Err", master_dir))
     }
   }
 
@@ -620,9 +685,9 @@ class MCP_Run_Tool_Async_Tests
         sessionName, MCP_Test_Config.session_dirs :+ dir, theory, McpBridgeProfile.base,
         MCP_Test_Config.progress)
       val root = "isabelle://context/theory/" + sessionName + "." + theory
-      def state(): MCP_Session.Result = timed.ml_run(theory + ".state", Nil, root)
+      def state(): MCP_Session.Result = timed.ml_run(Tool_Context.detached, theory + ".state", Nil, root)
       try {
-        val slow = Future.fork(timed.ml_run(theory + ".slow", Nil, root))
+        val slow = Future.fork(timed.ml_run(Tool_Context.detached, theory + ".slow", Nil, root))
         eventually("deadline fixture did not start", Time.seconds(0.8)) {
           state() == MCP_Session.Ok("started")
         }
@@ -631,22 +696,22 @@ class MCP_Run_Tool_Async_Tests
         eventually("deadline did not interrupt admitted ML work", Time.seconds(3.0)) {
           state() == MCP_Session.Ok("interrupted")
         }
-        assertEquals(timed.ml_run("MCP_Tools.shout", List("input" -> "after"), root), MCP_Session.Ok("AFTER"))
+        assertEquals(timed.ml_run(Tool_Context.detached, "MCP_Tools.shout", List("input" -> "after"), root), MCP_Session.Ok("AFTER"))
       }
       finally timed.stop()
     }
   }
 
-  lazy val test_theory: String = expect_ok(session.root_context())
+  lazy val test_theory: String = expect_ok(session.root_context(Tool_Context.detached))
 
   spec_test("framework context executes a root-only tool in an ancestor target",
       covers = List("context_locator#T4", "context_locator#T5")) {
-    val target = expect_ok(session.check_context("isabelle://context/theory/MCP_Tools"))
+    val target = expect_ok(session.check_context(Tool_Context.detached, "isabelle://context/theory/MCP_Tools"))
     val rootResult = expect_ok(run("target_probe"))
     assert(rootResult.split('.').last.startsWith("MCP_Root_"), rootResult)
     val targetResult = expect_ok(run("target_probe", List("context" -> target)))
     assert(targetResult.endsWith("MCP_Tools") && !targetResult.endsWith("MCP_Tools_Tests"))
-    assertEquals(session.ml_tools(target), session.ml_tools())
+    assertEquals(session.ml_tools(Tool_Context.detached, target), session.ml_tools(Tool_Context.detached))
   }
 
   spec_test("direct Scala backend work is interrupted without poisoning the reused worker",
@@ -740,7 +805,7 @@ class MCP_Run_Tool_Async_Tests
   }
 
   def run(name: String, args: List[(String, String)] = Nil): MCP_Session.Result =
-    session.ml_run("MCP_Tools_Tests." + name, args, test_theory)
+    session.ml_run(Tool_Context.detached, "MCP_Tools_Tests." + name, args, test_theory)
 
   spec_test("run-tool bridge cancellation unblocks Scala and leaves later calls usable",
       covers = List("connection_kernel#T4", "pide_bridge#T3")) {
@@ -750,8 +815,9 @@ class MCP_Run_Tool_Async_Tests
       case value: RequestRegistry.Admitted => value
       case other => fail("could not admit live run-tool cancellation fixture: " + other)
     }
-    val slow = Future.fork(session.ml_run_cancellable(
-      "MCP_Tools_Tests.capture_slow", Nil, test_theory, admitted.cancellation))
+    val slow = Future.fork(session.ml_run(
+      new Tool_Context(admitted.cancellation, Time.seconds(60)),
+      "MCP_Tools_Tests.capture_slow", Nil, test_theory))
     assertEquals(run("capture_ok", List("x" -> "before-cancel")),
       MCP_Session.Ok("got:before-cancel"))
     assert(!slow.is_finished, "slow run-tool fixture completed before cancellation")
@@ -811,9 +877,9 @@ class MCP_Bridge_Shutdown_Tests
 
   spec_test("backend stop cancels every pending bridge and joins direct Scala work",
       covers = List("pide_bridge#T6", "connection_kernel#T4", "connection_kernel#T11", "connection_kernel#T12")) {
-    val testTheory = expect_ok(session.root_context())
-    val pending = Future.fork(session.ml_run_cancellable(
-      "MCP_Tools_Tests.capture_slow", Nil, testTheory, McpApplication.Cancellation.Never))
+    val testTheory = expect_ok(session.root_context(Tool_Context.detached))
+    val pending = Future.fork(session.ml_run(
+      Tool_Context.detached, "MCP_Tools_Tests.capture_slow", Nil, testTheory))
     val direct = Future.fork(session.direct_cancellable(McpApplication.Cancellation.Never) {
       Thread.sleep(5000)
       "unexpected completion"

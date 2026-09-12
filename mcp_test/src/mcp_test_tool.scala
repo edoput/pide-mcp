@@ -26,6 +26,8 @@ object MCP_Test {
       classOf[MCP_Protocol_Tests],
       classOf[MCP_Readiness_Tests],
       classOf[MCP_Tools_Tests],
+      classOf[MCP_Tool_Context_Tests],
+      classOf[MCP_Source_Search_Tests],
       classOf[MCP_Codec_Tests],
       classOf[MCP_Symbol_Tests],
       classOf[MCP_Doc_Catalog_Tests],

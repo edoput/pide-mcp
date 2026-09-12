@@ -1,0 +1,156 @@
+/*  Title:      mcp_test/src/mcp_tool_context_tests.scala
+
+The cancellable tool encoding: one signal observed by server and prover, a
+prover bound derived from the request deadline, and cancellation checked at
+binds.
+*/
+
+package isabelle.mcp
+
+import isabelle._
+import isabelle.mcp.application.McpApplication
+
+
+/* a connection-style cancellation: push (onCancel) plus pull (isCancelled) */
+private class Test_Cancellation extends McpApplication.Cancellation {
+  private var cancelled = false
+  private var callbacks: List[() => Unit] = Nil
+
+  def isCancelled: Boolean = synchronized { cancelled }
+
+  def onCancel(callback: () => Unit): Unit = synchronized {
+    if (cancelled) callback() else callbacks = callbacks :+ callback
+  }
+
+  def cancel(): Unit = {
+    val run = synchronized {
+      cancelled = true
+      val cs = callbacks
+      callbacks = Nil
+      cs
+    }
+    run.foreach(_())
+  }
+}
+
+
+class MCP_Tool_Context_Tests extends MCP_Suite {
+
+  /* One signal, seen by server and prover. BridgeCancellation is push+pull
+     and Progress is pull; deriving the latter is what lets a client cancel
+     reach a PIDE call, which takes a Progress and knows nothing about the
+     server's cancellation type. */
+
+  test("cancelling the request stops the derived Progress") {
+    val cancellation = new Test_Cancellation
+    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    assert(!ctx.progress.stopped, "progress stopped before cancellation")
+    cancellation.cancel()
+    assert(ctx.progress.stopped, "progress did not observe the cancellation")
+  }
+
+  test("a Progress derived after cancellation is already stopped") {
+    val cancellation = new Test_Cancellation
+    cancellation.cancel()
+    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    assert(ctx.progress.stopped,
+      "registration must be safe on either side of the cancellation race")
+  }
+
+  /* An escaping interrupt cannot be handed to munit: InterruptedException is
+     fatal for NonFatal-based handling, and whoever catches it conventionally
+     re-imposes the thread flag -- which the next test would then observe,
+     because Progress.stopped consumes Thread.interrupted(). Catch it here and
+     clear the flag. */
+  test("expose_interrupt throws once the request is cancelled") {
+    val cancellation = new Test_Cancellation
+    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    ctx.progress.expose_interrupt()
+    cancellation.cancel()
+    val outcome =
+      try { ctx.progress.expose_interrupt(); "completed" }
+      catch { case exn: Throwable if Exn.is_interrupt(exn) => "interrupted" }
+      finally Exn.Interrupt.dispose()
+    assertEquals(outcome, "interrupted")
+  }
+
+  /* Progress.stopped latches Thread.interrupted(), so a context is stopped by
+     an interrupt on its own worker thread as well as by the client's cancel.
+     Clear any ambient flag first so this asserts the cancellation face alone. */
+  test("a detached context is never cancelled") {
+    Exn.Interrupt.dispose()
+    assert(!Tool_Context.detached.progress.stopped)
+  }
+
+
+  /* The prover bound is derived, never inherited. check_limit is a POLL
+     COUNT: check_limit * check_delay is the wall-clock bound, and Isabelle's
+     default of 0 means unlimited. */
+
+  spec_test("check_limit is derived from the deadline, under it by the margin",
+      covers = List("check_theory#T12")) {
+    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(60))
+    val limit = ctx.check_limit(Time.seconds(0.5))
+    assertEquals(limit, 96)  // 60s * 0.8 margin / 0.5s
+    assert(limit * 0.5 < 60.0, "derived bound must stay inside the request deadline")
+  }
+
+  spec_test("no deadline means Isabelle's unlimited, not a zero-poll bound",
+      covers = List("check_theory#T12")) {
+    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.zero)
+    assertEquals(ctx.check_limit(Time.seconds(0.5)), 0)
+  }
+
+  test("a deadline shorter than one poll still allows one poll") {
+    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.1))
+    assertEquals(ctx.check_limit(Time.seconds(0.5)), 1)
+  }
+
+
+  /* Cancellation is checked at every bind, so a composed tool stops between
+     steps without each step having to ask. */
+
+  test("flatMap stops at the bind once cancelled") {
+    val cancellation = new Test_Cancellation
+    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    var second_ran = false
+    val tool =
+      Tool.capture { _ => cancellation.cancel(); 1 }
+        .flatMap(_ => Tool.capture { _ => second_ran = true; 2 })
+    val result = tool.run(ctx)
+    assert(!second_ran, "the second step ran after cancellation")
+    assert(Exn.is_interrupt_exn(result), "expected an interrupt result, got " + result)
+  }
+
+  test("an uncancelled tool composes through binds") {
+    Exn.Interrupt.dispose()
+    val ctx = Tool_Context.detached
+    val tool = Tool.pure(2).flatMap(a => Tool.pure(a * 3)).map(_ + 1)
+    assertEquals(tool.run(ctx), Exn.Res(7))
+  }
+
+  /* Exn.capture deliberately rethrows interrupts so Isabelle's own code
+     propagates them; a tool must answer its caller instead. */
+  test("an interrupt raised inside prover work becomes a value, not a throw") {
+    Exn.Interrupt.dispose()
+    val result = Tool.pide(_ => throw Exn.Interrupt()).run(Tool_Context.detached)
+    assert(Exn.is_interrupt_exn(result), "interrupt escaped instead of becoming a result")
+  }
+
+  test("an ordinary failure inside prover work becomes a value") {
+    Exn.Interrupt.dispose()
+    val result = Tool.pide(_ => error("boom")).run(Tool_Context.detached)
+    result match {
+      case Exn.Exn(exn) => assert(Exn.message(exn).contains("boom"))
+      case other => fail("expected a captured failure, got " + other)
+    }
+  }
+
+  test("the tool receives the context's derived Progress, not a fresh one") {
+    val cancellation = new Test_Cancellation
+    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    cancellation.cancel()
+    val seen = Tool.pide(progress => progress.stopped).run(ctx)
+    assertEquals(seen, Exn.Res(true))
+  }
+}

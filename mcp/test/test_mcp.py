@@ -22,8 +22,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ISABELLE = list(resolve_launcher().argv)
 TIMEOUT = float(os.environ.get("MCP_TEST_TIMEOUT", "600"))
 HANDSHAKE_TIMEOUT = float(os.environ.get("MCP_HANDSHAKE_TIMEOUT", "60"))
-BUILTINS = {"load_theory", "check_theory", "unload_theory", "list_sessions",
-            "list_theories", "search_sources", "doc_list", "doc_read"}
+BUILTINS = {"check_theory", "unload_theory", "list_sessions",
+            "list_theories", "search_sources", "find_theories", "doc_list", "doc_read"}
 failures = 0
 
 
@@ -101,10 +101,23 @@ def test_public_protocol():
         client.send_raw("this is not json")
         verdict("malformed JSON fails", client.recv().get("error", {}).get("code") == -32700)
         for name, args in [("list_sessions", {}), ("list_theories", {"session": "MCP-Tools"}),
-                           ("search_sources", {"pattern": "MCP_Tools"}), ("doc_list", {}),
+                           ("search_sources", {"pattern": "MCP_Tools"}),
+                           ("find_theories", {"pattern": "MCP_Tools"}), ("doc_list", {}),
                            ("doc_read", {"name": "NEWS", "lines": "1-5"})]:
             reply = call(client, name, **args)
             verdict(f"{name} executes", not is_err(reply) and bool(text_of(reply)), reply)
+        # "executes" above is only a smoke check -- a "no matches" report is
+        # non-empty text and would pass it. The split tools each have to show
+        # they answered their own question, and that they are not each other.
+        found = text_of(call(client, "find_theories", pattern="MCP_Tools"))
+        verdict("find_theories returns matching NAMES",
+                "MCP-Tools.MCP_Tools" in found and "no matches" not in found, found)
+        grepped = text_of(call(client, "search_sources", pattern="mcp_tool"))
+        verdict("search_sources returns theory:line: SOURCE matches",
+                "no matches" not in grepped
+                and any(":" in line and "mcp_tool" in line
+                        for line in grepped.splitlines()[1:]),
+                grepped)
         verdict("clean EOF shutdown", client.close() == 0)
 
 
@@ -153,8 +166,8 @@ declare [[mcp_tools del: doc_list]]
             write_draft('ML \\<open>warning "fixture-warning"\\<close>\n'
                         'mcp_tool draft_tool = \\<open>fn s => s\\<close> (description \\<open>draft\\<close>)')
             client.notifications.clear()
-            reply = call(client, "load_theory", name=draft, master_dir=str(path))
-            verdict("load_theory reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
+            reply = call(client, "check_theory", name=draft, master_dir=str(path))
+            verdict("check_theory reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
             verdict("declaration emits tools notification while load is pending",
                     client.await_notification("notifications/tools/list_changed"))
             write_draft('ML \\<open>error "fixture-error"\\<close>')

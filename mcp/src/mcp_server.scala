@@ -146,11 +146,11 @@ object MCP_Server {
     description: String,
     input_schema: JSON.Object.T,
     annotations: JSON.Object.T,
-    handler_fn: (MCP_Backend, List[(String, String)],
-      McpApplication.Cancellation) => MCP_Session.Result) {
-    def handler(backend: MCP_Backend, args: List[(String, String)],
-      cancellation: McpApplication.Cancellation): MCP_Session.Result =
-      backend.direct_cancellable(cancellation) { handler_fn(backend, args, cancellation) }
+    handler_fn: (MCP_Backend, Tool_Context,
+      List[(String, String)]) => MCP_Session.Result) {
+    def handler(backend: MCP_Backend, ctx: Tool_Context,
+      args: List[(String, String)]): MCP_Session.Result =
+      backend.direct_cancellable(ctx.cancellation) { handler_fn(backend, ctx, args) }
   }
 
   val read_only_annotations: JSON.Object.T =
@@ -166,19 +166,20 @@ object MCP_Server {
     args.collectFirst({ case (`key`, v) => v }).getOrElse("")
 
   val builtins: List[Builtin_Tool] =
-    List(tools.LoadTheory.load_theory_tool, tools.UnloadTheory.unload_theory_tool,
+    List(tools.UnloadTheory.unload_theory_tool,
       tools.CheckTheory.check_theory_tool, tools.ListSessions.list_sessions_tool,
       tools.ListTheories.list_theories_tool, tools.SearchSources.search_sources_tool,
+      tools.FindTheories.find_theories_tool,
       tools.DocList.doc_list_tool, tools.DocRead.doc_read_tool)
 
   /* Compatibility aliases for callers that use the historical composition
      root names.  Implementations live in isabelle.mcp.tools. */
-  val load_theory_tool: Builtin_Tool = tools.LoadTheory.load_theory_tool
   val unload_theory_tool: Builtin_Tool = tools.UnloadTheory.unload_theory_tool
   val check_theory_tool: Builtin_Tool = tools.CheckTheory.check_theory_tool
   val list_sessions_tool: Builtin_Tool = tools.ListSessions.list_sessions_tool
   val list_theories_tool: Builtin_Tool = tools.ListTheories.list_theories_tool
   val search_sources_tool: Builtin_Tool = tools.SearchSources.search_sources_tool
+  val find_theories_tool: Builtin_Tool = tools.FindTheories.find_theories_tool
   val doc_list_tool: Builtin_Tool = tools.DocList.doc_list_tool
   val doc_read_tool: Builtin_Tool = tools.DocRead.doc_read_tool
   val all_builtin_names: List[String] = builtins.map(_.name)
@@ -309,7 +310,7 @@ object MCP_Server {
 
     private def execute(
       id: JSON.T, operation: McpApplication.Operation): Option[JSON.Object.T] =
-      application_response(id, mcp_application.execute(operation, McpApplication.Cancellation.Never))
+      application_response(id, mcp_application.execute(operation, Tool_Context.detached))
 
     def handle(json: JSON.T): Option[JSON.Object.T] = {
       val id = JSON.value(json, "id").orNull

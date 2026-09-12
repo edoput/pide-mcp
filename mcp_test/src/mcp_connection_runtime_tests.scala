@@ -39,7 +39,7 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     val deadlines = new ManualDeadlineScheduler
     val application = new McpApplication {
       def execute(operation: McpApplication.Operation,
-          cancellation: McpApplication.Cancellation) =
+          ctx: Tool_Context) =
         McpApplication.Outcome.Result(JSON.Object())
     }
     val invariantPolicy = new RequestRegistry.InvariantViolationPolicy.MarkBroken
@@ -89,7 +89,7 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     val executions = new AtomicInteger(0)
     val application = new McpApplication {
       def execute(operation: McpApplication.Operation,
-          cancellation: McpApplication.Cancellation) =
+          ctx: Tool_Context) =
         McpApplication.Outcome.Result(JSON.Object("sequence" -> executions.incrementAndGet()))
     }
     val shutdowns = new AtomicInteger(0)

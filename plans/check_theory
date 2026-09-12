@@ -1,17 +1,154 @@
+---
+schema: isabelle-mcp.plan/v1
+id: check_theory
+title: Check a theory as it now stands on disk
+status: in_progress
+depends_on:
+- connection_kernel
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- mcp/etc
+- mcp/src
+- mcp/Tools
+- mcp_test/src
+- mcp/test
+invariants:
+- id: INV1
+  statement: There is exactly one public tool for the question "is this theory OK".
+    load_theory was a second public name for the same body; it is removed, not aliased.
+- id: INV2
+  statement: A theory counts as verified only when nothing failed AND the node consolidated.
+    Use_Theories_Result.ok alone means "nothing failed" and would report an unchecked
+    theory as verified.
+- id: INV3
+  statement: An unfinished node reports incomplete, kept distinct from error.
+- id: INV4
+  statement: Prover waits are bounded explicitly and never inherit Isabelle's defaults.
+    check_limit is derived from the request's remaining deadline; headless_prover_watchdog_timeout
+    is a server option for the no-progress case.
+- id: INV5
+  statement: A cancelled request stops the prover work through the Progress derived
+    from the request cancellation, rather than running the check to completion.
+claims:
+- id: T1
+  kind: test
+  state: active
+  statement: Load a valid fixture, edit it to introduce an error, check and observe
+    that error, then fix and check successfully.
+  layers:
+  - bridge
+- id: T2
+  kind: test
+  state: active
+  statement: Checking a never-loaded filesystem theory succeeds when the source is
+    valid.
+  layers:
+  - bridge
+- id: T3
+  kind: test
+  state: active
+  statement: Warnings remain diagnostics without becoming fatal errors; errors make
+    checking fail.
+  layers:
+  - bridge
+- id: T4
+  kind: test
+  state: active
+  statement: The public tool workflow loads, edits and checks a theory and reports
+    the changed source accurately.
+  layers:
+  - e2e
+- id: T5
+  kind: test
+  state: active
+  statement: A well-formed theory under master_dir checks successfully.
+  layers:
+  - bridge
+- id: T6
+  kind: test
+  state: active
+  statement: A broken theory reports an error with positioned messages.
+  layers:
+  - bridge
+- id: T7
+  kind: test
+  state: active
+  statement: Checking an unchanged theory succeeds.
+  layers:
+  - bridge
+- id: T8
+  kind: test
+  state: active
+  statement: Session-qualified names resolve without master_dir through the startup
+    session structure.
+  layers:
+  - bridge
+- id: T9
+  kind: test
+  state: active
+  statement: Check a filesystem fixture, edit it, and check the edited file through
+    the retained public tools.
+  layers:
+  - e2e
+- id: T10
+  kind: test
+  state: active
+  statement: A theory whose checking stops before consolidating reports incomplete
+    and is NOT reported as verified.
+  layers:
+  - bridge
+- id: T11
+  kind: test
+  state: active
+  statement: Cancelling an in-flight check stops the prover work instead of running
+    it to completion.
+  layers:
+  - bridge
+- id: T12
+  kind: test
+  state: active
+  statement: The prover wait bound is derived from the request deadline rather than
+    inheriting Isabelle's unlimited default, and stays inside that deadline.
+  layers:
+  - scala-unit
+- id: T13
+  kind: test
+  state: active
+  statement: load_theory is absent from the builtin catalogue and is not served under
+    any alias.
+  layers:
+  - scala-unit
+spec_refinements: []
+done_command:
+- tools/planning-gate
+- done
+---
+
 check_theory — retained server obligations
-==================================================
+==========================================
 
-Status: retained contract; current carve-out verification pending.
+Check a theory as it now stands on disk through use_theories, preserving
+name/master_dir resolution and warning/error reporting.
 
-Check a theory from disk through the current use_theories implementation, preserving name/master_dir resolution and warning/error reporting. Keep the separate public load_theory and check_theory names. Replacement diagnostic queries and finer checking composition are deferred.
+This is the only such tool. load_theory was a second public name for the same
+body and is removed, not aliased, so its obligations are absorbed here as
+T5-T9. The duplicate existed because the tools were named from implementation
+verbs ("load", "check") rather than from the agent's question, which is a
+single one: is this theory OK?
 
-Verification obligations
-------------------------
+The verdict is computed here rather than taken from Use_Theories_Result.ok.
+That value is `failed == 0`, and Headless returns every node when it stops
+early, so a theory that never finished has `failed == 0` and would be reported
+as verified. See INV2 and INV3; T10 is the soundness test and fails against the
+pre-collapse code.
 
-T1 [bridge] Load a valid fixture, edit it to introduce an error, check and observe that error, then fix and check successfully.
+Bounding the wait makes stopping a routine outcome rather than an exotic one,
+which is why INV2 and INV4 must hold together: bounding the wait while still
+trusting Use_Theories_Result.ok would systematically report unfinished theories
+as verified.
 
-T2 [bridge] Checking a never-loaded filesystem theory succeeds when the source is valid.
-
-T3 [bridge] Warnings remain diagnostics without becoming fatal errors; errors make checking fail.
-
-T4 [e2e] The public tool workflow loads, edits and checks a theory and reports the changed source accurately.
+Replacement diagnostic queries, structured reports and finer checking
+composition are deferred.
