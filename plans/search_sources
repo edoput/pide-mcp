@@ -1,21 +1,110 @@
+---
+schema: isabelle-mcp.plan/v1
+id: search_sources
+title: Search theory source text for a substring
+status: in_progress
+depends_on:
+- connection_kernel
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- mcp/src
+- mcp_test/src
+- mcp/test
+invariants:
+- id: INV1
+  statement: search_sources decides from theory source TEXT; a theory whose name alone
+    contains the pattern is not a match.
+- id: INV2
+  statement: The pattern is Symbol.encode'd before matching, so a term the agent copied
+    out of a decoded reply matches the symbol form stored on disk.
+- id: INV3
+  statement: Output is bounded by a fixed match cap and says so when it truncates;
+    reading stops once the cap is exceeded.
+- id: INV4
+  statement: An unreadable source is skipped rather than failing the whole search.
+claims:
+- id: T1
+  kind: test
+  state: active
+  statement: Matches report the theory, the line number and the matching line.
+  layers:
+  - scala-unit
+- id: T2
+  kind: test
+  state: active
+  statement: No matching content returns a successful no-matches report.
+  layers:
+  - scala-unit
+- id: T3
+  kind: test
+  state: active
+  statement: Search reads the sources of theories contributed by the configured session
+    catalogue.
+  layers:
+  - scala-unit
+- id: T4
+  kind: test
+  state: active
+  statement: Pattern matching is literal substring matching, including punctuation;
+    no regex interpretation occurs.
+  layers:
+  - scala-unit
+- id: T5
+  kind: test
+  state: active
+  statement: An empty pattern returns a successful no-matches report without reading
+    any source.
+  layers:
+  - scala-unit
+- id: T6
+  kind: test
+  state: active
+  statement: Public search_sources returns source matches for the supplied substring.
+  layers:
+  - e2e
+- id: T7
+  kind: test
+  state: active
+  statement: A pattern in Unicode notation matches sources that store the corresponding
+    \<symbol> form.
+  layers:
+  - scala-unit
+- id: T8
+  kind: test
+  state: active
+  statement: A theory whose NAME contains the pattern but whose source does not is
+    not reported; this tool is not find_theories.
+  layers:
+  - scala-unit
+- id: T9
+  kind: test
+  state: active
+  statement: 'Output is bounded: a pattern matching more lines than the cap reports
+    the cap and says it truncated.'
+  layers:
+  - scala-unit
+spec_refinements: []
+done_command:
+- tools/planning-gate
+- done
+---
+
 search_sources — retained server obligations
-==================================================
+============================================
 
-Status: retained contract; current carve-out verification pending.
+Search theory source TEXT for a literal substring -- the grep half of the
+split. The former behaviour of this name, matching theory names and never
+reading source content, moved to plans/find_theories with its obligations.
 
-Search theory names with the existing substring match. This tool does not grep source content. Keep its public name, pattern, ordering and current readiness behavior.
+The pattern is Symbol.encode'd before matching. The server decodes symbols on
+output, so a term read out of an earlier reply reaches the agent in Unicode
+while sources on disk hold the \<forall> form; without encoding, searching for a
+term just copied from a reply would silently find nothing. Encoding is
+idempotent for input already in symbol form.
 
-Verification obligations
-------------------------
-
-T1 [scala-unit] Matches are session-qualified theory names, sorted deterministically.
-
-T2 [scala-unit] No matching name returns a successful no-matches report.
-
-T3 [scala-unit] Search sees theory_map entries contributed by the configured session catalogue.
-
-T4 [scala-unit] Pattern matching is literal substring matching, including punctuation; no regex interpretation occurs.
-
-T5 [scala-unit] An empty pattern returns a successful no-matches report without scanning source content.
-
-T6 [e2e] Public search_sources returns names matching the supplied substring from the catalogue.
+Reading is lazy and unindexed: a pattern with few matches still opens every
+known source, which is the honest cost of grep without an index. T8 exists so
+this tool proves it is not find_theories.

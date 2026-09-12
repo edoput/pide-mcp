@@ -1,0 +1,87 @@
+---
+schema: isabelle-mcp.plan/v1
+id: find_theories
+title: Find theories by name substring
+status: in_progress
+depends_on:
+- connection_kernel
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- mcp/src
+- mcp_test/src
+- mcp/test
+invariants:
+- id: INV1
+  statement: find_theories decides entirely from the theory catalogue and never opens
+    a source file.
+- id: INV2
+  statement: Pattern matching is literal substring matching; no input is interpreted
+    as a regular expression.
+claims:
+- id: T1
+  kind: test
+  state: active
+  statement: Matches are session-qualified theory names, sorted deterministically.
+  layers:
+  - scala-unit
+- id: T2
+  kind: test
+  state: active
+  statement: No matching name returns a successful no-matches report.
+  layers:
+  - scala-unit
+- id: T3
+  kind: test
+  state: active
+  statement: Search sees theory_map entries contributed by the configured session catalogue.
+  layers:
+  - scala-unit
+- id: T4
+  kind: test
+  state: active
+  statement: Pattern matching is literal substring matching, including punctuation;
+    no regex interpretation occurs.
+  layers:
+  - scala-unit
+- id: T5
+  kind: test
+  state: active
+  statement: An empty pattern returns a successful no-matches report without scanning
+    source content.
+  layers:
+  - scala-unit
+- id: T6
+  kind: test
+  state: active
+  statement: Public find_theories returns names matching the supplied substring from
+    the catalogue.
+  layers:
+  - e2e
+- id: T7
+  kind: test
+  state: active
+  statement: A theory whose SOURCE contains the pattern but whose name does not is
+    not reported; this tool is not search_sources.
+  layers:
+  - scala-unit
+spec_refinements: []
+done_command:
+- tools/planning-gate
+- done
+---
+
+find_theories — retained server obligations
+===========================================
+
+Find theories by NAME substring -- the find half of the split. These are the
+obligations formerly carried by search_sources, whose name promised source
+content it never read; they move here unchanged in meaning so that the
+behaviour keeps a stable address.
+
+This is the semantic equivalent of UNIX `find`: it answers "which theories
+exist under this name", not "which theories mention this term". The companion
+grep half is plans/search_sources, and T7 exists so the two tools prove they
+are not each other.

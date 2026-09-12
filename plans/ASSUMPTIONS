@@ -15,6 +15,15 @@ check_theory#T1         bridge                    Load a valid fixture, edit it 
 check_theory#T2         bridge                    Checking a never-loaded filesystem theory succeeds when the source is valid.
 check_theory#T3         bridge                    Warnings remain diagnostics without becoming fatal errors; errors make checking fail.
 check_theory#T4         e2e                       The public tool workflow loads, edits and checks a theory and reports the changed source accurately.
+check_theory#T5         bridge                    A well-formed theory under master_dir checks successfully.
+check_theory#T6         bridge                    A broken theory reports an error with positioned messages.
+check_theory#T7         bridge                    Checking an unchanged theory succeeds.
+check_theory#T8         bridge                    Session-qualified names resolve without master_dir through the startup session structure.
+check_theory#T9         e2e                       Check a filesystem fixture, edit it, and check the edited file through the retained public tools.
+check_theory#T10        bridge                    A theory whose checking stops before consolidating reports incomplete and is NOT reported as verified.
+check_theory#T11        bridge                    Cancelling an in-flight check stops the prover work instead of running it to completion.
+check_theory#T12        scala-unit                The prover wait bound is derived from the request deadline rather than inheriting Isabelle's unlimited default, and stays inside that deadline.
+check_theory#T13        scala-unit                load_theory is absent from the builtin catalogue and is not served under any alias.
 connection_kernel#A1    scala-unit                One connection observes one immutable validated policy snapshot; changing process configuration cannot partially reconfigure an active connection.
 connection_kernel#A2    e2e,scala-unit            One stdio server process serves one logical MCP client and owns one Isabelle application instance for the lifetime of that connection.
 connection_kernel#I1    scala-unit                DataPlane, RevisionRules, RequestScheduler, McpApplication, and InvariantViolationPolicy are narrow replaceable ports selected only at the composition
@@ -73,6 +82,13 @@ doc_read#T4             scala-unit                plain entries: doc_read {"name
 doc_read#T5             scala-unit                truncation (D3): a chapter-level section read truncates at the window with the "narrow" note.
 doc_read#T6             scala-unit                the D1a line-initial assumption (only if (a) ships): every heading command occurrence in the bundled Isar_Ref sources is found by the scanner — count(
 doc_read#T7             bridge                    full chain: the lookup workflow over a live server — doc_list -> doc_read {"name": "isar-ref"} (toc) -> doc_read {name, section} (text).
+find_theories#T1        scala-unit                Matches are session-qualified theory names, sorted deterministically.
+find_theories#T2        scala-unit                No matching name returns a successful no-matches report.
+find_theories#T3        scala-unit                Search sees theory_map entries contributed by the configured session catalogue.
+find_theories#T4        scala-unit                Pattern matching is literal substring matching, including punctuation; no regex interpretation occurs.
+find_theories#T5        scala-unit                An empty pattern returns a successful no-matches report without scanning source content.
+find_theories#T6        e2e                       Public find_theories returns names matching the supplied substring from the catalogue.
+find_theories#T7        scala-unit                A theory whose SOURCE contains the pattern but whose name does not is not reported; this tool is not search_sources.
 list_sessions#D1        scala-unit                the session structure computed once at server startup (from the same -d dirs) enumerates every session with chapter, description, theories and source
 list_sessions#T1        unstated                  D1 (above).
 list_sessions#T2        scala-unit                All known sessions are listed deterministically with chapter, heap and theory-count columns.
@@ -82,11 +98,6 @@ list_theories#T1        bridge,scala-unit         [scala-unit] For a known sessi
 list_theories#T2        scala-unit                Unknown session returns an error naming it; a known session with no theories returns an empty successful report.
 list_theories#T3        scala-unit                The returned names match the configured session catalogue, without promising tier or source-location fields.
 list_theories#T4        e2e                       Public list_theories uses the requested session and returns its theory names.
-load_theory#T1          bridge                    A well-formed theory under master_dir loads successfully.
-load_theory#T2          bridge                    A broken theory reports an error with positioned messages.
-load_theory#T3          bridge                    Session-qualified names resolve without master_dir through the startup session structure.
-load_theory#T4          bridge                    Loading an unchanged theory succeeds.
-load_theory#T6          e2e                       Load a filesystem fixture, edit it, and check the edited file through the retained public tools.
 mcp_tool_registry#T1    ml-unit                   HOL-safe MCP registration permits ordinary datatype declarations and simplifier proofs with MCP both before and after another HOL theory in the import
 mcp_tool_registry#T2    ml-unit                   Capture-form tools return printed output, join output with failures, expose all validated declared arguments including defaults, reject undeclared arg
 pide_bridge#A1          scala-unit                A bridge call ID is generated independently, is never derived from or deliberately reused as a client JSON-RPC request ID, and is never exposed throug
@@ -176,12 +187,15 @@ readiness#A9            unstated                  Closing stdin during startup e
 readiness#T9            bridge                    Closing stdin during startup exits cleanly without leaving a prover process.
 readiness_catalog#A6    unstated                  Shutdown while catalogue construction is pending exits cleanly.
 readiness_catalog#T6    unstated                  Close the input while startup/catalogue work is pending and verify bounded process shutdown.
-search_sources#T1       scala-unit                Matches are session-qualified theory names, sorted deterministically.
-search_sources#T2       scala-unit                No matching name returns a successful no-matches report.
-search_sources#T3       scala-unit                Search sees theory_map entries contributed by the configured session catalogue.
+search_sources#T1       scala-unit                Matches report the theory, the line number and the matching line.
+search_sources#T2       scala-unit                No matching content returns a successful no-matches report.
+search_sources#T3       scala-unit                Search reads the sources of theories contributed by the configured session catalogue.
 search_sources#T4       scala-unit                Pattern matching is literal substring matching, including punctuation; no regex interpretation occurs.
-search_sources#T5       scala-unit                An empty pattern returns a successful no-matches report without scanning source content.
-search_sources#T6       e2e                       Public search_sources returns names matching the supplied substring from the catalogue.
+search_sources#T5       scala-unit                An empty pattern returns a successful no-matches report without reading any source.
+search_sources#T6       e2e                       Public search_sources returns source matches for the supplied substring.
+search_sources#T7       scala-unit                A pattern in Unicode notation matches sources that store the corresponding \<symbol> form.
+search_sources#T8       scala-unit                A theory whose NAME contains the pattern but whose source does not is not reported; this tool is not find_theories.
+search_sources#T9       scala-unit                Output is bounded: a pattern matching more lines than the cap reports the cap and says it truncated.
 session_dirs_errors#A1  unstated                  Root entries can be inspected for duplicates before constructing the complete session structure.
 session_dirs_errors#T1  scala-unit                fixture with two colliding roots; assert check() returns a Collision naming both root paths and lines, and does not throw.
 session_dirs_errors#A2  unstated                  Session entry positions identify the ROOT file and line for diagnostics.
@@ -192,7 +206,7 @@ session_dirs_errors#A6  heap                      The pre-scan runs only when cu
 session_structure#A1    scala-unit                Session structure and dependency data support list_sessions and list_theories without loading every theory into the document.
 session_structure#A2    scala-unit                Session discovery uses the existing startup catalogue and does not repeatedly rebuild it per query.
 session_structure#A3    bridge,scala-unit         [scala-unit] Theory resolution preserves image, loaded and filesystem precedence for retained callers.
-session_structure#A6    bridge                    load_theory resolves session-qualified theory names without master_dir.
+session_structure#A6    bridge                    check_theory resolves session-qualified theory names without master_dir.
 session_structure#A7    bridge,scala-unit         [scala-unit] Image-name lookup and image-unload rejection remain correct.
 session_structure#A8    bridge,scala-unit         [scala-unit] The loaded tier follows document loading and unloading.
 unload_theory#T1        bridge                    Load a filesystem fixture, unload it, then load it again successfully.
