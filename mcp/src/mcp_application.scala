@@ -61,9 +61,6 @@ object McpApplication {
 
 
 trait McpApplication {
-  /* The request environment, not a bare signal: it carries the cancellation
-     AND the remaining time budget, so a prover wait can be bounded by the
-     same deadline the control plane is holding. */
   def execute(
     operation: McpApplication.Operation,
     ctx: Tool_Context

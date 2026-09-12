@@ -1,4 +1,4 @@
-/*  Title:      mcp/src/mcp_tool_context.scala
+/*  Title:      mcp/src/tools/mcp_tool_context.scala
 
 One cancellable encoding for MCP tools.
 
@@ -7,10 +7,6 @@ Isabelle already supplies the error monad (Exn.Result), the async monad
 Reader: a way to thread the connection's cancellation signal and remaining
 time budget through an operation without declaring every operation twice --
 once plain and once "_cancellable" with a default that discards the signal.
-
-Tool_Context is that environment.  It is deliberately not a service locator:
-it carries what a tool may observe about *this request*, and the backend stays
-an explicit parameter.
 */
 
 package isabelle.mcp
@@ -20,23 +16,14 @@ import isabelle.mcp.pide.BridgeCancellation
 import isabelle.mcp.application.McpApplication
 
 
-/** Progress view of a connection cancellation signal.
-  *
-  * Every PIDE entry point we call already takes a Progress (use_theories,
-  * Resources.load_theories, Resources.dependencies), so deriving one here
-  * means a client cancel reaches the prover with no adapter -- and adapters
-  * are exactly where cancellation gets dropped.
-  *
-  * This cancels a *waiting* check, not only the load phase: headless.scala
-  * polls progress.stopped every check_delay and converts it to Exn.Interrupt
-  * via Use_Theories_State.cancel_result, which unblocks the join.
-  *
-  * super.stopped is consulted first so that Progress's own latching of
-  * Thread.interrupted() (which clears the flag) still happens exactly as it
-  * would for a plain Progress.
+/** A request's cancellation signal in the shape PIDE accepts: the Progress
+  * that use_theories, Resources.load_theories and Resources.dependencies all
+  * take.  One signal, from the request through to the prover.
   */
 final class Bridge_Progress(cancellation: BridgeCancellation) extends Progress {
   cancellation.onCancel(() => stop())
+  /* super.stopped first: it latches Thread.interrupted(), which clears the
+     flag, and must run exactly as it would for a plain Progress. */
   override def stopped: Boolean = super.stopped || cancellation.isCancelled
 }
 

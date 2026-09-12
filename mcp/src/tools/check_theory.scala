@@ -1,9 +1,4 @@
-/*  Built-in MCP tool: check_theory.
-
-    One tool, not two.  load_theory and check_theory used to be separate public
-    names with byte-identical bodies: use_theories loads what is not loaded and
-    re-reads what is, so both answered the same question.
-*/
+/*  Built-in MCP tool: check_theory. */
 
 package isabelle.mcp.tools
 

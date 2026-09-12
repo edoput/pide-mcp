@@ -141,9 +141,6 @@ object MCP_Server {
      a colliding ML tool falls back to its sanitized qualified name (or
      is dropped if even that is taken). */
 
-  /* The request environment is an ordinary argument, not an optional extra a
-     handler may ignore: tools used to receive a Cancellation as a third
-     parameter that every builtin discarded as `_`. */
   case class Builtin_Tool(
     name: String,
     description: String,

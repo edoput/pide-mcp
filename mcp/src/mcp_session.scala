@@ -22,11 +22,6 @@ import java.util.concurrent.locks.ReentrantLock
 
 /* what the JSON-RPC layer (MCP_Server.Handler) needs from the prover side:
    MCP_Session is the real implementation, tests substitute MCP_Test.Fake_Backend */
-/* Every operation that can block takes the request's Tool_Context, so
-   cancellability is part of the signature rather than a naming convention.
-   There are deliberately no "_cancellable" twins: the pairs that used to exist
-   differed only in that the plain one passed Cancellation.Never, which let a
-   caller silently opt out of cancellation. */
 trait MCP_Backend {
   /* Scala-side builtins do not cross a protocol route, but they still run in
      an admitted connection worker.  The real backend makes their blocking
@@ -665,10 +660,6 @@ class MCP_Session private(
      the client-edge recoding step. Operation codecs therefore manipulate XML
      values and never recode an already assembled YXML string. */
 
-  /* ML-side work was already in the target shape: bridge.call takes a typed
-     BridgeOperation plus the cancellation, so these are one-liners over the
-     context's signal.  Only the twins that hid it had to go. */
-
   def root_context(ctx: Tool_Context): MCP_Session.Result =
     bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
 
@@ -836,13 +827,6 @@ class MCP_Session private(
           }
         val verified = use_result.nodes.forall({ case (_, status) => node_verified(status) })
         val text = lines.mkString("\n")
-        /* Deliberately NOT ctx.progress. The root refresh is server-lifetime
-           work, not this request's: RootDocument.load clears `available`
-           before reloading and restores it only on success, and nothing
-           retries it. Letting a client cancel land here would leave the root
-           permanently unavailable for every later request. (Thread
-           interruption can still reach it, which is pre-existing; this does
-           not widen that.) */
         Exn.capture(rootDocument.load(new Progress)) match {
           case Exn.Res(_) => if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
           case Exn.Exn(exn) => MCP_Session.Error(text + "\nMCP root refresh failed: " + MCP_Server.plain_message(exn))
@@ -855,25 +839,20 @@ class MCP_Session private(
     }
   }
 
-  /* check_theory: NO explicit purge before reload (a correction of the
-     plan's original "purge before re-reading" assumption, pinned here
-     after two corrupting experiments -- see CHANGELOG). Headless.
-     Resources.purge_theories only updates its own bookkeeping and never
-     pushes purge_edits via session.update, so a manual purge desyncs
-     Resources' record of the node's old content from what the live
-     prover document actually holds; the NEXT use_theories then diffs
-     the new file content against a phantom "no prior content" baseline
-     and inserts it on top of the still-present old text, corrupting the
-     document (observed directly: duplicated theory headers / outer
-     syntax errors). use_theories reads the file fresh and diffs against
-     its OWN correctly-tracked prior content on every call, so a plain
-     re-run already picks up on-disk edits with no purge needed.
+  /* Answer "is this theory, as it now stands on disk, verified?".
+     Headless.use_theories does the work: it loads what is not yet loaded and
+     re-reads what is, resolving the name through the session structure or
+     under master_dir, and returns once every node consolidates or the wait
+     bound is reached.
 
-     This is also why there is exactly one operation here. load_theory and
-     check_theory used to be separate public names with byte-identical
-     bodies: use_theories loads what is not yet loaded and re-reads what is,
-     so "load" and "check" were always one question -- is this theory, as it
-     now stands on disk, verified? */
+     Do NOT purge before reloading.  use_theories reads the file fresh and
+     diffs it against its own tracked prior content on each call, so on-disk
+     edits are picked up by a plain re-run.  Headless.Resources.purge_theories
+     updates only its own bookkeeping and never pushes purge_edits through
+     session.update, so purging desyncs that record from the live prover
+     document: the next use_theories diffs against a phantom empty baseline
+     and inserts the new text on top of the old, which shows up as duplicated
+     theory headers and outer syntax errors. */
   def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
     serialized_theory_mutation {
       val resolved_master_dir =

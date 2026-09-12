@@ -1,7 +1,7 @@
-/*  Built-in MCP tool: search_sources -- the grep half.
+/*  Built-in MCP tool: search_sources.
 
-    Formerly this name matched theory NAMES and never read source text; that
-    behaviour now lives in find_theories.
+    Substring matching over theory source text.  Unindexed: every known source
+    is read until the match cap is exceeded.
 */
 
 package isabelle.mcp.tools
@@ -14,12 +14,12 @@ object SearchSources {
     MCP_Server.Builtin_Tool(
       name = "search_sources",
       description =
-        "Search theory source TEXT for a substring, like grep. Scans the " +
-        "sources of all known theories and returns theory:line: matches. " +
-        "Unicode notation is accepted: a term copied out of an earlier reply " +
-        "(for example ∀) matches sources that store it as \\<forall>. " +
-        "Empty pattern returns no results. To find theories by NAME rather " +
-        "than by content, use find_theories.",
+        "Search the TEXT of theory sources for a substring, like grep. " +
+        "Returns theory:line: matches. Matching is literal, not a regular " +
+        "expression. Unicode notation is accepted: a term copied out of an " +
+        "earlier reply (for example ∀) matches sources that store it as " +
+        "\\<forall>. Output is capped and says so when it truncates. Empty " +
+        "pattern returns no results.",
       input_schema =
         JSON.Object(
           "type" -> "object",

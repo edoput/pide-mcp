@@ -1,7 +1,8 @@
 /*  Title:      mcp_test/src/mcp_tool_context_tests.scala
 
-The cancellable tool encoding: one signal observed by both faces, a prover
-bound derived from the request deadline, and cancellation checked at binds.
+The cancellable tool encoding: one signal observed by server and prover, a
+prover bound derived from the request deadline, and cancellation checked at
+binds.
 */
 
 package isabelle.mcp
@@ -35,9 +36,10 @@ private class Test_Cancellation extends McpApplication.Cancellation {
 
 class MCP_Tool_Context_Tests extends MCP_Suite {
 
-  /* One signal, both faces. BridgeCancellation is push+pull and Progress is
-     pull; deriving the latter is what lets a client cancel reach a PIDE call,
-     which takes a Progress and knows nothing about our cancellation type. */
+  /* One signal, seen by server and prover. BridgeCancellation is push+pull
+     and Progress is pull; deriving the latter is what lets a client cancel
+     reach a PIDE call, which takes a Progress and knows nothing about the
+     server's cancellation type. */
 
   test("cancelling the request stops the derived Progress") {
     val cancellation = new Test_Cancellation

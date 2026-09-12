@@ -1,7 +1,6 @@
-/*  Built-in MCP tool: find_theories -- the find half.
+/*  Built-in MCP tool: find_theories.
 
-    Name matching over the theory catalogue.  This is what search_sources did
-    before the split, under a name that promised source content.
+    Name matching over the theory catalogue; no source file is opened.
 */
 
 package isabelle.mcp.tools
@@ -14,11 +13,11 @@ object FindTheories {
     MCP_Server.Builtin_Tool(
       name = "find_theories",
       description =
-        "Find theories by NAME substring, like find. Scans all theories " +
-        "across all sessions and returns session-qualified long names " +
-        "containing the pattern. Empty pattern returns no results (use " +
-        "list_theories for a full enumeration of one session). To search " +
-        "inside theory sources, use search_sources.",
+        "Find theories whose NAME contains a substring, like find. Scans all " +
+        "theories across all sessions and returns matching session-qualified " +
+        "long names, sorted. Matching is literal, not a regular expression. " +
+        "Empty pattern returns no results; use list_theories for a full " +
+        "enumeration of one session.",
       input_schema =
         JSON.Object(
           "type" -> "object",

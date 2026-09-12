@@ -430,12 +430,6 @@ final class ConnectionKernel private (
       case _ => None
     }
 
-  /* One signal, one budget, per request.
-     The cancellation is the connection-owned one the registry already holds;
-     the budget is this connection's request timeout, which prover waits derive
-     their own bound from so Headless gives up just before the control plane
-     cancels.  The request has only just been admitted, so its remaining budget
-     is the whole timeout. */
   private def requestToolContext(request: RequestRegistry.Admitted): Tool_Context =
     new Tool_Context(
       request.cancellation,

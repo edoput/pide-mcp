@@ -1,4 +1,4 @@
-/*  Title:      mcp/src/source_search.scala
+/*  Title:      mcp/src/tools/source_search.scala
 
 The two halves of the former search_sources: grep over theory source text, and
 find over theory names.
