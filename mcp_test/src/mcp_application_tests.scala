@@ -18,9 +18,9 @@ class MCP_Application_Tests extends MCP_Suite {
     var operations = List.empty[Operation]
     var cancellations = List.empty[Boolean]
 
-    def execute(operation: Operation, cancellation: Cancellation): Outcome = {
+    def execute(operation: Operation, ctx: Tool_Context): Outcome = {
       operations = operations :+ operation
-      cancellations = cancellations :+ cancellation.isCancelled
+      cancellations = cancellations :+ ctx.cancellation.isCancelled
       operation match {
         case Operation.ToolsCall("invalid", _) => Outcome.InvalidParams("recorded invalid arguments")
         case _ => Outcome.Result(JSON.Object("delegated" -> operation.toString))
@@ -77,17 +77,17 @@ class MCP_Application_Tests extends MCP_Suite {
 
     var catalogueCalls = 0
     val backend = new Fake_Backend {
-      override def root_context(): MCP_Session.Result =
+      override def root_context(ctx: Tool_Context): MCP_Session.Result =
         MCP_Session.Error("live root evaluation failed")
-      override def ml_tools(context: String): MCP_Session.Tools_Reply = {
+      override def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
         catalogueCalls += 1
-        super.ml_tools(context)
+        super.ml_tools(ctx, context)
       }
     }
     val app = McpApplication.isabelle(() => McpApplication.Ready(backend),
       "MCP-Tools", Nil, "MCP_Tools")
     val failure = intercept[Throwable] {
-      app.execute(Operation.ToolsList, Cancellation.Never)
+      app.execute(Operation.ToolsList, Tool_Context.detached)
     }
     assert(Exn.message(failure).contains("live root evaluation failed"))
 

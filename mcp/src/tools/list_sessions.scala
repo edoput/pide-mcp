@@ -3,8 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session}
-import isabelle.mcp.application.McpApplication
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 
 object ListSessions {
   val list_sessions_tool: MCP_Server.Builtin_Tool =
@@ -17,7 +16,7 @@ object ListSessions {
         "session name, chapter, whether a built heap exists, and " +
         "theory count. Mark the session the server is running as base " +
         "image. Sessions are coarse-grained units: theories in the base " +
-        "image are queryable now; others require load_theory (slow) or " +
+        "image are queryable now; others require check_theory (slow) or " +
         "a heap rebuild + server restart (fast, coarse). Follow with " +
         "list_theories to see what is in a session.",
       input_schema = JSON.Object("type" -> "object", "properties" -> JSON.Object.empty, "required" -> List()),

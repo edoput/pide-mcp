@@ -3,8 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session}
-import isabelle.mcp.application.McpApplication
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 
 object DocRead {
   val doc_read_tool: MCP_Server.Builtin_Tool =
@@ -34,7 +33,7 @@ object DocRead {
               "lines" -> JSON.Object("type" -> "string")),
           "required" -> List("name")),
       annotations = MCP_Server.read_only_annotations,
-      handler_fn = (backend, args, _) =>
+      handler_fn = (backend, _, args) =>
         backend.doc_read(
           MCP_Server.pass_arg(args, "name"), MCP_Server.pass_arg(args, "section"), MCP_Server.pass_arg(args, "lines")))
 

@@ -27,7 +27,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
   private val application = new McpApplication {
     def execute(
       operation: McpApplication.Operation,
-      cancellation: McpApplication.Cancellation
+      ctx: Tool_Context
     ): McpApplication.Outcome = McpApplication.Outcome.Result(JSON.Object())
   }
 
@@ -475,8 +475,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val deadlines = new ManualDeadlineScheduler
     var sawCancellation = false
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-        sawCancellation = cancellation.isCancelled
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        sawCancellation = ctx.cancellation.isCancelled
         McpApplication.Outcome.Result(JSON.Object("late" -> true))
       }
     }
@@ -604,7 +604,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val scheduler = new ManualSequentialScheduler
     var executions = 0
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
         executions += 1
         McpApplication.Outcome.Result(JSON.Object("operation" -> executions))
       }
@@ -690,8 +690,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val scheduler = new ManualSequentialScheduler
     var sawCancelled = false
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-        sawCancelled = cancellation.isCancelled
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        sawCancelled = ctx.cancellation.isCancelled
         McpApplication.Outcome.Result(JSON.Object("late" -> true))
       }
     }
@@ -737,7 +737,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val fastFinished = new CountDownLatch(1)
     val releaseSlow = new CountDownLatch(1)
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) =
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
         operation match {
           case McpApplication.Operation.ToolsCall("slow", _) =>
             slowStarted.countDown()
@@ -971,7 +971,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val finished = new CountDownLatch(2)
     val executions = new AtomicInteger(0)
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
         executions.incrementAndGet()
         started.countDown()
         release.await(2, TimeUnit.SECONDS)
@@ -1015,7 +1015,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val scheduler = new ManualSequentialScheduler
     var executions = 0
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
         executions += 1
         McpApplication.Outcome.Result(JSON.Object())
       }
@@ -1046,8 +1046,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val signalled = new CountDownLatch(1)
     val allowReturn = new CountDownLatch(1)
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-        cancellation.onCancel(() => signalled.countDown())
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        ctx.cancellation.onCancel(() => signalled.countDown())
         started.countDown()
         if (!allowReturn.await(2, TimeUnit.SECONDS)) fail("cancelled worker was never released")
         McpApplication.Outcome.Result(JSON.Object("late" -> true))
@@ -1112,8 +1112,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       val releaseWorker = new CountDownLatch(1)
       val callbackObservedWorkerCompletion = new AtomicBoolean(false)
       val app = new McpApplication {
-        def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-          cancellation.onCancel(() => {
+        def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+          ctx.cancellation.onCancel(() => {
             releaseWorker.countDown()
             val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
             var acquired = false
@@ -1166,8 +1166,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val deadlines = new ManualDeadlineScheduler
     var cancellations = 0
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-        cancellation.onCancel(() => cancellations += 1)
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        ctx.cancellation.onCancel(() => cancellations += 1)
         McpApplication.Outcome.TimedOut(5.seconds)
       }
     }
@@ -1197,7 +1197,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val scheduler = new ManualSequentialScheduler
     var mode = "error"
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) =
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
         mode match {
           case "error" => McpApplication.Outcome.InvalidParams("bad arguments")
           case "exception" => throw new RuntimeException("boom")
@@ -1231,7 +1231,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val slowStarted = new CountDownLatch(1)
     val releaseSlow = new CountDownLatch(1)
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) =
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
         operation match {
           case McpApplication.Operation.ToolsCall("slow", _) =>
             slowStarted.countDown()
@@ -1287,7 +1287,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       "second" -> new CountDownLatch(1),
       "third" -> new CountDownLatch(1))
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
         val name = operation match {
           case McpApplication.Operation.ToolsCall(value, _) => value
           case _ => fail("unexpected drain operation " + operation)
@@ -1345,8 +1345,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val release = new CountDownLatch(1)
     val cancellations = new AtomicInteger(0)
     val app = new McpApplication {
-      def execute(operation: McpApplication.Operation, cancellation: McpApplication.Cancellation) = {
-        cancellation.onCancel(() => cancellations.incrementAndGet())
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        ctx.cancellation.onCancel(() => cancellations.incrementAndGet())
         started.countDown()
         if (!release.await(2, TimeUnit.SECONDS)) fail("drain releaser did not run")
         McpApplication.Outcome.Result(JSON.Object("ok" -> true))

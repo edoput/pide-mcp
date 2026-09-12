@@ -1,22 +1,28 @@
-/*  Built-in MCP tool: check_theory. */
+/*  Built-in MCP tool: check_theory.
+
+    One tool, not two.  load_theory and check_theory used to be separate public
+    names with byte-identical bodies: use_theories loads what is not loaded and
+    re-reads what is, so both answered the same question.
+*/
 
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session}
-import isabelle.mcp.application.McpApplication
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 
 object CheckTheory {
   val check_theory_tool: MCP_Server.Builtin_Tool =
     MCP_Server.Builtin_Tool(
       name = "check_theory",
       description =
-        "Re-read a theory file from disk and check it, then report " +
-        "its diagnostics (errors and warnings with positions). Use " +
-        "this after editing the file to verify it as it now stands. " +
-        "Equivalent to unload_theory followed by " +
-        "load_theory. A clean reply means the theory checks; errors " +
-        "carry line positions for the next edit round.",
+        "Check a theory as it now stands on disk, loading it and its " +
+        "transitive dependencies if needed, by session-qualified long name " +
+        "(\"HOL-Library.Multiset\") or by path via master_dir. Reports one " +
+        "verdict per theory: ok (checked, nothing failed), error (the prover " +
+        "rejected something) or incomplete (checking stopped before " +
+        "finishing -- NOT verified). Diagnostics carry line positions. " +
+        "First check of a deep import chain outside the base image can take " +
+        "minutes; see list_theories for what is already available.",
       input_schema =
         JSON.Object(
           "type" -> "object",
@@ -26,8 +32,7 @@ object CheckTheory {
               "master_dir" -> JSON.Object("type" -> "string")),
           "required" -> List("name")),
       annotations = MCP_Server.idempotent_mutating_annotations,
-      handler_fn = (backend, args, _) =>
-        backend.check_theory(MCP_Server.pass_arg(args, "name"), MCP_Server.pass_arg(args, "master_dir")))
-
-
+      handler_fn = (backend, ctx, args) =>
+        backend.check_theory(ctx, MCP_Server.pass_arg(args, "name"),
+          MCP_Server.pass_arg(args, "master_dir")))
 }

@@ -3,8 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session}
-import isabelle.mcp.application.McpApplication
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 
 object DocList {
   val doc_list_tool: MCP_Server.Builtin_Tool =
@@ -26,7 +25,7 @@ object DocList {
           "properties" -> JSON.Object("pattern" -> JSON.Object("type" -> "string")),
           "required" -> List()),
       annotations = MCP_Server.read_only_annotations,
-      handler_fn = (backend, args, _) => backend.doc_list(MCP_Server.pass_arg(args, "pattern")))
+      handler_fn = (backend, _, args) => backend.doc_list(MCP_Server.pass_arg(args, "pattern")))
 
   /* wave 5 (plans/doc_read, spec "documentation for the agent"): reads a
      doc_list entry from its plain-text source -- manuals resolve through
