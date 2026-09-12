@@ -1,3 +1,38 @@
+2026-09-12 — verification verdict, prover bounds, one tool encoding
+==================================================================
+
+Supersede the deferred "load/check consolidation": load_theory and check_theory
+had byte-identical bodies and answered one question, so they become one tool,
+check_theory. The old name is removed, not aliased.
+
+Correct the verification verdict. Use_Theories_Result.ok is `failed == 0`, and
+when Headless stops early -- check_limit exceeded or watchdog fired -- it returns
+normally with every node included regardless of consolidation. A theory that was
+never fully checked therefore reported as verified. The verdict is now computed
+as `failed == 0 && consolidated`, per node, and an unfinished node reports
+"incomplete", kept distinct from "error".
+
+Bound prover waits explicitly instead of inheriting Isabelle's defaults.
+check_limit is derived from the request's remaining deadline so Headless gives up
+just before the control plane cancels, and a new server option
+headless_prover_watchdog_timeout defaults to 10s: Isabelle's 600s is sized for
+batch processing of broken theories, not an interactive loop. Longer work is
+mapped to other primitives rather than by widening this bound. Server-deadline
+cancellation ownership is unchanged.
+
+Split search_sources, which searched theory NAMES and never read source text,
+into search_sources (grep over source text) and find_theories (find by name).
+
+Adopt one cancellable tool encoding. Tool_Context carries the connection's
+cancellation signal and the remaining time budget; Bridge_Progress derives the
+Progress that PIDE entry points already accept, so a client cancel reaches the
+prover with no adapter. The paired "_cancellable" operations are removed: each
+plain twin passed Cancellation.Never, which let a caller silently opt out of
+cancellation. Builtin tools receive the context as an ordinary argument.
+
+This entry records the authorized change, not a claim that runtime acceptance has
+passed.
+
 2026-09-10 — approved server carve-out
 ====================================
 
