@@ -1,7 +1,7 @@
 ---
 schema: isabelle-mcp.plan/v1
-id: check_theory
-title: Check a theory as it now stands on disk
+id: verify
+title: Answer whether a theory is verified
 status: in_progress
 depends_on:
 - connection_kernel
@@ -32,6 +32,14 @@ invariants:
 - id: INV5
   statement: A cancelled request stops the prover work through the Progress derived
     from the request cancellation, rather than running the check to completion.
+- id: INV6
+  statement: The wait stops as soon as a node terminates without being able to consolidate.
+    A theory still being written has no final end and never consolidates, so waiting
+    for consolidation alone spends the whole request deadline on every intermediate
+    edit. This bounds the wait, not the verdict.
+- id: INV7
+  statement: The tool is named verify. check_theory was named from an implementation
+    verb rather than from the agent's question; it is removed, not aliased.
 claims:
 - id: T1
   kind: test
@@ -121,23 +129,45 @@ claims:
     any alias.
   layers:
   - scala-unit
-spec_refinements: []
+- id: T14
+  kind: test
+  state: active
+  statement: A theory with no final end reports incomplete without consuming the whole
+    request deadline.
+  layers:
+  - bridge
+- id: T15
+  kind: test
+  state: active
+  statement: check_theory is absent from the builtin catalogue and is not served under
+    any alias.
+  layers:
+  - scala-unit
+spec_refinements:
+- id: R1
+  state: folded
+  folded_on: '2026-09-14'
+  statement: Stop the prover wait on termination as well as consolidation, and rename
+    the tool to verify.
+  spec_ids:
+  - D-2026-09-12-verification-verdict-and-prover-bounds
+  - D-2026-09-10-server-public-surface
 done_command:
 - tools/planning-gate
 - done
 ---
 
-check_theory — retained server obligations
-==========================================
+verify — retained server obligations
+===================================
 
-Check a theory as it now stands on disk through use_theories, preserving
-name/master_dir resolution and warning/error reporting.
+Answer whether a theory is verified, preserving name/master_dir resolution and
+warning/error reporting.
 
-This is the only such tool. load_theory was a second public name for the same
-body and is removed, not aliased, so its obligations are absorbed here as
-T5-T9. The duplicate existed because the tools were named from implementation
-verbs ("load", "check") rather than from the agent's question, which is a
-single one: is this theory OK?
+This is the only such tool, and it is named for the question rather than for
+the mechanism. load_theory and check_theory were two public names for one body,
+both taken from implementation verbs; their obligations are absorbed here as
+T5-T9, and neither survives as an alias. The agent's question is single: is this
+theory verified?
 
 The verdict is computed here rather than taken from Use_Theories_Result.ok.
 That value is `failed == 0`, and Headless returns every node when it stops
@@ -149,6 +179,17 @@ Bounding the wait makes stopping a routine outcome rather than an exotic one,
 which is why INV2 and INV4 must hold together: bounding the wait while still
 trusting Use_Theories_Result.ok would systematically report unfinished theories
 as verified.
+
+The wait stops on termination as well as consolidation (INV6). A theory being
+written top-down has no final end, so it can never consolidate; waiting only for
+consolidation spent the entire request deadline on every intermediate edit, which
+is the ordinary case once the agent edits and re-checks. T14 is that test, and it
+asserts promptness, not just the verdict. The verdict itself is untouched: such a
+node is still incomplete, never verified.
+
+The work happens through the MCP document model rather than use_theories, so a
+small edit re-checks only the commands it changed. That is plans/edit_theory;
+this plan owns the verdict and the bounds.
 
 Replacement diagnostic queries, structured reports and finer checking
 composition are deferred.

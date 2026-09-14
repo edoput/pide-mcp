@@ -1,0 +1,228 @@
+---
+schema: isabelle-mcp.plan/v1
+id: edit_theory
+title: Edit and read the theory the prover is checking
+status: in_progress
+depends_on:
+- verify
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- mcp/etc
+- mcp/src
+- mcp_test/src
+- mcp/test
+invariants:
+- id: INV1
+  statement: A theory's text has exactly one owner. The document model holds it and
+    Headless's loaders are never called. Headless keeps a private copy and diffs the
+    file against that copy rather than against the document, so a second writer makes
+    the next edit apply to text the document no longer holds.
+- id: INV2
+  statement: A change reaches the prover as a text edit against the current document,
+    never as a whole-file replace. A whole-file replace destroys the command identities
+    that both PIDE and the prover key reuse on, so nothing is reused.
+- id: INV3
+  statement: The document perspective is constant, required and full range. A perspective
+    change is itself an edit and causes prover work, and the server has no viewport
+    to justify one.
+- id: INV4
+  statement: Our own writes are distinguished from external writes by comparing file
+    content against the held text, never by a timer or a pending-write marker. The
+    watcher event arrives after a delay, by which time a marker is stale while the
+    content comparison is still exact.
+- id: INV5
+  statement: A theory belonging to a heap image is refused before any edit is pushed.
+    PIDE discards such an edit and attaches a diagnostic, which reads to an agent as
+    a successful edit.
+- id: INV6
+  statement: edit_theory applies only when old_string matches exactly once. Absent
+    or repeated matches refuse and report the count rather than applying.
+- id: INV7
+  statement: read_theory returns the document's text, not the file's. After an edit
+    the document is authoritative and the file may lag.
+claims:
+- id: D1
+  kind: design
+  category: design
+  statement: The server owns its own PIDE Resources and Session and starts the prover
+    itself. Headless.Session cannot be subclassed, so its PIDE delays cannot be retuned,
+    and keeping it would retain the loaders that INV1 forbids.
+- id: D2
+  kind: design
+  category: design
+  statement: edit_theory returns once the edit is taken, not once checking finishes.
+    Pushing the edit is what starts the checking, so a run of edits has the prover
+    working while the agent is still editing.
+- id: D3
+  kind: design
+  category: design
+  statement: A deleted file is ignored rather than removing the node. Saving by rename
+    produces a delete followed at once by a create, so reacting would tear down the
+    theory and its importers repeatedly.
+- id: T1
+  kind: test
+  state: active
+  statement: An edit offset computed against symbol-form text lands at the intended
+    position.
+  layers:
+  - scala-unit
+- id: T2
+  kind: test
+  state: active
+  statement: An old_string that matches no text refuses without applying anything.
+  layers:
+  - scala-unit
+- id: T3
+  kind: test
+  state: active
+  statement: An old_string matching more than once refuses and reports how many matches
+    were found.
+  layers:
+  - scala-unit
+- id: T4
+  kind: test
+  state: active
+  statement: A theory belonging to a heap image is refused before any edit is pushed.
+  layers:
+  - scala-unit
+- id: T5
+  kind: test
+  state: active
+  statement: read_theory returns the document's text after an edit, not the file's.
+  layers:
+  - scala-unit
+- id: T6
+  kind: test
+  state: active
+  statement: An edit lands and the theory re-checks clean.
+  layers:
+  - bridge
+- id: T7
+  kind: test
+  state: active
+  statement: An edit that introduces an error reports it with a position.
+  layers:
+  - bridge
+- id: T8
+  kind: test
+  state: active
+  statement: Editing late in a theory does not re-execute an expensive command early
+    in it, evidenced by per-command timings rather than wall clock.
+  layers:
+  - bridge
+- id: T9
+  kind: test
+  state: active
+  statement: An external write to a modelled theory is picked up and re-checked.
+  layers:
+  - bridge
+- id: T10
+  kind: test
+  state: active
+  statement: The server's own write produces no document edit, asserted on the absence
+    of a new document version rather than on the text alone.
+  layers:
+  - bridge
+- id: T11
+  kind: test
+  state: active
+  statement: write_theory creates a new theory and that theory checks.
+  layers:
+  - bridge
+- id: T12
+  kind: test
+  state: active
+  statement: The root wrapper yields a valid bridge selector when registered through
+    the document model.
+  layers:
+  - bridge
+- id: T13
+  kind: test
+  state: active
+  statement: The public tools read, edit and re-check a filesystem fixture.
+  layers:
+  - e2e
+spec_refinements:
+- id: R1
+  state: folded
+  folded_on: '2026-09-14'
+  statement: Own the PIDE document model instead of driving Headless, and add read_theory,
+    edit_theory and write_theory to the public surface.
+  spec_ids:
+  - D-2026-09-14-mcp-document-model
+  - D-2026-09-10-server-public-surface
+done_command:
+- tools/planning-gate
+- done
+---
+
+edit_theory — an incremental prover-side edit loop
+==================================================
+
+goal
+----
+
+Give the agent an edit/read/verify loop on the theory the prover is checking, so
+that a small change costs a small re-check.
+
+Today every check re-reads the file and replaces the theory wholesale, so the
+prover re-executes it from the top including proofs that did not change. PIDE
+already supports the alternative: keep the theory's text, work out which commands
+changed, and send only those. That is what `Document.Model` is for.
+
+Incremental checking is a property of the PIDE Scala library's bookkeeping, not of
+the prover. The prover executes what it is told. Nothing in `mcp/Tools/*.ML` moves.
+
+why one owner
+-------------
+
+Two things in the PIDE Scala library can own a theory's text: Headless, which keeps
+a private copy, and our models. If both own the same node their copies drift, and
+because a text edit is applied by position without checking what it deletes, the
+next edit lands on text that is no longer there. That is the corruption recorded in
+CHANGELOG 2026-07-10, reached from the other direction. Headless's copy is
+unreachable from outside it, so the two cannot be reconciled — only kept apart.
+INV1 keeps them apart by removing one of them.
+
+Dropping the loaders also removes the pinning that guarded against Headless's
+purge, since a purge only happens inside `use_theories` or an explicit call, and
+neither is made any more.
+
+external writes
+---------------
+
+The writer that matters is a user tool. A user tool cannot change the prover's copy
+— the prover's document API only receives edits — so a refactoring tool has one
+place to put its result: the file. A file watcher brings that back in.
+
+Prefer user tools that *return* proposed text over user tools that write files. One
+writer means nothing to notify and nothing to reconcile, and the result is checked
+like any other edit.
+
+INV4 is the whole of the internal-versus-external question. Normalize line endings
+and bring both sides into one encoding before comparing, or a self-write looks
+external forever. Register per directory, so filter events down to known models.
+
+implementation sequence
+-----------------------
+
+1. Our own `Resources` and `Session`, and prover startup. Wrap the PIDE delays we
+   care about as options under our own names rather than inheriting batch defaults.
+2. The `Document.Model` itself, holding the text and producing edits.
+3. The registry: models for a theory and ancestors, pushing edits, removal.
+4. The synchronous wait, stopping on consolidation or termination (see plans/verify
+   INV6).
+5. The file watcher.
+6. The root wrapper as an ordinary model, with its selector contract unchanged.
+7. read_theory, edit_theory and write_theory; re-point verify and unload_theory.
+
+non-goals
+---------
+
+- Streaming or partial results. One request, one bounded answer.
+- A configurable writable-root policy. Editability is positional.
+- Reading theory text back out of the prover: the tokens are held there but no
+  accessor is exported, and changing Isabelle's signatures is out of scope.

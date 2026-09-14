@@ -11,19 +11,6 @@ an unchecked assumption; the gate reports the count.
 
 ID                      LAYER                     STATEMENT
 ----------------------  ------------------------  ---------
-check_theory#T1         bridge                    Load a valid fixture, edit it to introduce an error, check and observe that error, then fix and check successfully.
-check_theory#T2         bridge                    Checking a never-loaded filesystem theory succeeds when the source is valid.
-check_theory#T3         bridge                    Warnings remain diagnostics without becoming fatal errors; errors make checking fail.
-check_theory#T4         e2e                       The public tool workflow loads, edits and checks a theory and reports the changed source accurately.
-check_theory#T5         bridge                    A well-formed theory under master_dir checks successfully.
-check_theory#T6         bridge                    A broken theory reports an error with positioned messages.
-check_theory#T7         bridge                    Checking an unchanged theory succeeds.
-check_theory#T8         bridge                    Session-qualified names resolve without master_dir through the startup session structure.
-check_theory#T9         e2e                       Check a filesystem fixture, edit it, and check the edited file through the retained public tools.
-check_theory#T10        bridge                    A theory whose checking stops before consolidating reports incomplete and is NOT reported as verified.
-check_theory#T11        bridge                    Cancelling an in-flight check stops the prover work instead of running it to completion.
-check_theory#T12        scala-unit                The prover wait bound is derived from the request deadline rather than inheriting Isabelle's unlimited default, and stays inside that deadline.
-check_theory#T13        scala-unit                load_theory is absent from the builtin catalogue and is not served under any alias.
 connection_kernel#A1    scala-unit                One connection observes one immutable validated policy snapshot; changing process configuration cannot partially reconfigure an active connection.
 connection_kernel#A2    e2e,scala-unit            One stdio server process serves one logical MCP client and owns one Isabelle application instance for the lifetime of that connection.
 connection_kernel#I1    scala-unit                DataPlane, RevisionRules, RequestScheduler, McpApplication, and InvariantViolationPolicy are narrow replaceable ports selected only at the composition
@@ -82,6 +69,22 @@ doc_read#T4             scala-unit                plain entries: doc_read {"name
 doc_read#T5             scala-unit                truncation (D3): a chapter-level section read truncates at the window with the "narrow" note.
 doc_read#T6             scala-unit                the D1a line-initial assumption (only if (a) ships): every heading command occurrence in the bundled Isar_Ref sources is found by the scanner — count(
 doc_read#T7             bridge                    full chain: the lookup workflow over a live server — doc_list -> doc_read {"name": "isar-ref"} (toc) -> doc_read {name, section} (text).
+edit_theory#D1          unstated                  The server owns its own PIDE Resources and Session and starts the prover itself. Headless.Session cannot be subclassed, so its PIDE delays cannot be r
+edit_theory#D2          unstated                  edit_theory returns once the edit is taken, not once checking finishes. Pushing the edit is what starts the checking, so a run of edits has the prover
+edit_theory#D3          unstated                  A deleted file is ignored rather than removing the node. Saving by rename produces a delete followed at once by a create, so reacting would tear down
+edit_theory#T1          scala-unit                An edit offset computed against symbol-form text lands at the intended position.
+edit_theory#T2          scala-unit                An old_string that matches no text refuses without applying anything.
+edit_theory#T3          scala-unit                An old_string matching more than once refuses and reports how many matches were found.
+edit_theory#T4          scala-unit                A theory belonging to a heap image is refused before any edit is pushed.
+edit_theory#T5          scala-unit                read_theory returns the document's text after an edit, not the file's.
+edit_theory#T6          bridge                    An edit lands and the theory re-checks clean.
+edit_theory#T7          bridge                    An edit that introduces an error reports it with a position.
+edit_theory#T8          bridge                    Editing late in a theory does not re-execute an expensive command early in it, evidenced by per-command timings rather than wall clock.
+edit_theory#T9          bridge                    An external write to a modelled theory is picked up and re-checked.
+edit_theory#T10         bridge                    The server's own write produces no document edit, asserted on the absence of a new document version rather than on the text alone.
+edit_theory#T11         bridge                    write_theory creates a new theory and that theory checks.
+edit_theory#T12         bridge                    The root wrapper yields a valid bridge selector when registered through the document model.
+edit_theory#T13         e2e                       The public tools read, edit and re-check a filesystem fixture.
 find_theories#T1        scala-unit                Matches are session-qualified theory names, sorted deterministically.
 find_theories#T2        scala-unit                No matching name returns a successful no-matches report.
 find_theories#T3        scala-unit                Search sees theory_map entries contributed by the configured session catalogue.
@@ -225,3 +228,18 @@ verification_matrix#T5  tooling-unit              A missing producer and an unkn
 verification_matrix#T6  tooling-unit              Legacy debt fixtures reject new rows, allow reviewed existing rows, and remove a row once its relationship is present.
 verification_matrix#T7  scala-unit                MUnit discovery emits `covers`, preserves every migrated link, and rejects the removed `discharges` relation.
 verification_matrix#T8  tooling-unit              Isabelle manifest fixtures preserve session, theory, test identity, source freshness, layer, and spec_test links while proving that a citation or an o
+verify#T1               bridge                    Load a valid fixture, edit it to introduce an error, check and observe that error, then fix and check successfully.
+verify#T2               bridge                    Checking a never-loaded filesystem theory succeeds when the source is valid.
+verify#T3               bridge                    Warnings remain diagnostics without becoming fatal errors; errors make checking fail.
+verify#T4               e2e                       The public tool workflow loads, edits and checks a theory and reports the changed source accurately.
+verify#T5               bridge                    A well-formed theory under master_dir checks successfully.
+verify#T6               bridge                    A broken theory reports an error with positioned messages.
+verify#T7               bridge                    Checking an unchanged theory succeeds.
+verify#T8               bridge                    Session-qualified names resolve without master_dir through the startup session structure.
+verify#T9               e2e                       Check a filesystem fixture, edit it, and check the edited file through the retained public tools.
+verify#T10              bridge                    A theory whose checking stops before consolidating reports incomplete and is NOT reported as verified.
+verify#T11              bridge                    Cancelling an in-flight check stops the prover work instead of running it to completion.
+verify#T12              scala-unit                The prover wait bound is derived from the request deadline rather than inheriting Isabelle's unlimited default, and stays inside that deadline.
+verify#T13              scala-unit                load_theory is absent from the builtin catalogue and is not served under any alias.
+verify#T14              bridge                    A theory with no final end reports incomplete without consuming the whole request deadline.
+verify#T15              scala-unit                check_theory is absent from the builtin catalogue and is not served under any alias.
