@@ -72,16 +72,18 @@ doc_read#T7             bridge                    full chain: the lookup workflo
 edit_theory#D1          unstated                  The server owns its own PIDE Resources and Session and starts the prover itself. Headless.Session cannot be subclassed, so its PIDE delays cannot be r
 edit_theory#D2          unstated                  edit_theory returns once the edit is taken, not once checking finishes. Pushing the edit is what starts the checking, so a run of edits has the prover
 edit_theory#D3          unstated                  A deleted file is ignored rather than removing the node. Saving by rename produces a delete followed at once by a create, so reacting would tear down
+edit_theory#D4          unstated                  A model starts empty and takes its theory's text as its first edit, rather than being constructed with the text in place. The document's node starts e
+edit_theory#D5          unstated                  verify re-reads its closure from disk before waiting, rather than relying on the watcher alone. The watcher is delayed, so a program that writes a fil
 edit_theory#T1          scala-unit                An edit offset computed against symbol-form text lands at the intended position.
-edit_theory#T2          scala-unit                An old_string that matches no text refuses without applying anything.
-edit_theory#T3          scala-unit                An old_string matching more than once refuses and reports how many matches were found.
-edit_theory#T4          scala-unit                A theory belonging to a heap image is refused before any edit is pushed.
-edit_theory#T5          scala-unit                read_theory returns the document's text after an edit, not the file's.
+edit_theory#T2          bridge,scala-unit         An old_string that matches no text refuses without applying anything.
+edit_theory#T3          bridge,scala-unit         An old_string matching more than once refuses and reports how many matches were found.
+edit_theory#T4          bridge                    A theory belonging to a heap image is refused before any edit is pushed, asserted on a document version that does not move.
+edit_theory#T5          bridge                    read_theory returns the document's text after an edit, not the file's, in the symbol form edit_theory matches against.
 edit_theory#T6          bridge                    An edit lands and the theory re-checks clean.
 edit_theory#T7          bridge                    An edit that introduces an error reports it with a position.
-edit_theory#T8          bridge                    Editing late in a theory does not re-execute an expensive command early in it, evidenced by per-command timings rather than wall clock.
+edit_theory#T8          bridge                    Editing late in a theory does not re-execute the commands before it, evidenced by the evaluation identities the prover works under rather than by wall
 edit_theory#T9          bridge                    An external write to a modelled theory is picked up and re-checked.
-edit_theory#T10         bridge                    The server's own write produces no document edit, asserted on the absence of a new document version rather than on the text alone.
+edit_theory#T10         bridge,scala-unit         The server's own write produces no document edit, asserted on the absence of a new document version rather than on the text alone.
 edit_theory#T11         bridge                    write_theory creates a new theory and that theory checks.
 edit_theory#T12         bridge                    The root wrapper yields a valid bridge selector when registered through the document model.
 edit_theory#T13         e2e                       The public tools read, edit and re-check a filesystem fixture.
