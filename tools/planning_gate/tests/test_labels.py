@@ -51,8 +51,8 @@ def test_current_canonical_labels_are_semantically_valid() -> None:
     root = Path(__file__).resolve().parents[3]
     report = validate_labels(load_repository(root))
 
-    assert report.v1_plans == 11
-    assert report.claims == 151
+    assert report.v1_plans == 12
+    assert report.claims == 171
     assert report.blockers == ()
 
 

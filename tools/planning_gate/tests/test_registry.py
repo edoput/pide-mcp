@@ -81,7 +81,7 @@ def test_current_catalog_keeps_prose_inference_explicit() -> None:
     root = Path(__file__).resolve().parents[3]
     report = collect(root)
 
-    assert len(report.rows) == 214
+    assert len(report.rows) == 234
     assert report.inferred_ids == ()
     rows = {row.id: row for row in report.rows}
     for ident in ("list_theories#T1", "session_structure#A3",
