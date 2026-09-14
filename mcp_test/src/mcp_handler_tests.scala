@@ -564,7 +564,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     val matches = tools.filter(t => get_string(t, "name") == "list_sessions")
     assertEquals(matches.length, 1, "expected exactly one list_sessions entry")
     assertEquals(get_string(matches.head, "description"),
-      MCP_Server.list_sessions_tool.description,
+      isabelle.mcp.tools.ListSessions.list_sessions_tool.description,
       "colliding ml tool shadowed the builtin description")
   }
 
