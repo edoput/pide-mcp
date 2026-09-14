@@ -181,6 +181,21 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     }
   }
 
+  /* The header is only read when the node is registered, which happens after
+     the file is written, so this refusal arrives with an artefact already on
+     disk unless it is undone. */
+  spec_test("a rejected new theory leaves no file behind",
+      covers = List("edit_theory#T11")) {
+    Isabelle_System.with_tmp_dir("write-bad-header") { dir =>
+      val master_dir = File.standard_path(dir)
+      val err = expect_error(session.write_theory(ctx, "WriteMismatch", master_dir,
+        theory_text("WriteOther", "lemma write_mismatch: \"True\" by simp")))
+      assert(err.contains("WriteOther"), "the refusal does not name the bad header: " + err)
+      assert(!(dir + Path.basic("WriteMismatch.thy")).is_file,
+        "a refused write left its file on disk")
+    }
+  }
+
   spec_test("overwriting a theory that was never read is refused",
       covers = List("edit_theory#T11")) {
     with_fixture("WriteUnread", "lemma write_unread: \"True\" by simp") { (dir, master_dir) =>

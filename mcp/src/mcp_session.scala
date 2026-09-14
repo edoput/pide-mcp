@@ -1052,9 +1052,21 @@ class MCP_Session private(
             else {
               Isabelle_System.make_directory(node.path.dir)
               File.write(node.path, MCP_Document_Model.normalize(text))
-              models.register(node, ctx.progress)
-              theory_master_dirs.change(_ + (name -> master_dir))
-              MCP_Session.Ok("Created " + quote(node.theory) + ".")
+              try {
+                models.register(node, ctx.progress)
+                theory_master_dirs.change(_ + (name -> master_dir))
+                MCP_Session.Ok("Created " + quote(node.theory) + ".")
+              }
+              catch {
+                case exn: Throwable =>
+                  /* The header is only read when the node is registered, which
+                     is after the write -- so a text whose header names another
+                     theory is refused only at this point. A tool that answers
+                     "cannot write" must not have written, so the file goes away
+                     with the refusal. */
+                  node.path.file.delete()
+                  throw exn
+              }
             }
           }
       }
