@@ -1,3 +1,60 @@
+2026-09-14 — the MCP document model
+===================================
+
+Own the PIDE document instead of driving Headless. The server gets its own
+Resources and Session, starts the prover itself, and implements Document.Model.
+use_theories, load_theories, clean_theories and purge_theories are no longer
+called.
+
+Why one owner. Headless keeps a private copy of each theory's text and computes
+its next edit by diffing the file against that copy, never against the document.
+The edit it produces is applied by position and does not verify what it deletes,
+so once a second writer touches the same node the copies disagree and the edit
+lands on text that is no longer there. This is the corruption recorded on
+2026-07-10, reached from the other direction. Holding the text once removes the
+failure rather than adding a rule against it. Headless.Session cannot be
+subclassed either, so its PIDE delays cannot be retuned from batch defaults to an
+editing loop.
+
+What this buys. Edits are pushed as text edits, so PIDE re-checks only the
+commands that changed instead of re-executing the theory from the top. The
+perspective is constant -- required, full range -- because the server has no
+viewport, and a perspective change is itself an edit that causes prover work.
+
+Three new tools mirror the agent's own file tools: read_theory returns the text
+the prover is checking, edit_theory replaces an old string that must match exactly
+once, write_theory replaces the whole text or creates a theory. edit_theory
+returns as soon as the edit is taken rather than waiting: pushing the edit is what
+starts the checking, so a run of edits has the prover working while the agent is
+still editing.
+
+check_theory is renamed verify, carrying its obligations unchanged. The old pair
+was named from implementation verbs; the agent's question is whether the theory is
+verified.
+
+Bound the wait by termination as well as consolidation. A theory still being
+written has no final end and can never consolidate, so waiting only for
+consolidation spent the whole request deadline on every intermediate edit -- the
+ordinary case in an editing loop. The verdict is unchanged: such a node is still
+incomplete, not verified.
+
+A file watcher brings external writes back in. The case that matters is a user
+tool rewriting a theory: a user tool cannot change the prover's copy, since the
+prover's document API only receives edits, so it has only the file to write to.
+The watcher reports no writer identity, so our own writes are told apart from
+external ones by content -- a file equal to the held text yields no edit. Deletes
+are ignored, because saving by rename produces a delete followed at once by a
+create. The watcher is inert on Windows.
+
+Separation is enforced at the tool boundary. PIDE already refuses edits to image
+theories, but only by discarding them and attaching a diagnostic, which reads to
+an agent like a successful edit; the refusal is now explicit. Editability is
+positional -- what is on disk under the server's session is editable -- so there
+is no writable-root configuration.
+
+This entry records the authorized change, not a claim that runtime acceptance has
+passed.
+
 2026-09-12 — verification verdict, prover bounds, one tool encoding
 ==================================================================
 

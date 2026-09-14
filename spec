@@ -14,13 +14,16 @@ tools/call and the existing lifecycle/cancellation notifications. Resources,
 templates, resource notifications, mutable scopes, REPL implementations, the IR
 engine and the old proof-search/navigation tools are retired without shims.
 
-The Scala tools are check_theory, unload_theory, list_sessions, list_theories,
-search_sources, find_theories, doc_list and doc_read. check_theory uses headless
-session.use_theories and reports per-theory verdicts and messages; it is the only
-such tool, since load_theory was a second public name for the same body. Unload
-preserves the image guard. Discovery uses the existing session catalogue;
-search_sources matches theory source text and find_theories matches theory names.
-Documentation uses the existing Scala catalogue.
+The Scala tools are verify, read_theory, edit_theory, write_theory, unload_theory,
+list_sessions, list_theories, search_sources, find_theories, doc_list and doc_read.
+verify reports per-theory verdicts and messages; it is the only such tool, and it
+carries the obligations of the former check_theory, renamed because the old names
+came from implementation verbs rather than from the agent's question. read_theory,
+edit_theory and write_theory serve the document model below, not the file alone:
+they read the text the prover is checking and push edits to it. Unload preserves
+the image guard. Discovery uses the existing session catalogue; search_sources
+matches theory source text and find_theories matches theory names. Documentation
+uses the existing Scala catalogue.
 Keep existing public readiness responses and parameter contracts; the live-root
 readiness proof below is required before entering Ready.
 
@@ -33,11 +36,50 @@ returns normally with every node included when it stops early, so an unchecked
 theory would report as verified. The server computes the verdict itself, per
 node, and reports an unfinished node as incomplete, distinct from error.
 Prover waits are bounded explicitly and never inherit Isabelle's defaults:
-check_limit is derived from the request's remaining deadline so Headless stops
+check_limit is derived from the request's remaining deadline so the wait stops
 before the control plane cancels, and headless_prover_watchdog_timeout is a
 server option defaulting to ten seconds for an interactive loop. Longer work is
 mapped to other primitives, not to a wider bound. Control-plane cancellation
 ownership is unchanged.
+
+The wait also stops as soon as a node has terminated without being able to
+consolidate. A theory that is still being written has no final end and therefore
+never consolidates, so waiting for consolidation alone would spend the whole
+deadline on every intermediate edit, which is the ordinary case in an editing
+loop. This bounds the wait, not the verdict: such a node remains incomplete and
+is not verified.
+
+MCP document model
+------------------
+id: D-2026-09-14-mcp-document-model
+The server owns its own PIDE Resources and Session, starts the prover itself, and
+implements Document.Model. Headless is not the document driver: use_theories,
+load_theories, clean_theories and purge_theories are never called. Headless keeps a
+private copy of each theory text and diffs the file against that copy, so a second
+writer makes the next edit apply to text the document no longer holds; a single
+owner removes that failure instead of guarding against it. Headless.Session also
+cannot be subclassed, so its PIDE delays cannot be retuned for an editing loop.
+
+The document model holds theory text in memory for a theory and ancestors, and
+pushes changes as text edits so PIDE re-checks only the commands that changed.
+Writes sync to the file. The document perspective is constant, required and full
+range, because the server has no viewport and a perspective change is itself an
+edit that causes prover work.
+
+A file watcher brings external writes back in; the case that matters is a user tool
+rewriting a theory, since a user tool cannot change the prover's copy and has only
+the file. The watcher reports no writer identity, so our own writes are told apart
+from external ones by comparing file content against the held text: equal content
+yields no edit. A deleted file is ignored, because saving by rename produces a
+delete followed at once by a create. The watcher is inert on Windows.
+
+The private root wrapper is an ordinary model. Its lifetime requirement and selector
+contract are unchanged.
+
+Separation is enforced at the tool boundary: a theory belonging to a heap image
+cannot be edited, using PIDE's own predicate, and the refusal is explicit rather
+than an edit that is silently discarded. Theories on disk under the server's own
+session are editable. Editability is positional and has no configuration surface.
 
 One cancellable tool encoding
 -----------------------------
