@@ -62,6 +62,21 @@ claims:
   statement: A deleted file is ignored rather than removing the node. Saving by rename
     produces a delete followed at once by a create, so reacting would tear down the
     theory and its importers repeatedly.
+- id: D4
+  kind: design
+  category: design
+  statement: A model starts empty and takes its theory's text as its first edit, rather
+    than being constructed with the text in place. The document's node starts empty,
+    and a text edit is applied against what the node holds, so an edit that is not an
+    insert at offset 0 has nothing to apply to and PIDE rejects it.
+- id: D5
+  kind: design
+  category: design
+  statement: verify re-reads its closure from disk before waiting, rather than relying
+    on the watcher alone. The watcher is delayed, so a program that writes a file and
+    immediately asks for a verdict would otherwise be answered from the text as it was
+    before the write. A file equal to what is held yields no edit, so this costs one
+    read per theory and no prover work.
 - id: T1
   kind: test
   state: active
@@ -75,6 +90,7 @@ claims:
   statement: An old_string that matches no text refuses without applying anything.
   layers:
   - scala-unit
+  - bridge
 - id: T3
   kind: test
   state: active
@@ -82,18 +98,21 @@ claims:
     were found.
   layers:
   - scala-unit
+  - bridge
 - id: T4
   kind: test
   state: active
-  statement: A theory belonging to a heap image is refused before any edit is pushed.
+  statement: A theory belonging to a heap image is refused before any edit is pushed,
+    asserted on a document version that does not move.
   layers:
-  - scala-unit
+  - bridge
 - id: T5
   kind: test
   state: active
-  statement: read_theory returns the document's text after an edit, not the file's.
+  statement: read_theory returns the document's text after an edit, not the file's,
+    in the symbol form edit_theory matches against.
   layers:
-  - scala-unit
+  - bridge
 - id: T6
   kind: test
   state: active
@@ -109,8 +128,10 @@ claims:
 - id: T8
   kind: test
   state: active
-  statement: Editing late in a theory does not re-execute an expensive command early
-    in it, evidenced by per-command timings rather than wall clock.
+  statement: Editing late in a theory does not re-execute the commands before it,
+    evidenced by the evaluation identities the prover works under rather than by
+    wall clock. A command whose evaluation was reused keeps its exec id; one that
+    ran again does not.
   layers:
   - bridge
 - id: T9
@@ -125,6 +146,7 @@ claims:
   statement: The server's own write produces no document edit, asserted on the absence
     of a new document version rather than on the text alone.
   layers:
+  - scala-unit
   - bridge
 - id: T11
   kind: test
@@ -218,6 +240,15 @@ implementation sequence
 5. The file watcher.
 6. The root wrapper as an ordinary model, with its selector contract unchanged.
 7. read_theory, edit_theory and write_theory; re-point verify and unload_theory.
+
+what the wait must not accept
+-----------------------------
+
+A node with no commands is one whose edits have not been assigned yet, not one
+that finished. `Node_Status` starts every node terminated and only clears that
+per command, so an unprocessed node reports itself settled and the wait would
+return a verdict for a theory nothing had checked. The wait requires commands
+before it accepts either settling condition.
 
 non-goals
 ---------
