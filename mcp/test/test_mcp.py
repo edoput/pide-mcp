@@ -180,6 +180,40 @@ declare [[mcp_tools del: doc_list]]
             verdict("unload_theory removes loaded document", not is_err(call(client, "unload_theory", name=draft)))
             verdict("unload_theory rejects image theory", is_err(call(client, "unload_theory", name=theory)))
 
+            # the editing loop over the public protocol: read what the prover
+            # holds, change one occurrence of it, and check the result
+            edit = "MCP_E2E_Edit"
+            (path / f"{edit}.thy").write_text(
+                f'theory {edit}\nimports "MCP-Tools.MCP_Tools"\nbegin\n'
+                'ML \\<open>writeln "before"\\<close>\nend\n', encoding="utf-8")
+            reply = call(client, "verify", name=edit, master_dir=str(path))
+            verdict("verify accepts the edit fixture", not is_err(reply), reply)
+            reply = call(client, "read_theory", name=edit, master_dir=str(path))
+            verdict("read_theory returns numbered prover text",
+                    not is_err(reply) and "1\ttheory" in text_of(reply)
+                    and "before" in text_of(reply), reply)
+            verdict("edit_theory refuses an old_string that is not there",
+                    is_err(call(client, "edit_theory", name=edit,
+                                old_string="no such text", new_string="x")))
+            reply = call(client, "edit_theory", name=edit,
+                         old_string='writeln "before"', new_string='writeln "after"')
+            verdict("edit_theory applies a unique match", not is_err(reply), reply)
+            reply = call(client, "verify", name=edit, master_dir=str(path))
+            verdict("the edited theory re-checks and reports the new output",
+                    not is_err(reply) and "after" in text_of(reply), reply)
+            verdict("the edit reached the file too",
+                    "after" in (path / f"{edit}.thy").read_text(encoding="utf-8"))
+            reply = call(client, "edit_theory", name=edit,
+                         old_string='writeln "after"', new_string='error "edited-error"')
+            verdict("edit_theory applies a breaking change", not is_err(reply), reply)
+            reply = call(client, "verify", name=edit, master_dir=str(path))
+            verdict("verify reports the error the edit introduced",
+                    is_err(reply) and "edited-error" in text_of(reply), reply)
+            verdict("read_theory and edit_theory refuse an image theory",
+                    is_err(call(client, "read_theory", name=theory))
+                    and is_err(call(client, "edit_theory", name=theory,
+                                    old_string="theory", new_string="theorem")))
+
 
 def test_live_root_refresh():
     token = uuid.uuid4().hex[:12]

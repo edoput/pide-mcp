@@ -11,6 +11,7 @@ from mcp.test.e2e.registry import e2e_test
     verifies=("python_e2e#A1",),
     covers=(
         "verify#T4",
+        "edit_theory#T13",
         "find_theories#T6",
         "context_locator#T5",
         "context_locator#T6",

@@ -12,9 +12,10 @@ object EditTheory {
       description =
         "Replace one occurrence of old_string with new_string in a theory the " +
         "prover is checking. old_string must occur exactly once and must match " +
-        "read_theory's output exactly, including whitespace; otherwise nothing " +
-        "is applied. Returns as soon as the change is taken -- the prover " +
-        "starts checking it immediately, and verify collects the result.",
+        "what read_theory returned, including whitespace; otherwise nothing is " +
+        "applied and the number of matches is reported. Returns as soon as the " +
+        "change is taken -- the prover starts checking it immediately, and " +
+        "verify collects the result.",
       input_schema =
         JSON.Object(
           "type" -> "object",

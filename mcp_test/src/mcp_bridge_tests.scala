@@ -95,7 +95,8 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
     (resources, new MCP_Document_Models(session))
   }
 
-  test("generated root wrapper imports an image theory and owns its temporary files") {
+  spec_test("generated root wrapper imports an image theory and owns its temporary files",
+      covers = List("edit_theory#T12")) {
     val (resources, models) = root_session()
     val session = models.pide_session
     val imported = Document.Node.Name.loaded_theory("MCP-Tools.MCP_Tools")
@@ -167,7 +168,8 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
     }
   }
 
-  test("a root claims its imports and gives them up only on release") {
+  spec_test("a root claims its imports and gives them up only on release",
+      covers = List("edit_theory#T12")) {
     Isabelle_System.with_tmp_dir("mcp-root-owner") { dir =>
       File.write(dir + Path.basic("OwnerAncestor.thy"),
         "theory OwnerAncestor imports \"MCP-Tools.MCP_Tools\" begin end")

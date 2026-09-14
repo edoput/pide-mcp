@@ -79,12 +79,13 @@ The server keeps each theory it touches in memory and hands the prover only the
 part that changed, so a one-line edit re-checks the commands that edit affected
 rather than the theory from the top.
 
-read_theory returns the text the prover holds, with line numbers. That text is
-in symbol form -- \<forall> rather than the glyph -- and edit_theory matches
-old_string against exactly it, so reading the file with another tool and pasting
-from that will not match. old_string must occur exactly once; otherwise nothing
-is applied and the number of matches is reported. Edits are written through to
-the file, and a file changed by something else is picked up again.
+read_theory returns the text the prover holds, with line numbers, and
+edit_theory matches old_string against exactly that. The file need not agree
+with it on line endings or on how a symbol is spelled, so reading the file with
+another tool and pasting from it may fail to match. old_string must occur
+exactly once; otherwise nothing is applied and the number of matches is
+reported. Edits are written through to the file, and a file changed by
+something else is picked up again.
 
 edit_theory returns as soon as the change is taken, without waiting for the
 prover. Pushing the change is itself what starts the checking, so a run of edits

@@ -43,8 +43,9 @@ trait MCP_Backend {
   def unload_theory(name: String): MCP_Session.Result
   /* The theory-editing surface, mirroring the agent's own Read/Edit/Write with
      one difference: they address the theory as the prover holds it, not the file.
-     The prover's text is in symbol form, so old_string only matches what
-     read_theory returned -- reading first is required, not advised. */
+     The two need not agree on line endings or on how a symbol is spelled, so
+     old_string is matched against what read_theory returned -- which makes
+     reading first required rather than advised. */
   def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result
   def edit_theory(ctx: Tool_Context, name: String, old_string: String,
     new_string: String): MCP_Session.Result
@@ -939,8 +940,11 @@ class MCP_Session private(
     *
     * Not the file: after an edit the document is what the prover is checking, and
     * it is also the only text an edit_theory offset means anything against
-    * (plans/edit_theory INV7). The text is in symbol form, spelled `\<forall>`
-    * rather than the glyph, for the same reason. */
+    * (plans/edit_theory INV7).
+    *
+    * The document is in the prover's form, with symbols spelled out; the client
+    * edge decodes every content block to glyphs (MCP_Server.text_result), and
+    * edit_theory normalizes old_string back, so the two agree either way. */
   def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
     serialized_theory_mutation {
       image_refusal("read", name) match {
@@ -994,6 +998,9 @@ class MCP_Session private(
                     MCP_Session.Error("Cannot edit " + quote(name) +
                       ": the document no longer holds it; read it again")
                   case Some(model) =>
+                    /* Bring old_string into the document's own form first: the
+                       client edge decodes symbols on the way out, so what the
+                       agent quotes back is not byte-identical to what we hold. */
                     val target = MCP_Document_Model.normalize(old_string)
                     MCP_Session.match_offsets(model.text, target) match {
                       case Nil =>

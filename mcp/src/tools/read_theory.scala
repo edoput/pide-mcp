@@ -12,9 +12,9 @@ object ReadTheory {
       description =
         "Read a theory as the prover holds it, with line numbers. This is not " +
         "the file: after an edit_theory the prover's copy is what is being " +
-        "checked. Symbols appear in their written form (\\<forall>), and " +
-        "edit_theory matches against exactly this text, so read here before " +
-        "editing rather than reading the file.",
+        "checked, and edit_theory matches old_string against exactly this text. " +
+        "Read here before editing rather than reading the file, whose line " +
+        "endings and symbol spelling need not agree.",
       input_schema =
         JSON.Object(
           "type" -> "object",
