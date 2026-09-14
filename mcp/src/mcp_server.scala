@@ -167,7 +167,9 @@ object MCP_Server {
 
   val builtins: List[Builtin_Tool] =
     List(tools.UnloadTheory.unload_theory_tool,
-      tools.CheckTheory.check_theory_tool, tools.ListSessions.list_sessions_tool,
+      tools.Verify.verify_tool,
+      tools.ReadTheory.read_theory_tool, tools.EditTheory.edit_theory_tool,
+      tools.WriteTheory.write_theory_tool, tools.ListSessions.list_sessions_tool,
       tools.ListTheories.list_theories_tool, tools.SearchSources.search_sources_tool,
       tools.FindTheories.find_theories_tool,
       tools.DocList.doc_list_tool, tools.DocRead.doc_read_tool)
@@ -175,7 +177,10 @@ object MCP_Server {
   /* Compatibility aliases for callers that use the historical composition
      root names.  Implementations live in isabelle.mcp.tools. */
   val unload_theory_tool: Builtin_Tool = tools.UnloadTheory.unload_theory_tool
-  val check_theory_tool: Builtin_Tool = tools.CheckTheory.check_theory_tool
+  val verify_tool: Builtin_Tool = tools.Verify.verify_tool
+  val read_theory_tool: Builtin_Tool = tools.ReadTheory.read_theory_tool
+  val edit_theory_tool: Builtin_Tool = tools.EditTheory.edit_theory_tool
+  val write_theory_tool: Builtin_Tool = tools.WriteTheory.write_theory_tool
   val list_sessions_tool: Builtin_Tool = tools.ListSessions.list_sessions_tool
   val list_theories_tool: Builtin_Tool = tools.ListTheories.list_theories_tool
   val search_sources_tool: Builtin_Tool = tools.SearchSources.search_sources_tool

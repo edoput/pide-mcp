@@ -136,7 +136,7 @@ class MCP_Heap_Diagnostics_Tests extends MCP_Suite {
       assert(!output.contains(": build required"), output)
     }
     MCP_Session.build(options, "MCP-HOL", dirs, progress)
-    val resources = Headless.Resources.make(options, "MCP-HOL", session_dirs = dirs)
+    val resources = MCP_Pide_Resources.make(options, "MCP-HOL", session_dirs = dirs)
     lines.clear()
     MCP_Session.report_heap_inputs(resources, progress)
     val expected = resources.store.session_heaps(resources.session_background, logic = "MCP-HOL")

@@ -25,6 +25,9 @@ sources = \
   src/mcp_deadline_scheduler.scala \
   src/mcp_connection_kernel.scala \
   src/mcp_connection_runtime.scala \
+  src/mcp_pide_session.scala \
+  src/mcp_document_model.scala \
+  src/mcp_document_models.scala \
   src/mcp_pide_protocol.scala \
   src/mcp_pide_bridge.scala \
   src/mcp_bridge_operations.scala \
@@ -32,7 +35,10 @@ sources = \
   src/tools/mcp_tool_context.scala \
   src/tools/source_search.scala \
   src/tools/unload_theory.scala \
-  src/tools/check_theory.scala \
+  src/tools/verify.scala \
+  src/tools/read_theory.scala \
+  src/tools/edit_theory.scala \
+  src/tools/write_theory.scala \
   src/tools/list_sessions.scala \
   src/tools/list_theories.scala \
   src/tools/search_sources.scala \

@@ -27,6 +27,7 @@ object MCP_Test {
       classOf[MCP_Readiness_Tests],
       classOf[MCP_Tools_Tests],
       classOf[MCP_Tool_Context_Tests],
+      classOf[MCP_Document_Model_Tests],
       classOf[MCP_Source_Search_Tests],
       classOf[MCP_Codec_Tests],
       classOf[MCP_Symbol_Tests],
@@ -52,6 +53,7 @@ object MCP_Test {
       classOf[MCP_Root_Selector_Tests],
       classOf[MCP_Bridge_Tests],
       classOf[MCP_Theory_Bridge_Tests],
+      classOf[MCP_Edit_Theory_Tests],
       classOf[MCP_Run_Tool_Async_Tests],
       classOf[MCP_Bridge_Shutdown_Tests])
 

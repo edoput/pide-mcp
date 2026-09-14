@@ -28,6 +28,8 @@ sources = \
   src/mcp_connection_kernel_tests.scala \
   src/mcp_connection_runtime_tests.scala \
   src/mcp_tool_context_tests.scala \
+  src/mcp_document_model_tests.scala \
+  src/mcp_edit_theory_tests.scala \
   src/mcp_source_search_tests.scala \
   src/mcp_handler_tests.scala \
   src/mcp_bridge_tests.scala \

@@ -55,28 +55,56 @@ The selected session's own build checks and PIDE preparation still run at startu
 
 Tools
 -----
-- check_theory loads and checks a disk theory with its dependencies and reports
-  positioned errors and warnings through headless session.use_theories. It is
-  the only such tool: load_theory was a second public name for the same body and
-  is removed, not aliased.
+- verify checks a theory with its dependencies and reports positioned errors
+  and warnings. It is the only such tool: load_theory and check_theory were
+  earlier names for the same body and are removed, not aliased.
+- read_theory, edit_theory and write_theory are the editing loop. They address
+  the theory as the prover holds it, not the file.
 - unload_theory removes a loaded theory; image theories cannot be unloaded.
 - list_sessions and list_theories discover the session library.
 - search_sources matches theory source text, like grep; find_theories matches
   theory names, like find.
 - doc_list and doc_read discover and read documentation.
 
-check_theory reports one verdict per theory: ok, error, or incomplete. A theory
-counts as verified only when nothing failed AND it consolidated -- Isabelle's
-Use_Theories_Result.ok means only that nothing failed, and Headless returns every
-node when it stops waiting, so that value alone would report an unchecked theory
-as verified. "incomplete" means checking stopped before finishing; it is not a
-weaker form of "ok".
+verify reports one verdict per theory: ok, error, or incomplete. A theory counts
+as verified only when nothing failed AND it consolidated -- "nothing failed" is
+also true of a theory that never ran, so that half alone would report an
+unchecked theory as verified. "incomplete" means checking stopped before
+finishing; it is not a weaker form of "ok".
+
+The editing loop
+----------------
+
+The server keeps each theory it touches in memory and hands the prover only the
+part that changed, so a one-line edit re-checks the commands that edit affected
+rather than the theory from the top.
+
+read_theory returns the text the prover holds, with line numbers. That text is
+in symbol form -- \<forall> rather than the glyph -- and edit_theory matches
+old_string against exactly it, so reading the file with another tool and pasting
+from that will not match. old_string must occur exactly once; otherwise nothing
+is applied and the number of matches is reported. Edits are written through to
+the file, and a file changed by something else is picked up again.
+
+edit_theory returns as soon as the change is taken, without waiting for the
+prover. Pushing the change is itself what starts the checking, so a run of edits
+has the prover working while the agent is still editing, and the verify that
+follows often collects a result that is already finished.
+
+Which theories are editable follows from how the server was started. Whatever
+the deployment provides as a heap image -- HOL, the AFP, anything else -- is
+fixed, and editing it is refused; whatever is on disk under the server's own
+session can be edited. To work on the AFP, start the server in its directory.
 
 Prover waits are bounded from the request deadline, and
 headless_prover_watchdog_timeout (default 10 seconds) bounds a stall with no
 progress. Isabelle's own 600s default is sized for batch processing of broken
 theories, not for an interactive loop; raise it with
 -o headless_prover_watchdog_timeout=N if a legitimately slow step needs longer.
+
+A theory still being written has no final end, so it can never consolidate. The
+wait stops once every command has stopped running rather than waiting for a
+consolidation that cannot arrive, and reports incomplete straight away.
 
 The server also advertises active ML tools declared with mcp_tool in the root's
 import chain. Keep ordinary Isabelle mcp_tools activation and bundles in theory

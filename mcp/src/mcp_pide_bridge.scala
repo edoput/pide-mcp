@@ -185,7 +185,7 @@ trait BridgeOperation[A] {
 /** Replaceable byte delivery only. send enqueues the command or fails; it
   * never waits for remote execution, though an implementation may deliver a
   * reply synchronously/reentrantly. The bridge owns call state and codecs;
-  * the composition root retains ownership of Headless.Session.stop.
+  * the composition root retains ownership of Session.stop.
   */
 trait PideTransport {
   def start(receive: PideTransport.Inbound => Unit,
@@ -228,7 +228,11 @@ private[mcp] object SessionPideTransport {
 
 /** Production data plane for a known set of protocol-result functions. */
 private[mcp] final class SessionPideTransport(
-  session: Headless.Session,
+  /* Only the three members every PIDE session has -- the message outlet and
+     the protocol-handler slot -- so this does not care which session it is
+     given.  It was typed to Headless.Session only because that was the one the
+     server used to own. */
+  session: Session,
   resultFunctions: Set[String]
 ) extends PideTransport {
   import PideTransport._

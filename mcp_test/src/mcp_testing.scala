@@ -75,10 +75,62 @@ class Fake_Backend extends MCP_Backend {
       MCP_Session.Ok("Unloaded " + quote(name))
     }
     else MCP_Session.Error("Cannot unload " + quote(name) + ": it was not loaded")
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
+  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
     loaded_theories += name
     MCP_Session.Ok(name + ": ok")
   }
+
+  /* The editing tools in miniature: one text per theory, held in memory, with
+     the refusals that the real backend owes its caller -- the image tier, the
+     read-before-edit rule, and the single-match rule. */
+  var theory_texts: Map[String, String] =
+    Map("Loaded" -> "theory Loaded\nimports Main\nbegin\nend\n")
+  private def held(name: String): Option[String] = theory_texts.get(name)
+  private def image_refusal(verb: String, name: String): Option[MCP_Session.Result] =
+    if (name == "Image")
+      Some(MCP_Session.Error("Cannot " + verb + " " + quote(name) +
+        ": it is part of a heap image"))
+    else None
+
+  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
+    image_refusal("read", name) getOrElse {
+      held(name) match {
+        case Some(text) => MCP_Session.Ok(MCP_Session.number_lines(text))
+        case None => MCP_Session.Error("Cannot read " + quote(name) + ": no such theory")
+      }
+    }
+
+  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
+      new_string: String): MCP_Session.Result =
+    image_refusal("edit", name) getOrElse {
+      if (old_string.isEmpty)
+        MCP_Session.Error("Cannot edit " + quote(name) + ": old_string is empty")
+      else held(name) match {
+        case None => MCP_Session.Error("Cannot edit " + quote(name) + ": read it first")
+        case Some(text) =>
+          MCP_Session.match_offsets(text, old_string) match {
+            case Nil =>
+              MCP_Session.Error("Cannot edit " + quote(name) + ": old_string was not found")
+            case List(offset) =>
+              theory_texts += (name ->
+                (text.substring(0, offset) + new_string +
+                  text.substring(offset + old_string.length)))
+              MCP_Session.Ok("Edited " + quote(name))
+            case offsets =>
+              MCP_Session.Error("Cannot edit " + quote(name) + ": old_string matches " +
+                offsets.length + " times")
+          }
+      }
+    }
+
+  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
+      text: String): MCP_Session.Result =
+    image_refusal("write", name) getOrElse {
+      val created = held(name).isEmpty
+      theory_texts += (name -> text)
+      loaded_theories += name
+      MCP_Session.Ok((if (created) "Created " else "Wrote ") + quote(name))
+    }
   def list_sessions_info(): MCP_Session.Result =
     MCP_Session.Ok("   session       chapter  heap  theories\n   HOL           main     ✓      42\n   HOL-Library   main     ✓      18")
   def list_theories_info(session: String): MCP_Session.Result =
@@ -115,7 +167,12 @@ class Throwing_Backend extends MCP_Backend {
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
   def unload_theory(name: String): MCP_Session.Result = boom
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
+  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
+  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
+  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
+    new_string: String): MCP_Session.Result = boom
+  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
+    text: String): MCP_Session.Result = boom
   def list_sessions_info(): MCP_Session.Result = boom
   def list_theories_info(session: String): MCP_Session.Result = boom
   def search_sources(pattern: String): MCP_Session.Result = boom

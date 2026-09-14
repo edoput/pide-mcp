@@ -1,0 +1,356 @@
+/*  Title:      mcp/src/mcp_document_models.scala
+
+The models the server holds, the edits it pushes, and the wait for an answer.
+
+This replaces Headless as the document driver: use_theories, load_theories,
+clean_theories and purge_theories are never called, so a theory's text has exactly
+one owner (plans/edit_theory INV1).  Dropping those calls also drops the pinning
+that guarded against Headless's purge, since a purge only happens inside
+use_theories or an explicit call and neither is made any more.
+*/
+
+package isabelle.mcp
+
+import isabelle._
+
+import java.io.{File => JFile}
+
+
+object MCP_Document_Models {
+  /** A node's status once the wait has stopped, per node in the closure. */
+  final class Await_Result private[MCP_Document_Models](
+    val state: Document.State,
+    val version: Document.Version,
+    val nodes: List[(Document.Node.Name, Document_Status.Node_Status)]
+  ) {
+    def snapshot(name: Document.Node.Name): Document.Snapshot = state.snapshot(name)
+  }
+
+  /** Done for the purpose of answering: either the node consolidated, or every
+    * command stopped running and it can never consolidate.
+    *
+    * The second half is not a relaxation.  A theory being written top-down has no
+    * final end, so Toplevel.end_theory fails and the prover never reports it
+    * consolidated; waiting only for consolidation would spend the whole request
+    * deadline on every intermediate edit (plans/verify INV6).  The verdict is
+    * computed elsewhere and is unaffected: such a node stays incomplete.
+    */
+  private[mcp] def node_settled(
+    node: Document.Node,
+    status: Document_Status.Node_Status
+  ): Boolean = {
+    /* A node with no commands is one whose edits have not been assigned yet, not
+       one that finished.  Node_Status.make starts terminated = true and only
+       clears it per command, so without this guard an ancestor that has not been
+       processed reports quasi_consolidated and the wait returns a status for a
+       theory nothing has checked. */
+    node.commands.nonEmpty && (status.consolidated || status.quasi_consolidated)
+  }
+
+  private final case class Await_State(
+    targets: List[Document.Node.Name],
+    watchdog_timeout: Time,
+    last_update: Date = Date.now(),
+    result: Option[Exn.Result[Await_Result]] = None
+  ) {
+    def touch: Await_State = copy(last_update = Date.now())
+
+    def watchdog: Boolean =
+      watchdog_timeout > Time.zero && Date.now() - last_update > watchdog_timeout
+
+    def cancel: Await_State =
+      if (result.isDefined) this else copy(result = Some(Exn.Exn(Exn.Interrupt())))
+
+    def join: Option[(Exn.Result[Await_Result], Await_State)] =
+      result.map((_, this))
+
+    def check(
+      resources: Resources,
+      state: Document.State,
+      version: Document.Version,
+      beyond_limit: Boolean
+    ): Await_State = {
+      if (result.isDefined) this
+      else {
+        val now = Date.now()
+        val statuses =
+          for (name <- targets if !resources.loaded_theory(name))
+            yield name -> Document_Status.Node_Status.make(now, state, version, name)
+        val stopped = beyond_limit || watchdog
+        val settled =
+          statuses.forall({ case (name, st) => node_settled(version.nodes(name), st) })
+        if (stopped || settled) {
+          copy(result = Some(Exn.Res(new Await_Result(state, version, statuses))))
+        }
+        else this
+      }
+    }
+  }
+}
+
+class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
+  private val resources: MCP_Pide_Resources = pide_session.resources
+
+  private val state = Synchronized(Map.empty[Document.Node.Name, MCP_Document_Model])
+
+  def models: Iterable[MCP_Document_Model] = state.value.values
+  def get(name: Document.Node.Name): Option[MCP_Document_Model] = state.value.get(name)
+  def is_modelled(name: Document.Node.Name): Boolean = state.value.isDefinedAt(name)
+
+  /** A snapshot that accounts for edits not yet pushed, so is_outdated is
+    * meaningful.  PIDE wants the whole model collection, not one model. */
+  def snapshot(name: Document.Node.Name): Document.Snapshot =
+    pide_session.snapshot(name, Document.Pending_Edits.make(models))
+
+
+  /* text on disk */
+
+  /** Read a theory in the prover's form. */
+  private[mcp] def read_file(name: Document.Node.Name): String =
+    MCP_Document_Model.normalize(File.read(name.path))
+
+  /** Write a model's text out.  This is the exact inverse of `read_file`: a model
+    * holds normalized text and nothing else, so reading back what we wrote yields
+    * the text we hold and the watcher sees no change (plans/edit_theory INV4). */
+  private[mcp] def write_file(name: Document.Node.Name, text: String): Unit =
+    File.write(name.path, text)
+
+
+  /* pushing edits */
+
+  /** Hand every model's pending edits to the session.  Returns false when there
+    * was nothing to push, which is the case a self-write has to reach: no edits
+    * means no new document version and so no re-checking at all.
+    *
+    * `update` blocks until PIDE takes the edits, and it is called while the
+    * registry is locked.  That is deliberate: an edit carries a position and does
+    * not check what it deletes, so two threads that computed edits against the
+    * same text and then pushed them in the other order would make the second land
+    * on text that had moved.  Computing and pushing under one lock is what keeps
+    * the pushed order equal to the computed order.  It cannot deadlock: PIDE's
+    * manager thread only appends to its own history and forwards the edits to the
+    * parser, and the parser reads the session's resources, never our models. */
+  private def flush(): Boolean =
+    state.change_result { models =>
+      val flushed =
+        for {
+          (name, model) <- models.toList
+          (edits, model1) <- model.flush_edits
+        } yield (edits, name -> model1)
+      val edits = flushed.flatMap(_._1)
+      if (edits.isEmpty) (false, models)
+      else {
+        pide_session.update(Document.Blobs.empty, edits)
+        (true, models ++ flushed.map(_._2))
+      }
+    }
+
+  private def change_model(
+    name: Document.Node.Name
+  )(f: MCP_Document_Model => Option[MCP_Document_Model]): Boolean =
+    state.change_result { models =>
+      models.get(name).flatMap(f) match {
+        case None => (false, models)
+        case Some(model1) => (true, models + (name -> model1))
+      }
+    }
+
+  /** Change a model and mirror the result to its file, as one step.
+    *
+    * Changing and then reading the model back are two separate locks, and between
+    * them another request's edit can land -- so the file would be written from a
+    * text this call never produced.  Holding the model and the file to the same
+    * value is what lets the watcher recognise the write as ours. */
+  private def change_and_write(
+    name: Document.Node.Name
+  )(f: MCP_Document_Model => Option[MCP_Document_Model]): Boolean =
+    state.change_result { models =>
+      models.get(name).flatMap(f) match {
+        case None => (false, models)
+        case Some(model1) =>
+          write_file(name, model1.text)
+          (true, models + (name -> model1))
+      }
+    }
+
+
+  /* registration */
+
+  /** Ensure a model exists for `name` and for every source theory it imports.
+    *
+    * Image theories are skipped: they belong to the prover, not to the document
+    * (separation), and PIDE discards edits to them anyway.
+    */
+  def register(name: Document.Node.Name, progress: Progress = new Progress): Unit = {
+    val closure =
+      resources.dependencies(List(name -> Position.none), progress = progress)
+        .check_errors.theories.filterNot(resources.loaded_theory)
+    /* Deciding which nodes are new and adding them must be one step.  Two
+       registrations of the same theory would otherwise both see it missing, and
+       the second would replace the first's model -- discarding whatever edits it
+       had not pushed yet. */
+    val fresh =
+      state.change_result { models =>
+        val fresh = closure.filterNot(models.isDefinedAt)
+        val loaded =
+          for (node <- fresh)
+            yield node -> MCP_Document_Model.init(pide_session, node, read_file(node))
+        (fresh, models ++ loaded)
+      }
+    fresh.foreach(watch)
+    flush()
+  }
+
+  /** Re-read every modelled theory in `name`'s closure and push what differs.
+    *
+    * The watcher already brings external writes in, but only after its delay, so
+    * a program that writes a file and immediately asks for a verdict could be
+    * answered from the text as it was before the write.  Reading here closes that
+    * window and keeps verify's question -- is this theory, as it now stands on
+    * disk, verified? -- answerable exactly.
+    *
+    * It costs one file read per theory and no prover work: a file equal to what we
+    * hold yields no edit, which is the same comparison the watcher makes
+    * (plans/edit_theory INV4).  What made the old path expensive was replacing the
+    * text wholesale, not reading it.
+    */
+  def refresh(name: Document.Node.Name): Unit = {
+    val closure =
+      resources.dependencies(List(name -> Position.none))
+        .check_errors.theories.filter(is_modelled)
+    val pushed =
+      for (node <- closure; text <- read_file_opt(node))
+        yield change_model(node)(_.set_text(text))
+    if (pushed.contains(true)) flush()
+  }
+
+  /** Drop a node from the document, using our own text to compute the removal --
+    * which by construction is what the document holds. */
+  def remove(name: Document.Node.Name): Boolean =
+    state.change_result { models =>
+      models.get(name) match {
+        case None => (false, models)
+        case Some(model) =>
+          pide_session.update(Document.Blobs.empty, model.removal_edits)
+          (true, models - name)
+      }
+    }
+
+
+  /* editing */
+
+  /** Apply an already-located replacement and push it. */
+  def edit(name: Document.Node.Name, offset: Text.Offset, old_string: String,
+      new_string: String): Unit = {
+    change_and_write(name)(model => Some(model.edit_at(offset, old_string, new_string)))
+    flush()
+  }
+
+  /** Adopt whole text and push only what differs. */
+  def set_text(name: Document.Node.Name, text: String): Unit = {
+    change_and_write(name)(_.set_text(text))
+    flush()
+  }
+
+
+  /* the wait */
+
+  private def check_delay: Time = pide_session.output_delay max Time.seconds(0.05)
+
+  private def watchdog_timeout: Time =
+    Time.seconds(pide_session.session_options.real("headless_prover_watchdog_timeout"))
+
+  /** Wait until every source node in `name`'s closure has settled, or until the
+    * request deadline or the watchdog stops us.  A port of Headless's bounded
+    * wait, without its load staging: that staging is gated on a commit function
+    * we never supply, so it already degenerated to "everything at once".
+    */
+  def await(
+    name: Document.Node.Name,
+    ctx: Tool_Context,
+    progress: Progress
+  ): MCP_Document_Models.Await_Result = {
+    val delay = check_delay
+    val limit = ctx.check_limit(delay)
+    val targets =
+      resources.dependencies(List(name -> Position.none)).check_errors.theories
+
+    val await_state =
+      Synchronized(MCP_Document_Models.Await_State(targets, watchdog_timeout))
+
+    def check_state(beyond_limit: Boolean = false): Unit = {
+      val doc_state = pide_session.get_state()
+      for (version <- doc_state.stable_tip_version) {
+        await_state.change(_.check(resources, doc_state, version, beyond_limit))
+      }
+    }
+
+    val consumer =
+      Session.Consumer[Session.Commands_Changed](getClass.getName) { _ =>
+        await_state.change(_.touch)
+        check_state()
+      }
+
+    lazy val check_progress = {
+      var count = 0
+      Event_Timer.request(Time.now(), repeat = Some(delay)) {
+        if (progress.stopped) await_state.change(_.cancel)
+        else {
+          count += 1
+          check_state(limit > 0 && count > limit)
+        }
+      }
+    }
+
+    try {
+      pide_session.commands_changed += consumer
+      check_progress
+      await_state.guarded_access(_.join)
+      check_progress.cancel()
+    }
+    finally { pide_session.commands_changed -= consumer }
+
+    Exn.release(await_state.guarded_access(_.join))
+  }
+
+
+  /* the file watcher */
+
+  /* The watcher carries no writer identity and no event kind -- create, modify
+     and delete arrive alike -- so our own writes are told apart from external
+     ones by comparing content against the held text.  A file equal to what we
+     hold yields no edit, so a self-write costs nothing; anything else is an
+     external change and is pushed (plans/edit_theory INV4).
+
+     A marker recording "we just wrote this" would be wrong rather than merely
+     redundant: the event arrives after the watcher's delay, by which time the
+     agent may have edited again, so the marker is stale while the comparison is
+     still exact. */
+  private val file_watcher: File_Watcher =
+    File_Watcher(sync_files, pide_session.session_options.seconds("editor_load_delay"))
+
+  private def watch(name: Document.Node.Name): Unit =
+    file_watcher.register_parent(name.path.absolute_file)
+
+  private def sync_files(changed: Set[JFile]): Unit = {
+    val touched =
+      for {
+        (name, _) <- state.value.toList
+        if changed(name.path.absolute_file)
+        text <- read_file_opt(name)
+      } yield name -> text
+    val pushed = touched.map({ case (name, text) => change_model(name)(_.set_text(text)) })
+    if (pushed.contains(true)) flush()
+  }
+
+  /* A delete arrives as an ordinary event and the read fails.  Do nothing: saving
+     by rename produces a delete followed at once by a create, so reacting would
+     tear down the theory and everything importing it for a file that exists again
+     milliseconds later.  The model keeps its last text and the next explicit read
+     reports the file as gone. */
+  private def read_file_opt(name: Document.Node.Name): Option[String] =
+    try Some(read_file(name))
+    catch { case ERROR(_) => None }
+
+  def shutdown(): Unit = file_watcher.shutdown()
+}

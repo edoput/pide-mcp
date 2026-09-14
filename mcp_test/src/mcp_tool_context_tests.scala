@@ -88,7 +88,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
      default of 0 means unlimited. */
 
   spec_test("check_limit is derived from the deadline, under it by the margin",
-      covers = List("check_theory#T12")) {
+      covers = List("verify#T12")) {
     val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(60))
     val limit = ctx.check_limit(Time.seconds(0.5))
     assertEquals(limit, 96)  // 60s * 0.8 margin / 0.5s
@@ -96,7 +96,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
   }
 
   spec_test("no deadline means Isabelle's unlimited, not a zero-poll bound",
-      covers = List("check_theory#T12")) {
+      covers = List("verify#T12")) {
     val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.zero)
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 0)
   }

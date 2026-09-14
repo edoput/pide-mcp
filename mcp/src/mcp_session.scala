@@ -1,6 +1,6 @@
 /*  Title:      mcp/src/mcp_session.scala
 
-Headless PIDE session serving MCP tools registered in Isabelle/ML.
+PIDE session serving MCP tools registered in Isabelle/ML.
 
 The ML side (mcp/Tools/mcp_bridge.ML) defines one versioned protocol command.
 Typed operations select a context locator and complete promises by internal
@@ -41,9 +41,18 @@ trait MCP_Backend {
   /* Declaration events trigger tools/list_changed notifications. */
   def set_changed_handler(handler: String => Unit): Unit = ()
   def unload_theory(name: String): MCP_Session.Result
+  /* The theory-editing surface, mirroring the agent's own Read/Edit/Write with
+     one difference: they address the theory as the prover holds it, not the file.
+     The prover's text is in symbol form, so old_string only matches what
+     read_theory returned -- reading first is required, not advised. */
+  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result
+  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
+    new_string: String): MCP_Session.Result
+  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
+    text: String): MCP_Session.Result
   /* One question -- is this theory, as it now stands on disk, verified? --
      so one tool. load_theory was a second name for this same body. */
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result
+  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result
   def list_sessions_info(): MCP_Session.Result
   def list_theories_info(session: String): MCP_Session.Result
   /* grep: substring match over theory source text. */
@@ -83,7 +92,8 @@ object MCP_Session {
     /** The caller resolves the configured import once. Every input gets a fresh
       * live wrapper; image and source inputs differ only in their import text.
       */
-    def create(session: Headless.Session, imported: Document.Node.Name): RootDocument = {
+    def create(models: MCP_Document_Models, imported: Document.Node.Name): RootDocument = {
+      val session = models.pide_session
       val directory = File.path(Isabelle_System.tmp_dir("mcp-root-"))
       try {
         val name = "MCP_Root_" + UUID.random().toString.replace("-", "")
@@ -95,7 +105,7 @@ object MCP_Session {
           "\nbegin\nend\n")
         val master = File.standard_path(directory)
         val node = session.resources.import_name(Sessions.DRAFT, session.master_directory(master), name)
-        new RootDocument(session, node, master, Some(directory))
+        new RootDocument(models, node, master, Some(directory))
       }
       catch {
         case exn: Throwable =>
@@ -106,17 +116,21 @@ object MCP_Session {
     }
   }
 
-  /** Own one live document root independently of temporary use_theories calls.
-    * Requiring the root also protects its current imports: Headless purge keeps
-    * every predecessor of a required node. Removed imports need not stay pinned.
+  /** Own one live document root for the server's lifetime.
+    *
+    * It is an ordinary model in the registry, held from boot to shutdown.  It
+    * needs no pinning: pinning defended a node against Headless's purge, and a
+    * purge only ever happened inside use_theories or an explicit call, neither of
+    * which is made any more (plans/edit_theory INV1).  Its imports are protected
+    * instead by `owns`, which refuses to unload an ancestor.
     */
   private[mcp] final class RootDocument(
-    val session: Headless.Session,
+    val models: MCP_Document_Models,
     val node: Document.Node.Name,
     val masterDirectory: String,
     private val ownedDirectory: Option[Path] = None
   ) {
-    private val owner = UUID.random()
+    def session: MCP_Pide_Session = models.pide_session
     private var released = false
     private var disposed = false
     @volatile private var available = false
@@ -124,7 +138,7 @@ object MCP_Session {
     def selector(): BridgeResult[PideRootSelector] = {
       if (!available) Left(BridgeFailure.ProtocolError("MCP root document is not successfully loaded"))
       else try {
-        val snapshot = session.snapshot(node)
+        val snapshot = models.snapshot(node)
         val command = snapshot.node.commands.iterator.filterNot(_.is_ignored).toList.lastOption
           .getOrElse(error("MCP root document has no final command"))
         if (command.span.name != "end") error("MCP root document has no final end command")
@@ -136,6 +150,13 @@ object MCP_Session {
       catch { case NonFatal(exn) => Left(BridgeFailure.ProtocolError(MCP_Server.plain_message(exn))) }
     }
 
+    /** Pick up anything that changed on disk, register the model if it is not
+      * registered yet, then wait for the document to settle -- which is what
+      * makes the selector's command and exec identities assigned.
+      *
+      * Refresh and registration are both idempotent, so the calls after a verify
+      * only wait, and a verify that touched nothing the root imports finds it
+      * settled already and returns at once. */
     def load(progress: Progress): Unit = synchronized {
       if (released) error("MCP root ownership has been released")
       available = false
@@ -143,13 +164,12 @@ object MCP_Session {
       if (resources.loaded_theory(node.theory))
         error("The MCP root must be a live theory document, not an image theory: " +
           quote(node.theory))
-      val dependencies = resources.dependencies(List(node -> Position.none), progress = progress).check_errors
-      // Pin before waiting. use_theories owns and releases a different UUID.
-      resources.load_theories(session, owner, List(node), dependencies.loaded_files,
-        unicode_symbols = false, progress = progress)
-      val result = session.use_theories(List(File.standard_path(node.path.drop_ext)),
-        master_dir = masterDirectory, progress = progress)
-      if (!result.ok) error("Failed to load MCP root theory " + quote(node.theory))
+      models.refresh(node)
+      models.register(node, progress = progress)
+      val result = models.await(node, Tool_Context.detached, progress)
+      val ok =
+        result.nodes.forall({ case (_, status) => status.ok && status.consolidated })
+      if (!ok) error("Failed to load MCP root theory " + quote(node.theory))
       available = true
     }
 
@@ -159,7 +179,7 @@ object MCP_Session {
     def release(): Unit = synchronized {
       if (!released) {
         available = false
-        session.resources.unload_theories(session, owner, List(node))
+        models.remove(node)
         released = true
       }
     }
@@ -178,9 +198,14 @@ object MCP_Session {
     }
   }
 
-  private[mcp] def stopRootSession(session: Headless.Session,
+  /** The watcher is shut down with the root's release, before the prover stops:
+    * an event arriving after that point would push an edit into a session that is
+    * on its way out. */
+  private[mcp] def stopRootSession(session: MCP_Pide_Session, models: MCP_Document_Models,
       root: Option[RootDocument], reportStopped: () => Unit): Unit =
-    stopOwnedRoot(() => root.foreach(_.release()), () => { session.stop(); () },
+    stopOwnedRoot(
+      () => { models.shutdown(); root.foreach(_.release()) },
+      () => { session.stop(); () },
       reportStopped, () => root.foreach(_.dispose()))
 
   private[mcp] def stopOwnedRoot(release: () => Unit, stop: () => Unit,
@@ -190,6 +215,32 @@ object MCP_Session {
       try stopAndReportSessionTermination(stop, reportStopped)
       finally dispose()
     }
+
+  /** Every offset at which `target` occurs in `text`.
+    *
+    * Overlapping occurrences count separately: the next search starts one
+    * character on, not past the match, so the caller is told a target is
+    * ambiguous in exactly the cases where applying it would be a guess.  An
+    * empty target has no offsets rather than every offset. */
+  private[mcp] def match_offsets(text: String, target: String): List[Text.Offset] =
+    if (target.isEmpty) Nil
+    else {
+      def go(from: Int, acc: List[Int]): List[Int] = {
+        val i = text.indexOf(target, from)
+        if (i < 0) acc.reverse else go(i + 1, i :: acc)
+      }
+      go(0, Nil)
+    }
+
+  /** Prefix each line with its number, so that a prover message reading
+    * "line 42" can be found in what read_theory returned. */
+  private[mcp] def number_lines(text: String): String = {
+    val lines = Library.split_lines(text)
+    val width = lines.length.toString.length
+    lines.zipWithIndex
+      .map({ case (line, i) => String.format("%" + width + "d", (i + 1): Integer) + "\t" + line })
+      .mkString("\n")
+  }
 
   sealed abstract class Result { def ok: Boolean }
   case class Ok(text: String) extends Result { def ok = true }
@@ -343,7 +394,7 @@ object MCP_Session {
   }
 
   private[mcp] def report_heap_inputs(
-    resources: Headless.Resources, progress: Progress
+    resources: MCP_Pide_Resources, progress: Progress
   ): Unit = {
     if (progress.verbose) {
       val background = resources.session_background
@@ -372,7 +423,7 @@ object MCP_Session {
     progress: Progress = new Progress
   ): MCP_Session = {
     val resources =
-      Headless.Resources.make(options, session_name, session_dirs = session_dirs,
+      MCP_Pide_Resources.make(options, session_name, session_dirs = session_dirs,
         progress = progress)
 
     /* Keep the session structure available, but defer full-library dependency
@@ -390,6 +441,7 @@ object MCP_Session {
 
     report_heap_inputs(resources, progress)
     val session = resources.start_session(progress = progress)
+    val models = new MCP_Document_Models(session)
     var ownedSession: Option[MCP_Session] = None
     var ownedRoot: Option[RootDocument] = None
     Exn.capture {
@@ -410,11 +462,11 @@ object MCP_Session {
         case None => resources.import_name(Sessions.DRAFT, session.master_directory(master), theory)
       }
       progress.echo("Registry theory: " + imported.theory, verbose = true)
-      val root = RootDocument.create(session, imported)
+      val root = RootDocument.create(models, imported)
       ownedRoot = Some(root)
       root.load(progress)
 
-      val mcpSession = new MCP_Session(session, session_name, session_dirs, theory,
+      val mcpSession = new MCP_Session(session, models, session_name, session_dirs, theory,
         structure, Sessions.deps(structure, progress = progress), store,
         bridgePolicy, bridgeProfile, root)
       ownedSession = Some(mcpSession)
@@ -432,7 +484,7 @@ object MCP_Session {
         val stopped = Exn.capture {
           ownedSession match {
             case Some(mcpSession) => mcpSession.stop()
-            case None => stopRootSession(session, ownedRoot, () => ())
+            case None => stopRootSession(session, models, ownedRoot, () => ())
           }
         }
         stopped match {
@@ -458,7 +510,8 @@ object MCP_Session {
 }
 
 class MCP_Session private(
-  val session: Headless.Session,
+  val session: MCP_Pide_Session,
+  val models: MCP_Document_Models,
   val session_name: String,
   val session_dirs: List[Path],
   val theory: String,
@@ -779,57 +832,50 @@ class MCP_Session private(
   private def node_verified(status: Document_Status.Node_Status): Boolean =
     status.ok && status.consolidated
 
-  /* Bound the prover wait explicitly; never inherit Isabelle's defaults.
-
-     check_limit defaults to 0 (unlimited) and the watchdog to 600s, which is
-     sized for batch processing of broken theories rather than an interactive
-     loop. check_limit * check_delay bounds total wall clock and is derived from
-     the request deadline so Headless gives up just before the control plane
-     cancels; the watchdog separately bounds a stall with no progress at all. */
-  private def prover_watchdog_timeout: Time =
-    Time.seconds(session.session_options.real("headless_prover_watchdog_timeout"))
-
-  /* Run use_theories and render a per-node verdict report; isError only on
-     genuine errors (server_commands.scala's Use_Theories reference idiom for
-     messages/positions), never on warnings alone -- pinned as the warning
-     policy (plans/check_theory step 1).
+  /* Render a per-node verdict report; isError only on genuine errors
+     (server_commands.scala's Use_Theories reference idiom for messages and
+     positions), never on warnings alone -- pinned as the warning policy
+     (plans/verify step 1).
 
      Exn.capture alone is not enough: it deliberately rethrows interrupts so
-     that Isabelle's own code propagates cancellation, and a cancelled
-     use_theories raises exactly that. A tool has to answer its caller, so the
-     interrupt is captured here and rendered as a cancellation. */
-  private def use_theories_result(
+     that Isabelle's own code propagates cancellation, and a cancelled wait
+     raises exactly that. A tool has to answer its caller, so the interrupt is
+     captured here and rendered as a cancellation. */
+  private def verify_result(
     ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
-    val check_delay = session.default_check_delay
+    val node =
+      session.resources.import_name(Sessions.DRAFT, session.master_directory(master_dir), name)
     val result =
       try {
         Exn.capture {
-          session.use_theories(List(name), master_dir = master_dir,
-            check_delay = check_delay,
-            check_limit = ctx.check_limit(check_delay),
-            watchdog_timeout = prover_watchdog_timeout,
-            progress = ctx.progress)
+          /* Refresh before registering, not after: registration reads a theory
+             it does not yet model straight from disk, so refreshing first leaves
+             each file read once. */
+          models.refresh(node)
+          models.register(node, ctx.progress)
+          models.await(node, ctx, ctx.progress)
         }
       }
       catch {
         case exn: Throwable if Exn.is_interrupt(exn) =>
-          Exn.Exn[Headless.Use_Theories_Result](exn)
+          Exn.Exn[MCP_Document_Models.Await_Result](exn)
       }
     result match {
-      case Exn.Res(use_result) =>
+      case Exn.Res(awaited) =>
         theory_master_dirs.change(_ + (name -> master_dir))
         val lines =
-          for ((node_name, status) <- use_result.nodes) yield {
-            val snapshot = use_result.snapshot(node_name)
+          for ((node_name, status) <- awaited.nodes) yield {
+            val snapshot = awaited.snapshot(node_name)
             val msgs = render_messages(snapshot.messages)
             val header = node_name.theory + ": " + node_verdict(status)
             if (msgs.isEmpty) header else header + "\n" + msgs.map("  " + _).mkString("\n")
           }
-        val verified = use_result.nodes.forall({ case (_, status) => node_verified(status) })
+        val verified = awaited.nodes.forall({ case (_, status) => node_verified(status) })
         val text = lines.mkString("\n")
         Exn.capture(rootDocument.load(new Progress)) match {
           case Exn.Res(_) => if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
-          case Exn.Exn(exn) => MCP_Session.Error(text + "\nMCP root refresh failed: " + MCP_Server.plain_message(exn))
+          case Exn.Exn(exn) =>
+            MCP_Session.Error(text + "\nMCP root refresh failed: " + MCP_Server.plain_message(exn))
         }
       case Exn.Exn(exn) if Exn.is_interrupt(exn) =>
         MCP_Session.Error("Cancelled while checking " + quote(name))
@@ -839,21 +885,182 @@ class MCP_Session private(
     }
   }
 
-  /* Answer "is this theory, as it now stands on disk, verified?".
-     Headless.use_theories does the work: it loads what is not yet loaded and
-     re-reads what is, resolving the name through the session structure or
-     under master_dir, and returns once every node consolidates or the wait
-     bound is reached.
+  /* the editing surface (plans/edit_theory) */
 
-     Do NOT purge before reloading.  use_theories reads the file fresh and
-     diffs it against its own tracked prior content on each call, so on-disk
-     edits are picked up by a plain re-run.  Headless.Resources.purge_theories
-     updates only its own bookkeeping and never pushes purge_edits through
-     session.update, so purging desyncs that record from the live prover
-     document: the next use_theories diffs against a phantom empty baseline
-     and inserts the new text on top of the old, which shows up as duplicated
-     theory headers and outer syntax errors. */
-  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
+  /** Resolve a theory name to a node the same way verify does.
+    *
+    * The directory is the caller's when given, otherwise the one recorded the
+    * last time this name was addressed, otherwise the session structure's.  All
+    * four tools resolve through here, so a theory read under one name and edited
+    * under the same name reaches the same node. */
+  private def theory_node(name: String, master_dir: String): Document.Node.Name = {
+    val dir =
+      if (master_dir.nonEmpty) master_dir
+      else {
+        theory_master_dirs.value.get(name) getOrElse {
+          resolve_theory(name) match {
+            case Some((_, FileSystemTier(path))) => File.standard_path(path.dir)
+            case _ => ""
+          }
+        }
+      }
+    session.resources.import_name(Sessions.DRAFT, session.master_directory(dir), name)
+  }
+
+  /** The one editability rule, as a refusal message when it applies.
+    *
+    * PIDE stops this case already, but only by discarding the edit and attaching
+    * a diagnostic -- which reads to an agent like a successful edit
+    * (plans/edit_theory INV5).  Editability is positional and not configurable:
+    * what the deployment provides as an image is fixed, and what is on disk under
+    * the server's own session is the agent's. */
+  private def image_refusal(verb: String, name: String): Option[String] =
+    image_theory(name).map(resolved =>
+      "Cannot " + verb + " " + quote(name) + ": " + quote(resolved) +
+        " is part of a heap image, so it is not a document the prover can be" +
+        " asked to change. To work on those sources, start the server in their" +
+        " directory, where they are theories rather than an image.")
+
+  private def theory_failure(verb: String, name: String, exn: Throwable): MCP_Session.Result =
+    if (Exn.is_interrupt(exn)) MCP_Session.Error("Cancelled while " + verb + " " + quote(name))
+    else MCP_Session.Error(
+      "Cannot " + verb + " " + quote(name) + ": " + MCP_Server.plain_message(exn))
+
+  private def capture_theory[A](verb: String, name: String)(
+      body: => MCP_Session.Result): MCP_Session.Result =
+    (try Exn.capture(body)
+     catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[MCP_Session.Result](exn) }
+    ) match {
+      case Exn.Res(result) => result
+      case Exn.Exn(exn) => theory_failure(verb, name, exn)
+    }
+
+  /** Return the theory as the prover holds it.
+    *
+    * Not the file: after an edit the document is what the prover is checking, and
+    * it is also the only text an edit_theory offset means anything against
+    * (plans/edit_theory INV7). The text is in symbol form, spelled `\<forall>`
+    * rather than the glyph, for the same reason. */
+  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
+    serialized_theory_mutation {
+      image_refusal("read", name) match {
+        case Some(message) => MCP_Session.Error(message)
+        case None =>
+          capture_theory("read", name) {
+            val node = theory_node(name, master_dir)
+            models.refresh(node)
+            models.register(node, ctx.progress)
+            theory_master_dirs.change(_ + (name -> master_dir))
+            models.get(node) match {
+              case Some(model) => MCP_Session.Ok(MCP_Session.number_lines(model.text))
+              case None =>
+                MCP_Session.Error("Cannot read " + quote(name) + ": it resolved to " +
+                  quote(node.theory) + ", which the document does not hold")
+            }
+          }
+      }
+    }
+
+  /** Replace one occurrence of `old_string` with `new_string`.
+    *
+    * Exactly one occurrence, or nothing is applied (plans/edit_theory INV6). The
+    * agent supplies the change, as it does to its own Edit tool; there is no diff
+    * algorithm here. Uniqueness doubles as the drift guard -- if what we hold no
+    * longer matches what the agent believes, refusing is better than editing the
+    * wrong place.
+    *
+    * It returns as soon as the edit is taken, without waiting for the prover.
+    * Pushing the edit is itself the instruction to check, so the prover starts
+    * working while the agent is still editing, and the verify that follows often
+    * collects a result that is already finished. */
+  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
+      new_string: String): MCP_Session.Result =
+    serialized_theory_mutation {
+      image_refusal("edit", name) match {
+        case Some(message) => MCP_Session.Error(message)
+        case None if old_string.isEmpty =>
+          MCP_Session.Error("Cannot edit " + quote(name) + ": old_string is empty")
+        case None =>
+          theory_master_dirs.value.get(name) match {
+            case None =>
+              MCP_Session.Error("Cannot edit " + quote(name) + ": read it first." +
+                " old_string is matched against the theory as the prover holds it," +
+                " which is in symbol form, and read_theory is the only source of that.")
+            case Some(master_dir) =>
+              capture_theory("edit", name) {
+                val node = theory_node(name, master_dir)
+                models.get(node) match {
+                  case None =>
+                    MCP_Session.Error("Cannot edit " + quote(name) +
+                      ": the document no longer holds it; read it again")
+                  case Some(model) =>
+                    val target = MCP_Document_Model.normalize(old_string)
+                    MCP_Session.match_offsets(model.text, target) match {
+                      case Nil =>
+                        MCP_Session.Error("Cannot edit " + quote(name) +
+                          ": old_string was not found. It is matched against the text" +
+                          " read_theory returned, exactly, including whitespace.")
+                      case List(offset) =>
+                        models.edit(node, offset, target, new_string)
+                        MCP_Session.Ok("Edited " + quote(node.theory) +
+                          " at line " + (Library.count_newlines(
+                            model.text.substring(0, offset)) + 1) + ".")
+                      case offsets =>
+                        MCP_Session.Error("Cannot edit " + quote(name) + ": old_string" +
+                          " matches " + offsets.length + " times, so which one is meant" +
+                          " is a guess. Include enough surrounding text to make it unique.")
+                    }
+                }
+              }
+          }
+      }
+    }
+
+  /** Replace a theory's whole text, or create one that does not exist.
+    *
+    * Only what differs between the old text and the new reaches the prover, so
+    * this is not the whole-file replace the old path performed -- but the agent
+    * has to send the whole text, which is why edit_theory exists beside it.
+    *
+    * Overwriting a theory that was never read fails: the server cannot tell an
+    * intended replacement from an agent that did not know the file was there. */
+  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
+      text: String): MCP_Session.Result =
+    serialized_theory_mutation {
+      image_refusal("write", name) match {
+        case Some(message) => MCP_Session.Error(message)
+        case None =>
+          capture_theory("write", name) {
+            val node = theory_node(name, master_dir)
+            if (models.is_modelled(node)) {
+              models.set_text(node, text)
+              theory_master_dirs.change(_ + (name -> master_dir))
+              MCP_Session.Ok("Wrote " + quote(node.theory) + ".")
+            }
+            else if (node.path.is_file) {
+              MCP_Session.Error("Cannot write " + quote(name) + ": the file exists but" +
+                " has not been read. read_theory first, so that replacing it is a" +
+                " decision rather than an accident.")
+            }
+            else {
+              Isabelle_System.make_directory(node.path.dir)
+              File.write(node.path, MCP_Document_Model.normalize(text))
+              models.register(node, ctx.progress)
+              theory_master_dirs.change(_ + (name -> master_dir))
+              MCP_Session.Ok("Created " + quote(node.theory) + ".")
+            }
+          }
+      }
+    }
+
+  /* Answer "is this theory, as it now stands on disk, verified?".
+
+     The document model does the work: the theory and every source theory it
+     imports become models, anything that changed on disk is pushed as an edit,
+     and the wait returns once each node has consolidated or stopped running.
+     Only the commands an edit touched are re-executed, so a small change costs
+     a small re-check (plans/edit_theory INV2). */
+  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
     serialized_theory_mutation {
       val resolved_master_dir =
         if (master_dir.isEmpty) {
@@ -865,19 +1072,14 @@ class MCP_Session private(
           }
         }
         else master_dir
-      use_theories_result(ctx, name, resolved_master_dir)
+      verify_result(ctx, name, resolved_master_dir)
     }
 
-  /* unlike check_theory, unload_theory needs an actual document-level
-     removal, not just a fresh use_theories call -- so it goes through
-     Resources.clean_theories (unload_theories + purge_theories(None) +
-     session.update in one state.change), the one purge path that DOES
-     push its edits to the live prover document and so doesn't desync
-     Resources' bookkeeping from it (see check_theory's comment for the
-     corrupting alternative this replaced). Note clean_theories' purge
-     step sweeps every currently-unrequired node, not just this one --
-     the server root has a separate lifetime requirement, so its current
-     imported ancestors survive this ordinary cleanup. */
+  /* unlike verify, unload_theory needs an actual document-level removal.
+     The registry computes it from the text it holds, which by construction is
+     the text the document holds, so the removal covers exactly what is there --
+     the property the old purge path could not offer, since it updated its own
+     bookkeeping without pushing the edits and left the two to drift. */
   def unload_theory(name: String): MCP_Session.Result =
     serialized_theory_mutation {
       if (image_tier(name)) {
@@ -894,7 +1096,7 @@ class MCP_Session private(
             MCP_Session.Error("Cannot unload " + quote(node_name.theory) +
               ": it is required by the MCP root")
           else {
-            session.resources.clean_theories(session, UUID.random(), List(node_name))
+            models.remove(node_name)
             theory_master_dirs.change(_ - name)
             MCP_Session.Ok("Unloaded " + quote(node_name.theory))
           }
@@ -1030,7 +1232,7 @@ class MCP_Session private(
       direct_operations.foreach(_.done.join)
     }
     finally {
-      MCP_Session.stopRootSession(session, Some(rootDocument), () => bridge.sessionStopped())
+      MCP_Session.stopRootSession(session, models, Some(rootDocument), () => bridge.sessionStopped())
     }
     ()
   }

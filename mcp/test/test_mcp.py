@@ -22,8 +22,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ISABELLE = list(resolve_launcher().argv)
 TIMEOUT = float(os.environ.get("MCP_TEST_TIMEOUT", "600"))
 HANDSHAKE_TIMEOUT = float(os.environ.get("MCP_HANDSHAKE_TIMEOUT", "60"))
-BUILTINS = {"check_theory", "unload_theory", "list_sessions",
-            "list_theories", "search_sources", "find_theories", "doc_list", "doc_read"}
+BUILTINS = {"verify", "read_theory", "edit_theory", "write_theory", "unload_theory",
+            "list_sessions", "list_theories", "search_sources", "find_theories",
+            "doc_list", "doc_read"}
 failures = 0
 
 
@@ -166,16 +167,16 @@ declare [[mcp_tools del: doc_list]]
             write_draft('ML \\<open>warning "fixture-warning"\\<close>\n'
                         'mcp_tool draft_tool = \\<open>fn s => s\\<close> (description \\<open>draft\\<close>)')
             client.notifications.clear()
-            reply = call(client, "check_theory", name=draft, master_dir=str(path))
-            verdict("check_theory reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
+            reply = call(client, "verify", name=draft, master_dir=str(path))
+            verdict("verify reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
             verdict("declaration emits tools notification while load is pending",
                     client.await_notification("notifications/tools/list_changed"))
             write_draft('ML \\<open>error "fixture-error"\\<close>')
-            reply = call(client, "check_theory", name=draft, master_dir=str(path))
-            verdict("check_theory reports edited error", "fixture-error" in text_of(reply), reply)
+            reply = call(client, "verify", name=draft, master_dir=str(path))
+            verdict("verify reports edited error", "fixture-error" in text_of(reply), reply)
             write_draft('ML \\<open>writeln "fixed"\\<close>')
-            reply = call(client, "check_theory", name=draft, master_dir=str(path))
-            verdict("check_theory accepts repaired file", not is_err(reply) and "fixture-error" not in text_of(reply), reply)
+            reply = call(client, "verify", name=draft, master_dir=str(path))
+            verdict("verify accepts repaired file", not is_err(reply) and "fixture-error" not in text_of(reply), reply)
             verdict("unload_theory removes loaded document", not is_err(call(client, "unload_theory", name=draft)))
             verdict("unload_theory rejects image theory", is_err(call(client, "unload_theory", name=theory)))
 
@@ -201,7 +202,7 @@ def test_live_root_refresh():
             for version in ["version-one", "version-two"]:
                 if version == "version-two":
                     write_ancestor(version)
-                    reply = call(client, "check_theory", name=ancestor, master_dir=str(path))
+                    reply = call(client, "verify", name=ancestor, master_dir=str(path))
                     verdict("reprocess imported local ancestor", not is_err(reply), reply)
                 rows = client.request("tools/list")["result"]["tools"]
                 probe = next((row for row in rows if row["name"] == "inherited_probe"), {})

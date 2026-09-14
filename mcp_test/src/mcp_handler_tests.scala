@@ -350,16 +350,25 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("builtin catalogue contains exactly the retained eight tools") {
+  test("builtin catalogue contains exactly the public tools") {
     assertEquals(MCP_Server.builtins.map(_.name).toSet,
-      Set("check_theory", "unload_theory", "list_sessions",
-        "list_theories", "search_sources", "find_theories", "doc_list", "doc_read"))
+      Set("verify", "read_theory", "edit_theory", "write_theory", "unload_theory",
+        "list_sessions", "list_theories", "search_sources", "find_theories",
+        "doc_list", "doc_read"))
   }
 
-  /* load_theory was a second public name for check_theory's body; the
+  /* check_theory was verify's name until the document model landed; the rename
+     removes it outright rather than aliasing it (plans/verify INV7). */
+  spec_test("check_theory is gone, not aliased",
+      covers = List("verify#T15")) {
+    assert(!MCP_Server.builtins.exists(_.name == "check_theory"))
+    assert_is_error(call_tool("check_theory", JSON.Object("name" -> "Draft.Foo")))
+  }
+
+  /* load_theory was a second public name for verify's body; the
      collapse removes it outright rather than aliasing it. */
   spec_test("load_theory is gone, not aliased",
-      covers = List("check_theory#T13")) {
+      covers = List("verify#T13")) {
     assert(!MCP_Server.builtins.exists(_.name == "load_theory"))
     assert_is_error(call_tool("load_theory", JSON.Object("name" -> "Draft.Foo")))
   }
@@ -401,25 +410,25 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("tools/list includes unload_theory/check_theory") {
+  test("tools/list includes unload_theory/verify") {
     val tools = get_list(rpc("tools/list"), "result", "tools")
     val names = tools.map(t => get_string(t, "name")).toSet
     assert(names.contains("unload_theory"), "missing unload_theory")
-    assert(names.contains("check_theory"), "missing check_theory")
-    assertEquals(required_args(tool_row("check_theory")), List("name"))
+    assert(names.contains("verify"), "missing verify")
+    assertEquals(required_args(tool_row("verify")), List("name"))
   }
 
-  test("tools/call check_theory reaches backend.check_theory") {
+  test("tools/call verify reaches backend.verify") {
     val backend = new Fake_Backend
-    val reply = call_tool("check_theory",
+    val reply = call_tool("verify",
       JSON.Object("name" -> "Draft.Foo", "master_dir" -> "/tmp"), backend)
     assert(backend.loaded_theories.contains("Draft.Foo"),
-      "backend.check_theory was not called with the right name")
+      "backend.verify was not called with the right name")
     assert_no_error(reply)
   }
 
-  test("tools/call check_theory without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
-    assert_no_error(call_tool("check_theory", JSON.Object("name" -> "Bare")))
+  test("tools/call verify without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
+    assert_no_error(call_tool("verify", JSON.Object("name" -> "Bare")))
   }
 
   /* The split: one matches source TEXT, the other matches NAMES. */

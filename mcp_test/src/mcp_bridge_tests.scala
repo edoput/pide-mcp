@@ -66,7 +66,7 @@ end
         assertEquals(backend.ml_run(Tool_Context.detached, before.name, List("input" -> "ignored")),
           MCP_Session.Ok("version-one"))
         File.write(dir + Path.basic("CarveAncestor.thy"), ancestor("version-two"))
-        assert(backend.check_theory(Tool_Context.detached, "CarveAncestor", File.standard_path(dir)).ok)
+        assert(backend.verify(Tool_Context.detached, "CarveAncestor", File.standard_path(dir)).ok)
         val after = inherited
         assertEquals(after.description, "version-two")
         assertEquals(backend.ml_run(Tool_Context.detached, after.name, List("input" -> "ignored")),
@@ -82,13 +82,25 @@ end
 class MCP_Root_Ownership_Tests extends MCP_Suite {
   override def munitTimeout: Duration = 10.minutes
 
-  test("generated root wrapper imports an image theory and owns its temporary files") {
-    val resources = Headless.Resources.make(MCP_Test_Config.options, "MCP-Tools",
+  /* The wrapper is an ordinary model held for the server's lifetime.  There is
+     no pinning and no purge to defend it against: those existed to survive
+     Headless's use_theories, which is not called any more (plans/edit_theory
+     INV1).  What replaces them is `owns`, which refuses to unload an ancestor,
+     and `release`, which removes the node from the document explicitly. */
+
+  private def root_session(): (MCP_Pide_Resources, MCP_Document_Models) = {
+    val resources = MCP_Pide_Resources.make(MCP_Test_Config.options, "MCP-Tools",
       session_dirs = MCP_Test_Config.session_dirs, progress = MCP_Test_Config.progress)
     val session = resources.start_session(progress = MCP_Test_Config.progress)
+    (resources, new MCP_Document_Models(session))
+  }
+
+  test("generated root wrapper imports an image theory and owns its temporary files") {
+    val (resources, models) = root_session()
+    val session = models.pide_session
     val imported = Document.Node.Name.loaded_theory("MCP-Tools.MCP_Tools")
-    val root = MCP_Session.RootDocument.create(session, imported)
-    val other = MCP_Session.RootDocument.create(session, imported)
+    val root = MCP_Session.RootDocument.create(models, imported)
+    val other = MCP_Session.RootDocument.create(models, imported)
     val directory = root.node.path.dir
     try {
       assert(root.node.path.is_file)
@@ -96,15 +108,18 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       assert(Long_Name.base_name(root.node.theory).matches("MCP_Root_[0-9a-f]{32}"))
       assert(File.read(root.node.path).contains("imports \"MCP-Tools.MCP_Tools\""))
       root.load(MCP_Test_Config.progress)
-      resources.clean_theories(session, UUID.random(), List(root.node))
-      val (_, retained) = resources.purge_theories(None)
-      assert(retained.contains(root.node), "ordinary cleanup removed the wrapper")
+      assert(models.is_modelled(root.node), "a loaded root is not held as a model")
+      assert(root.owns(root.node))
+      assert(root.selector().isRight, "a loaded root has no selector")
+      other.load(MCP_Test_Config.progress)
       root.release()
+      assert(!models.is_modelled(root.node), "release left the node in the document")
+      assert(models.is_modelled(other.node), "release removed an unrelated root")
       assert(root.node.path.is_file, "release removed files before session termination")
       other.release()
     }
     finally {
-      try { root.release(); other.release() }
+      try { models.shutdown(); root.release(); other.release() }
       finally {
         try session.stop()
         finally { root.dispose(); other.dispose() }
@@ -120,19 +135,18 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       def text(body: String): String =
         "theory WrapperAncestor imports \"MCP-Tools.MCP_Tools\" begin\n" + body + "\nend\n"
       File.write(source, text(""))
-      val resources = Headless.Resources.make(MCP_Test_Config.options, "MCP-Tools",
-        session_dirs = MCP_Test_Config.session_dirs, progress = MCP_Test_Config.progress)
-      val session = resources.start_session(progress = MCP_Test_Config.progress)
+      val (resources, models) = root_session()
+      val session = models.pide_session
       val imported = resources.import_name(Sessions.DRAFT, File.standard_path(dir), "WrapperAncestor")
-      val root = MCP_Session.RootDocument.create(session, imported)
+      val root = MCP_Session.RootDocument.create(models, imported)
       val directory = root.node.path.dir
       try {
         assert(File.read(root.node.path).contains(Outer_Syntax.quote_string(File.standard_path(source.drop_ext))))
         root.load(MCP_Test_Config.progress)
-        resources.clean_theories(session, UUID.random(), List(imported))
-        val (_, retained) = resources.purge_theories(None)
-        assert(retained.contains(root.node))
-        assert(retained.contains(imported), "root did not protect the source ancestor")
+        assert(root.owns(imported), "root does not claim its source ancestor")
+        assert(models.is_modelled(imported), "the source ancestor is not held as a model")
+        /* An edit to the ancestor on disk must reach the root: load refreshes the
+           closure before waiting, which is the path an external writer takes. */
         File.write(source, text("ML \\<open>error \"reprocessed ancestor\"\\<close>"))
         intercept[Throwable] { root.load(MCP_Test_Config.progress) }
         assert(root.selector().isLeft, "failed root refresh retained an available selector")
@@ -141,7 +155,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
         assert(root.selector().isRight, "repaired root did not regain a live selector")
       }
       finally {
-        try root.release()
+        try { models.shutdown(); root.release() }
         finally {
           try session.stop()
           finally root.dispose()
@@ -153,34 +167,35 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
     }
   }
 
-  test("a dedicated root requirement survives ordinary cleanup and releases explicitly") {
+  test("a root claims its imports and gives them up only on release") {
     Isabelle_System.with_tmp_dir("mcp-root-owner") { dir =>
       File.write(dir + Path.basic("OwnerAncestor.thy"),
         "theory OwnerAncestor imports \"MCP-Tools.MCP_Tools\" begin end")
       File.write(dir + Path.basic("OwnerRoot.thy"),
         "theory OwnerRoot imports OwnerAncestor begin end")
-      val resources = Headless.Resources.make(MCP_Test_Config.options, "MCP-Tools",
-        session_dirs = MCP_Test_Config.session_dirs, progress = MCP_Test_Config.progress)
-      val session = resources.start_session(progress = MCP_Test_Config.progress)
+      val (resources, models) = root_session()
+      val session = models.pide_session
       val master = File.standard_path(dir)
       val node = resources.import_name(Sessions.DRAFT, session.master_directory(master), "OwnerRoot")
-      val root = new MCP_Session.RootDocument(session, node, master)
+      val ancestor = resources.import_name(Sessions.DRAFT, session.master_directory(master), "OwnerAncestor")
+      val root = new MCP_Session.RootDocument(models, node, master)
       try {
         root.load(MCP_Test_Config.progress)
-        // Normal clean uses a different owner and cannot remove the root/imports.
-        resources.clean_theories(session, UUID.random(), List(node))
-        val (purged, retained) = resources.purge_theories(None)
-        assertEquals(purged, Nil)
-        assert(retained.exists(_.theory.endsWith("OwnerRoot")))
-        assert(retained.exists(_.theory.endsWith("OwnerAncestor")))
+        /* `owns` is what unload_theory consults, so both the root and everything
+           it imports are protected without any pinning. */
+        assert(root.owns(node))
+        assert(root.owns(ancestor), "root does not claim its ancestor")
+        assert(models.is_modelled(node) && models.is_modelled(ancestor))
+        /* Removing an unrelated node leaves the root's closure alone. */
+        assert(!models.remove(resources.import_name(
+          Sessions.DRAFT, session.master_directory(master), "No_Such_Theory")))
+        assert(models.is_modelled(node) && models.is_modelled(ancestor))
         root.release()
         root.release()
-        // No further document execution follows this state-level probe.
-        val (released, _) = resources.purge_theories(None)
-        assert(released.contains(node))
+        assert(!models.is_modelled(node), "release left the root in the document")
       }
       finally {
-        try root.release() finally session.stop()
+        try { models.shutdown(); root.release() } finally session.stop()
       }
     }
   }
@@ -251,7 +266,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
           "mcp_tool document_probe = \\<open>fn s => s\\<close> " +
           "(description \\<open>document fixture\\<close>)\n" +
           "ML \\<open>OS.Process.sleep (Time.fromReal 2.0)\\<close>\nend\n")
-        val loading = Future.fork(session.check_theory(Tool_Context.detached, name, File.standard_path(dir)))
+        val loading = Future.fork(session.verify(Tool_Context.detached, name, File.standard_path(dir)))
         try {
           assert(changed.await(5, TimeUnit.SECONDS), "declaration notification was not delivered")
           assert(!loading.is_finished, "declaration notification waited for document load completion")
@@ -412,33 +427,33 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
 
   spec_test("wave 2: a well-formed fixture under master_dir loads and reports ok",
-      covers = List("check_theory#T5")) {
+      covers = List("verify#T5")) {
     with_fixture_dir("Wave2Good1" -> wave2_theory("Wave2Good1", wave2_good)) { dir =>
-      val text = expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good1", File.standard_path(dir)))
-      assert(text.contains("Wave2Good1: ok"), "unexpected check_theory reply: " + text)
+      val text = expect_ok(session.verify(Tool_Context.detached, "Wave2Good1", File.standard_path(dir)))
+      assert(text.contains("Wave2Good1: ok"), "unexpected verify reply: " + text)
     }
   }
 
   spec_test("wave 2: a broken fixture is a line-positioned isError, and the session survives",
-      covers = List("check_theory#T6")) {
+      covers = List("verify#T6")) {
     with_fixture_dir(
       "Wave2Bad1" -> wave2_theory("Wave2Bad1", wave2_bad),
       "Wave2Good2" -> wave2_theory("Wave2Good2", wave2_good)
     ) { dir =>
       val master_dir = File.standard_path(dir)
-      val err = expect_error(session.check_theory(Tool_Context.detached, "Wave2Bad1", master_dir))
-      assert(err.contains("line"), "check_theory error missing a line position: " + err)
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good2", master_dir),
-        "the session did not survive a prior check_theory error")
+      val err = expect_error(session.verify(Tool_Context.detached, "Wave2Bad1", master_dir))
+      assert(err.contains("line"), "verify error missing a line position: " + err)
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Good2", master_dir),
+        "the session did not survive a prior verify error")
     }
   }
 
   spec_test("wave 2: re-loading an unchanged theory is ok both times",
-      covers = List("check_theory#T7")) {
+      covers = List("verify#T7")) {
     with_fixture_dir("Wave2Good3" -> wave2_theory("Wave2Good3", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good3", master_dir), "first load")
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Good3", master_dir), "second load")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Good3", master_dir), "first load")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Good3", master_dir), "second load")
     }
   }
 
@@ -447,10 +462,10 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
      contributes no node to check, so an empty node list is trivially ok -- so
      the negative half proves the name is really being resolved. */
   spec_test("a session-qualified name resolves without master_dir",
-      covers = List("check_theory#T8")) {
-    expect_ok(session.check_theory(Tool_Context.detached, "MCP-Tools.MCP_Tools", ""),
+      covers = List("verify#T8")) {
+    expect_ok(session.verify(Tool_Context.detached, "MCP-Tools.MCP_Tools", ""),
       "a session-qualified image theory did not resolve without master_dir")
-    val result = session.check_theory(Tool_Context.detached, "MCP-Tools.No_Such_Theory", "")
+    val result = session.verify(Tool_Context.detached, "MCP-Tools.No_Such_Theory", "")
     assert(!result.ok,
       "an unknown qualified name must not resolve to a vacuous success: " + result)
   }
@@ -465,12 +480,12 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
      Headless returns every node when it stops early -- so a theory that never
      finished has failed == 0 and the OLD code reported it as verified. */
   spec_test("a check that stops before consolidating reports incomplete, not ok",
-      covers = List("check_theory#T10")) {
+      covers = List("verify#T10")) {
     with_fixture_dir("SlowIncomplete" -> slow_theory("SlowIncomplete", 20)) { dir =>
       /* A tiny deadline yields check_limit = 1 poll, so the wait gives up long
          before the theory consolidates. */
       val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.001))
-      val result = session.check_theory(ctx, "SlowIncomplete", File.standard_path(dir))
+      val result = session.verify(ctx, "SlowIncomplete", File.standard_path(dir))
       assert(!result.ok,
         "an unconsolidated theory must not be reported as verified: " + result)
       val text = expect_error(result, containing = "incomplete")
@@ -483,7 +498,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
      headless polls progress.stopped every check_delay and converts it into an
      interrupt, so this returns promptly instead of after the full sleep. */
   spec_test("cancelling an in-flight check stops the prover work",
-      covers = List("check_theory#T11")) {
+      covers = List("verify#T11")) {
     with_fixture_dir("SlowCancel" -> slow_theory("SlowCancel", 30)) { dir =>
       /* Test_Cancellation (mcp_tool_context_tests.scala) is the same
          connection-shaped signal: push via onCancel, pull via isCancelled. */
@@ -491,7 +506,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       val ctx = new Tool_Context(cancellation, Time.seconds(60))
       val started = Time.now()
       val checking =
-        Future.fork(session.check_theory(ctx, "SlowCancel", File.standard_path(dir)))
+        Future.fork(session.verify(ctx, "SlowCancel", File.standard_path(dir)))
       Thread.sleep(1000)
       assert(!checking.is_finished, "the slow fixture finished before cancellation")
       cancellation.cancel()
@@ -507,9 +522,9 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       covers = List("unload_theory#T1")) {
     with_fixture_dir("Wave2Unl1" -> wave2_theory("Wave2Unl1", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Unl1", master_dir), "load before unload")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Unl1", master_dir), "load before unload")
       expect_ok(session.unload_theory("Wave2Unl1"), "unload")
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Unl1", master_dir), "load after unload")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Unl1", master_dir), "load after unload")
     }
   }
 
@@ -576,14 +591,14 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
           val masterDir = File.standard_path(dir)
           /* Two mutating requests, distinguished by request id rather than by
              tool name: load_theory was a second name for this same body. */
-          call("first", "check_theory",
+          call("first", "verify",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
           assert(entered.await(5, TimeUnit.SECONDS),
-            "the first check_theory did not enter the mutation gate")
+            "the first verify did not enter the mutation gate")
 
-          call("cancelled-check", "check_theory",
+          call("cancelled-check", "verify",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
-          eventually("the second check_theory was not admitted behind the first",
+          eventually("the second verify was not admitted behind the first",
               Time.seconds(2.0)) {
             registry.snapshot.activeIds.contains(RequestId.string("cancelled-check"))
           }
@@ -594,19 +609,19 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
           }
           release.countDown()
 
-          eventually("the first check_theory did not complete after releasing the gate",
+          eventually("the first verify did not complete after releasing the gate",
               Time.seconds(5.0)) { successful("first") }
-          call("check", "check_theory",
+          call("check", "verify",
             JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
-          eventually("check_theory did not run after cancelled waiter", Time.seconds(5.0)) {
+          eventually("verify did not run after cancelled waiter", Time.seconds(5.0)) {
             successful("check")
           }
           call("unload", "unload_theory", JSON.Object("name" -> "SerializedMutation"))
-          eventually("unload_theory did not run after check_theory", Time.seconds(5.0)) {
+          eventually("unload_theory did not run after verify", Time.seconds(5.0)) {
             successful("unload")
           }
           assert(response("cancelled-check").isEmpty,
-            "client-cancelled check_theory emitted a response")
+            "client-cancelled verify emitted a response")
         }
         finally {
           release.countDown()
@@ -617,42 +632,42 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   }
 
   spec_test("wave 2: THE staleness case: purge-before-reload picks up an on-disk edit",
-      covers = List("check_theory#T1")) {
+      covers = List("verify#T1")) {
     with_fixture_dir("Wave2Stale" -> wave2_theory("Wave2Stale", wave2_good)) { dir =>
       val master_dir = File.standard_path(dir)
       val file = dir + Path.basic("Wave2Stale.thy")
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir), "initial load")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Stale", master_dir), "initial load")
 
       File.write(file, wave2_theory("Wave2Stale", wave2_bad))
-      val err = expect_error(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir))
+      val err = expect_error(session.verify(Tool_Context.detached, "Wave2Stale", master_dir))
       assert(err.contains("line"),
-        "check_theory did not pick up the on-disk edit (purge-before-reload regressed): " + err)
+        "verify did not pick up the on-disk edit (purge-before-reload regressed): " + err)
 
       File.write(file, wave2_theory("Wave2Stale", wave2_good))
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Stale", master_dir),
-        "check_theory did not recover once the fixture was fixed")
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Stale", master_dir),
+        "verify did not recover once the fixture was fixed")
     }
   }
 
   spec_test("wave 2: checking a never-loaded filesystem theory works (purge no-op path)",
-      covers = List("check_theory#T2")) {
+      covers = List("verify#T2")) {
     with_fixture_dir("Wave2Fresh" -> wave2_theory("Wave2Fresh", wave2_good)) { dir =>
-      expect_ok(session.check_theory(Tool_Context.detached, "Wave2Fresh", File.standard_path(dir)))
+      expect_ok(session.verify(Tool_Context.detached, "Wave2Fresh", File.standard_path(dir)))
     }
   }
 
   spec_test("wave 2: warnings are ok, errors are isError (the pinned warning policy)",
-      covers = List("check_theory#T3")) {
+      covers = List("verify#T3")) {
     with_fixture_dir(
       "Wave2Warn" -> wave2_theory("Wave2Warn", wave2_warn),
       "Wave2Err" -> wave2_theory("Wave2Err", wave2_bad)
     ) { dir =>
       val master_dir = File.standard_path(dir)
-      val warn_text = expect_ok(session.check_theory(Tool_Context.detached, "Wave2Warn", master_dir),
+      val warn_text = expect_ok(session.verify(Tool_Context.detached, "Wave2Warn", master_dir),
         "a sorry-only fixture must be ok, not isError")
       assert(warn_text.contains("warning"),
-        "check_theory ok reply on a sorry fixture should still mention the warning: " + warn_text)
-      expect_error(session.check_theory(Tool_Context.detached, "Wave2Err", master_dir))
+        "verify ok reply on a sorry fixture should still mention the warning: " + warn_text)
+      expect_error(session.verify(Tool_Context.detached, "Wave2Err", master_dir))
     }
   }
 

@@ -1668,7 +1668,10 @@ val _ =
              run = fn _ => fn _ => error "builtin tool: dispatched Isabelle/Scala-side"}
         |> #2)
       [("unload_theory", "Remove a loaded theory from the prover."),
-       ("check_theory", "Load a theory into the prover and report diagnostics about its proofs."),
+       ("verify", "Check a theory in the prover and report diagnostics about its proofs."),
+       ("read_theory", "Read a theory as the prover holds it, with line numbers."),
+       ("edit_theory", "Replace one occurrence of a string in a theory the prover is checking."),
+       ("write_theory", "Replace a theory's whole text in the prover, or create a new theory."),
        ("list_sessions", "List all Isabelle sessions known to the server."),
        ("list_theories", "List all theories in a given Isabelle session."),
        ("search_sources", "Search theory source TEXT for a substring, like grep."),
