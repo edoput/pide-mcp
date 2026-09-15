@@ -313,22 +313,28 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         check_state()
       }
 
-    lazy val check_progress = {
-      var count = 0
-      Event_Timer.request(Time.now(), repeat = Some(delay)) {
-        if (progress.stopped) await_state.change(_.cancel)
-        else {
-          count += 1
-          check_state(limit > 0 && count > limit)
+    /* Two things are acquired here and each is given up by the finally that
+       pairs with it, because the wait is left by an interrupt at least as often
+       as by a result: a cancelled request interrupts the thread directly
+       (mcp_session.scala, DirectOperation.interrupt), and Synchronized.wait
+       throws out of guarded_access rather than returning through Await_State.
+       Giving the timer up on the way out only when the wait returned normally
+       would leave it repeating for the life of the process -- once per
+       cancelled request, on the timer every other delay in Isabelle shares. */
+    pide_session.commands_changed += consumer
+    try {
+      val check_progress = {
+        var count = 0
+        Event_Timer.request(Time.now(), repeat = Some(delay)) {
+          if (progress.stopped) await_state.change(_.cancel)
+          else {
+            count += 1
+            check_state(limit > 0 && count > limit)
+          }
         }
       }
-    }
-
-    try {
-      pide_session.commands_changed += consumer
-      check_progress
-      await_state.guarded_access(_.join)
-      check_progress.cancel()
+      try await_state.guarded_access(_.join)
+      finally check_progress.cancel()
     }
     finally { pide_session.commands_changed -= consumer }
 
