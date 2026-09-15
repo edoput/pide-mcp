@@ -3,7 +3,7 @@ unload_theory — retained server obligations
 
 Status: retained contract; current carve-out verification pending.
 
-Unload removes a loaded theory from the PIDE document. Keep the master-directory lookup, image-theory rejection and serialized document mutation. Return a structured tool result.
+Unload removes a loaded theory from the PIDE document. It is addressed by file_path, like the other theory tools, so there is no master-directory lookup to keep. Keep image-theory rejection and serialized document mutation. Return a structured tool result.
 
 Verification obligations
 ------------------------

@@ -72,7 +72,7 @@ claims:
 - id: T5
   kind: test
   state: active
-  statement: A well-formed theory under master_dir checks successfully.
+  statement: A well-formed theory addressed by its path checks successfully.
   layers:
   - bridge
 - id: T6
@@ -90,8 +90,8 @@ claims:
 - id: T8
   kind: test
   state: active
-  statement: Session-qualified names resolve without master_dir through the startup
-    session structure.
+  statement: A session-qualified name resolves through the startup session structure,
+    reaching the same theory its path does.
   layers:
   - bridge
 - id: T9
@@ -160,7 +160,7 @@ done_command:
 verify — retained server obligations
 ===================================
 
-Answer whether a theory is verified, preserving name/master_dir resolution and
+Answer whether a theory is verified, resolving its address once and
 warning/error reporting.
 
 This is the only such tool, and it is named for the question rather than for

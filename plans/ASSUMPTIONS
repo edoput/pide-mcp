@@ -211,7 +211,7 @@ session_dirs_errors#A6  heap                      The pre-scan runs only when cu
 session_structure#A1    scala-unit                Session structure and dependency data support list_sessions and list_theories without loading every theory into the document.
 session_structure#A2    scala-unit                Session discovery uses the existing startup catalogue and does not repeatedly rebuild it per query.
 session_structure#A3    bridge,scala-unit         [scala-unit] Theory resolution preserves image, loaded and filesystem precedence for retained callers.
-session_structure#A6    bridge                    check_theory resolves session-qualified theory names without master_dir.
+session_structure#A6    bridge                    verify resolves session-qualified theory names through the session structure, with no directory supplied.
 session_structure#A7    bridge,scala-unit         [scala-unit] Image-name lookup and image-unload rejection remain correct.
 session_structure#A8    bridge,scala-unit         [scala-unit] The loaded tier follows document loading and unloading.
 unload_theory#T1        bridge                    Load a filesystem fixture, unload it, then load it again successfully.
@@ -234,10 +234,10 @@ verify#T1               bridge                    Load a valid fixture, edit it 
 verify#T2               bridge                    Checking a never-loaded filesystem theory succeeds when the source is valid.
 verify#T3               bridge                    Warnings remain diagnostics without becoming fatal errors; errors make checking fail.
 verify#T4               e2e                       The public tool workflow loads, edits and checks a theory and reports the changed source accurately.
-verify#T5               bridge                    A well-formed theory under master_dir checks successfully.
+verify#T5               bridge                    A well-formed theory addressed by its path checks successfully.
 verify#T6               bridge                    A broken theory reports an error with positioned messages.
 verify#T7               bridge                    Checking an unchanged theory succeeds.
-verify#T8               bridge                    Session-qualified names resolve without master_dir through the startup session structure.
+verify#T8               bridge                    A session-qualified name resolves through the startup session structure, reaching the same theory its path does.
 verify#T9               e2e                       Check a filesystem fixture, edit it, and check the edited file through the retained public tools.
 verify#T10              bridge                    A theory whose checking stops before consolidating reports incomplete and is NOT reported as verified.
 verify#T11              bridge                    Cancelling an in-flight check stops the prover work instead of running it to completion.
