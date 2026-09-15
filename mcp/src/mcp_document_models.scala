@@ -118,31 +118,44 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* pushing edits */
 
+  /* Flushes run one at a time, and this is what orders them rather than the
+     registry lock.
+
+     An edit carries a position and does not check what it deletes, so two
+     threads that computed edits against the same text and then pushed them in
+     the other order would make the second land on text that had moved.  The
+     order must therefore be fixed; the question is only which lock fixes it.
+
+     Holding the registry lock across the push would do it, but `update` blocks
+     until PIDE takes the edits, and the file watcher flushes from Isabelle's one
+     shared timer thread -- so every reader of the registry would wait on a PIDE
+     round-trip, including RootDocument.selector, which the bridge consults on
+     essentially every ML call.  Taking this lock first instead, and the registry
+     lock only to compute, keeps computed order equal to pushed order without
+     putting a blocking call under the lock everyone reads.
+
+     A sequence number would order them equally well but has to be given out
+     before the push and handed on after it, so a thread interrupted between the
+     two leaves a hole that stalls every later flush.  Whoever holds this lock is
+     whoever pushes next, and the JVM hands it on whatever happens to them. */
+  private val push_lock = new Object
+
   /** Hand every model's pending edits to the session.  Returns false when there
     * was nothing to push, which is the case a self-write has to reach: no edits
-    * means no new document version and so no re-checking at all.
-    *
-    * `update` blocks until PIDE takes the edits, and it is called while the
-    * registry is locked.  That is deliberate: an edit carries a position and does
-    * not check what it deletes, so two threads that computed edits against the
-    * same text and then pushed them in the other order would make the second land
-    * on text that had moved.  Computing and pushing under one lock is what keeps
-    * the pushed order equal to the computed order.  It cannot deadlock: PIDE's
-    * manager thread only appends to its own history and forwards the edits to the
-    * parser, and the parser reads the session's resources, never our models. */
+    * means no new document version and so no re-checking at all. */
   private def flush(): Boolean =
-    state.change_result { models =>
-      val flushed =
-        for {
-          (name, model) <- models.toList
-          (edits, model1) <- model.flush_edits
-        } yield (edits, name -> model1)
-      val edits = flushed.flatMap(_._1)
-      if (edits.isEmpty) (false, models)
-      else {
-        pide_session.update(Document.Blobs.empty, edits)
-        (true, models ++ flushed.map(_._2))
-      }
+    push_lock.synchronized {
+      val edits =
+        state.change_result { models =>
+          val flushed =
+            for {
+              (name, model) <- models.toList
+              (edits, model1) <- model.flush_edits
+            } yield (edits, name -> model1)
+          (flushed.flatMap(_._1), models ++ flushed.map(_._2))
+        }
+      if (edits.isEmpty) false
+      else { pide_session.update(Document.Blobs.empty, edits); true }
     }
 
   private def change_model(
@@ -225,14 +238,23 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   }
 
   /** Drop a node from the document, using our own text to compute the removal --
-    * which by construction is what the document holds. */
+    * which by construction is what the document holds.
+    *
+    * A removal is an edit like any other and takes the same lock as `flush`: it
+    * is ordered against the pushes around it, and it does not hold the registry
+    * while PIDE takes it. */
   def remove(name: Document.Node.Name): Boolean =
-    state.change_result { models =>
-      models.get(name) match {
-        case None => (false, models)
-        case Some(model) =>
-          pide_session.update(Document.Blobs.empty, model.removal_edits)
-          (true, models - name)
+    push_lock.synchronized {
+      val removal =
+        state.change_result { models =>
+          models.get(name) match {
+            case None => (None, models)
+            case Some(model) => (Some(model.removal_edits), models - name)
+          }
+        }
+      removal match {
+        case None => false
+        case Some(edits) => pide_session.update(Document.Blobs.empty, edits); true
       }
     }
 
