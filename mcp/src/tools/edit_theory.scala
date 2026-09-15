@@ -10,12 +10,21 @@ object EditTheory {
     MCP_Server.Builtin_Tool(
       name = "edit_theory",
       description =
-        "Replace one occurrence of old_string with new_string in a theory the " +
-        "prover is checking. old_string must occur exactly once and must match " +
-        "what read_theory returned, including whitespace; otherwise nothing is " +
-        "applied and the number of matches is reported. Returns as soon as the " +
-        "change is taken -- the prover starts checking it immediately, and " +
-        "verify collects the result.",
+        "Performs exact string replacements in a theory the prover is " +
+        "checking.\n\n" +
+        "Usage:\n" +
+        "- You must use read_theory at least once before editing a theory. " +
+        "This tool will error if you attempt an edit without reading it " +
+        "first. old_string is matched against the theory as the prover holds " +
+        "it, which the file on disk need not match character for character.\n" +
+        "- The edit will FAIL if old_string is not unique in the theory. " +
+        "Provide a larger string with more surrounding context to make it " +
+        "unique. The number of matches found is reported.\n" +
+        "- The edit is applied to the prover's copy and written through to the " +
+        "file.\n" +
+        "- This tool returns once the change is taken, not once it is checked. " +
+        "The prover begins checking immediately, so a run of edits overlaps " +
+        "with checking; call verify to collect the outcome.",
       input_schema =
         JSON.Object(
           "type" -> "object",

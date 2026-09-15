@@ -89,11 +89,11 @@ object MCP_Session {
     extends RuntimeException("PIDE bridge call timed out after " +
       (delay.toNanos.toDouble / 1000000000.0) + " seconds")
 
-  private[mcp] object RootDocument {
+  private[mcp] object MCPRootDocument {
     /** The caller resolves the configured import once. Every input gets a fresh
       * live wrapper; image and source inputs differ only in their import text.
       */
-    def create(models: MCP_Document_Models, imported: Document.Node.Name): RootDocument = {
+    def create(models: MCP_Document_Models, imported: Document.Node.Name): MCPRootDocument = {
       val session = models.pide_session
       val directory = File.path(Isabelle_System.tmp_dir("mcp-root-"))
       try {
@@ -106,7 +106,7 @@ object MCP_Session {
           "\nbegin\nend\n")
         val master = File.standard_path(directory)
         val node = session.resources.import_name(Sessions.DRAFT, session.master_directory(master), name)
-        new RootDocument(models, node, master, Some(directory))
+        new MCPRootDocument(models, node, master, Some(directory))
       }
       catch {
         case exn: Throwable =>
@@ -119,13 +119,16 @@ object MCP_Session {
 
   /** Own one live document root for the server's lifetime.
     *
-    * It is an ordinary model in the registry, held from boot to shutdown.  It
-    * needs no pinning: pinning defended a node against Headless's purge, and a
-    * purge only ever happened inside use_theories or an explicit call, neither of
-    * which is made any more (plans/edit_theory INV1).  Its imports are protected
-    * instead by `owns`, which refuses to unload an ancestor.
+    * It is an ordinary model in the registry, held from boot to shutdown, and the
+    * theory whose final `end` command supplies the bridge selector -- the point
+    * in the document at which ML tool calls are evaluated.
+    *
+    * It therefore has to stay in the document, and so do the theories it imports:
+    * remove one and the root no longer parses, so the selector has no command to
+    * name and every ML call fails.  `owns` is what prevents that, and
+    * `unload_theory` is the only thing that can remove a node.
     */
-  private[mcp] final class RootDocument(
+  private[mcp] final class MCPRootDocument(
     val models: MCP_Document_Models,
     val node: Document.Node.Name,
     val masterDirectory: String,
@@ -174,6 +177,11 @@ object MCP_Session {
       available = true
     }
 
+    /** Whether `candidate` is the root or one of the theories it imports,
+      * transitively -- computed from the dependency graph rather than recorded,
+      * so it follows the root's imports as they change.
+      *
+      * unload_theory consults this and refuses rather than removing. */
     def owns(candidate: Document.Node.Name): Boolean =
       session.resources.dependencies(List(node -> Position.none)).check_errors.theories.contains(candidate)
 
@@ -203,7 +211,7 @@ object MCP_Session {
     * an event arriving after that point would push an edit into a session that is
     * on its way out. */
   private[mcp] def stopRootSession(session: MCP_Pide_Session, models: MCP_Document_Models,
-      root: Option[RootDocument], reportStopped: () => Unit): Unit =
+      root: Option[MCPRootDocument], reportStopped: () => Unit): Unit =
     stopOwnedRoot(
       () => { models.shutdown(); root.foreach(_.release()) },
       () => { session.stop(); () },
@@ -444,7 +452,7 @@ object MCP_Session {
     val session = resources.start_session(progress = progress)
     val models = new MCP_Document_Models(session)
     var ownedSession: Option[MCP_Session] = None
-    var ownedRoot: Option[RootDocument] = None
+    var ownedRoot: Option[MCPRootDocument] = None
     Exn.capture {
       val master = session_dirs.headOption.map(File.standard_path).getOrElse("")
       val exactImage =
@@ -463,7 +471,7 @@ object MCP_Session {
         case None => resources.import_name(Sessions.DRAFT, session.master_directory(master), theory)
       }
       progress.echo("Registry theory: " + imported.theory, verbose = true)
-      val root = RootDocument.create(models, imported)
+      val root = MCPRootDocument.create(models, imported)
       ownedRoot = Some(root)
       root.load(progress)
 
@@ -521,7 +529,7 @@ class MCP_Session private(
   val store: Store,
   bridgePolicy: PideBridgePolicy,
   bridgeProfile: McpBridgeProfile,
-  private val rootDocument: MCP_Session.RootDocument
+  private val rootDocument: MCP_Session.MCPRootDocument
 ) extends MCP_Backend {
   /* Successful initialization is shared by concurrent callers. A failed or
      interrupted initializer may be retried on the next access (Scala lazy val). */
@@ -813,16 +821,9 @@ class MCP_Session private(
       "line " + line + " (" + kind + "): " + XML.content(List(tree))
     })
 
-  /* The verification verdict is NOT Use_Theories_Result.ok.
-
-     Node_Status.ok is `failed == 0` (document_status.scala), and when Headless
-     stops early -- check_limit exceeded or watchdog fired -- use_theories does
-     not throw and does not cancel: it returns normally, including every node
-     regardless of consolidation (`if (stopped || ok)`, headless.scala). A node
-     that never ran therefore has failed == 0 and would report ok, so trusting
-     that verdict reports an unchecked theory as verified.
-
-     A theory counts as verified only when nothing failed AND it consolidated.
+  /* A theory counts as verified only when nothing failed AND it consolidated.
+     Nothing failed is also true of a theory that never ran, so that half alone
+     would report an unchecked theory as verified.
      "incomplete" is kept distinct from "error": the first means we stopped
      waiting, the second means the prover rejected something. */
   private def node_verdict(status: Document_Status.Node_Status): String =

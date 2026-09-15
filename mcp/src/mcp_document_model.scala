@@ -1,14 +1,22 @@
 /*  Title:      mcp/src/mcp_document_model.scala
 
-One theory as the server holds it: its text, the edits not yet pushed, and the
-perspective it was last pushed with.
+A document model for one theory, through which it is read and written so that
+checking it can be incremental.  It holds the theory's text, the edits not yet
+pushed to the prover, and the perspective it was last pushed with.
 
-The point of a Document.Model is that a change reaches the prover as a text edit
-against the current document, so PIDE can keep the command identities that did not
-change and re-check only the ones that did.  A whole-file replace cannot do that:
-it deletes every command and inserts one unparsed blob, which matches no freshly
-parsed span, so every command is re-created and the prover re-executes the theory
-from the top (plans/edit_theory INV2).
+A theory is a sequence of commands, and the document is edited by adding and
+removing them.  A change is expressed as a text edit against the current
+document; PIDE re-parses the affected span, keeps the identity of every command
+whose source did not move, and gives new identities only to the rest.  The prover
+re-executes a command when its identity is new and reuses its previous evaluation
+otherwise, so the cost of a change is the size of the change rather than the size
+of the theory.
+
+Hence what this file may not do.  A whole-file replace deletes every command and
+inserts one unparsed blob, which matches no freshly parsed span, so every command
+is re-created and the theory is checked again from the top (plans/edit_theory
+INV2).  Edits are therefore kept to the region that differs, and text arrives as
+an edit even the first time.
 */
 
 package isabelle.mcp
@@ -17,18 +25,31 @@ import isabelle._
 
 
 object MCP_Document_Model {
-  /** The prover's form for a theory's text: symbols spelled out, line endings LF.
+  /* INVARIANT: the commands this model implies and the commands the prover holds
+     for the node are the same.  A command is in one exactly when it is in the
+     other.
+
+     Nothing checks this; it holds because every change to the text is also
+     published as the edit that makes it, and because the two start equal -- both
+     empty, with the initial text delivered as an edit like any other (see
+     `init`).  Every operation below is written to preserve it, and the ways to
+     break it are all the same shape: changing `text` without recording the
+     matching edit, or handing the prover an edit that does not describe the
+     change made here. */
+
+  /** An in-memory representation of a theory's text.
     *
-    * Every route text takes into a model goes through this, so that the text a
-    * model holds is the text a file read back yields.  Without that the watcher
-    * cannot do its job: it tells our writes from external ones by comparing the
-    * file against the held text (plans/edit_theory INV4), so a held text in a
-    * form `read_file` never produces makes every one of our own writes look
-    * external, and each self-write pushes an edit that provokes the next event.
+    * Symbols are spelled out and line endings are LF.
     *
-    * It also keeps one offset space.  An edit carries a character offset into the
-    * document, and the document is in this form, so text located in any other
-    * form would be located at the wrong place.
+    * INVARIANT: a model's text is always in this form.  Every route text takes
+    * into a model passes through here, so reading back a file we wrote yields the
+    * text we hold.
+    *
+    * Two things depend on it.  The watcher decides whether a change was ours by
+    * comparing the bytes on disk against the bytes in memory, which is only a
+    * decision if both are in the same form (plans/edit_theory INV4).  And an edit
+    * carries a character offset into this text, so text located in any other form
+    * would be located at the wrong place.
     *
     * The round trip only holds if this is idempotent, and Line.normalize is not:
     * it rewrites "\r\n" in one non-overlapping pass, so a run of carriage returns
@@ -65,13 +86,16 @@ object MCP_Document_Model {
 
   /** A model for a node the document does not hold yet.
     *
-    * It starts empty and takes its text as a pending insert, rather than being
-    * constructed with the text already in place.  The document's node starts
-    * empty too, and a text edit is applied against what the node holds: an edit
-    * that is not an insert at offset 0 has nothing to apply to and PIDE rejects
-    * it ("bad text edit", thy_syntax.scala:144).  Handing the text over as the
-    * first edit is what puts the two in step, and it is what VSCode's model does
-    * for the same reason. */
+    * This is where the commands-agree invariant is established.  The prover's
+    * node starts with no commands, so the model must start with none either: it
+    * is built empty and its text delivered as a pending insert, rather than
+    * constructed with the text already in place and the prover left to catch up.
+    *
+    * The invariant is not merely tidy here, it is enforced.  A text edit applies
+    * against what the node already holds, so an edit that is not an insert at
+    * offset 0 has nothing to apply to and PIDE rejects it outright ("bad text
+    * edit", thy_syntax.scala:144).  VSCode's model starts empty for the same
+    * reason. */
   def init(
     pide_session: MCP_Pide_Session,
     node_name: Document.Node.Name,

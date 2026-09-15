@@ -10,11 +10,14 @@ object ReadTheory {
     MCP_Server.Builtin_Tool(
       name = "read_theory",
       description =
-        "Read a theory as the prover holds it, with line numbers. This is not " +
-        "the file: after an edit_theory the prover's copy is what is being " +
-        "checked, and edit_theory matches old_string against exactly this text. " +
-        "Read here before editing rather than reading the file, whose line " +
-        "endings and symbol spelling need not agree.",
+        "Reads a theory from the prover. Results are returned in cat -n " +
+        "format, with line numbers starting at 1, so that a diagnostic " +
+        "reported against a line can be found here.\n\n" +
+        "Usage:\n" +
+        "- This reads the prover's copy, not the file. After an edit_theory " +
+        "the prover's copy is what is being checked.\n" +
+        "- edit_theory matches old_string against exactly this text, so read " +
+        "here before editing rather than reading the file with another tool.",
       input_schema =
         JSON.Object(
           "type" -> "object",

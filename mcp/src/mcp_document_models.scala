@@ -1,12 +1,21 @@
 /*  Title:      mcp/src/mcp_document_models.scala
 
-The models the server holds, the edits it pushes, and the wait for an answer.
+The collection of document models the server owns.
 
-This replaces Headless as the document driver: use_theories, load_theories,
-clean_theories and purge_theories are never called, so a theory's text has exactly
-one owner (plans/edit_theory INV1).  Dropping those calls also drops the pinning
-that guarded against Headless's purge, since a purge only happens inside
-use_theories or an explicit call and neither is made any more.
+A theory the agent addresses is modelled along with every source theory it
+imports, transitively, stopping where the heap image takes over -- so editing a
+base theory is incremental for the theories above it too.  Image theories are not
+modelled: they belong to the prover, not to the document.
+
+The server owns every source theory it models: it holds the text, it is the only
+writer of the document, and the file is kept in step with what it holds.  Sole
+ownership is what the incremental path requires, since an edit is applied by
+position and does not verify what it deletes, so a second owner computing edits
+against its own copy would make them land on text that had moved
+(plans/edit_theory INV1).
+
+This file also carries the two things that ownership brings with it: pushing the
+accumulated edits, and waiting for the prover to say what it made of them.
 */
 
 package isabelle.mcp
@@ -129,7 +138,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
      Holding the registry lock across the push would do it, but `update` blocks
      until PIDE takes the edits, and the file watcher flushes from Isabelle's one
      shared timer thread -- so every reader of the registry would wait on a PIDE
-     round-trip, including RootDocument.selector, which the bridge consults on
+     round-trip, including MCPRootDocument.selector, which the bridge consults on
      essentially every ML call.  Taking this lock first instead, and the registry
      lock only to compute, keeps computed order equal to pushed order without
      putting a blocking call under the lock everyone reads.
@@ -344,16 +353,13 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* the file watcher */
 
-  /* The watcher carries no writer identity and no event kind -- create, modify
-     and delete arrive alike -- so our own writes are told apart from external
-     ones by comparing content against the held text.  A file equal to what we
-     hold yields no edit, so a self-write costs nothing; anything else is an
-     external change and is pushed (plans/edit_theory INV4).
+  /* On each event from the file watcher we compare the contents: the bytes on
+     disk against the bytes in memory.  Equal means the write was ours and there
+     is nothing to do; different means someone else wrote it, and the difference
+     is pushed as an edit (plans/edit_theory INV4).
 
-     A marker recording "we just wrote this" would be wrong rather than merely
-     redundant: the event arrives after the watcher's delay, by which time the
-     agent may have edited again, so the marker is stale while the comparison is
-     still exact. */
+     The comparison is the only thing available.  An event carries no writer and
+     no kind -- create, modify and delete all arrive alike. */
   private val file_watcher: File_Watcher =
     File_Watcher(sync_files, pide_session.session_options.seconds("editor_load_delay"))
 

@@ -10,10 +10,15 @@ object WriteTheory {
     MCP_Server.Builtin_Tool(
       name = "write_theory",
       description =
-        "Replace a theory's whole text in the prover, or create a theory that " +
-        "does not exist yet. Overwriting a theory that has not been read fails; " +
-        "use read_theory first. Only what differs from the current text is " +
-        "re-checked. For a small change prefer edit_theory.",
+        "Writes a theory to the prover, replacing its whole text, and creates " +
+        "the theory if it does not exist yet.\n\n" +
+        "Usage:\n" +
+        "- ALWAYS prefer edit_theory for changing an existing theory. Use this " +
+        "tool to create a theory, or when replacing substantially all of one.\n" +
+        "- Overwriting a theory you have not read will FAIL. Use read_theory " +
+        "first, so that replacing it is a decision rather than an accident.\n" +
+        "- Only what differs from the current text reaches the prover, so a " +
+        "write that changes one line costs one line of re-checking.",
       input_schema =
         JSON.Object(
           "type" -> "object",

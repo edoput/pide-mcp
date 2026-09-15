@@ -10,7 +10,7 @@ object DocRead {
     MCP_Server.Builtin_Tool(
       name = "doc_read",
       description =
-        "Read Isabelle documentation as plain text, never the pdf. `name` " +
+        "Read Isabelle documentation as plain text. `name` " +
         "is a catalog entry (\"isar-ref\", \"system\", \"NEWS\"). A manual " +
         "without `section` returns its table of contents, and with " +
         "`section` that section's Isar source text. A plain-text entry " +

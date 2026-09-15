@@ -1,17 +1,26 @@
 /*  Title:      mcp/src/mcp_pide_session.scala
 
-The server's own PIDE resources and session.
+The server's own PIDE resources and session, and the delays that govern them.
 
-Headless is not used as the document driver (plans/edit_theory INV1). It keeps a
-private copy of each theory's text and computes its next edit by diffing the file
-against that copy rather than against the document; because a text edit is applied
-by position and does not verify what it deletes, a second writer makes the next
-edit land on text that is no longer there.  Owning the text once removes that
-failure instead of guarding against it.
+Concurrent edits to one theory are the problem this ownership solves.  An edit
+names a position and does not verify what it deletes, so two edits computed
+against the same text and applied in either order do not commute: the second
+lands on text the first has moved.  Correctness therefore requires that every
+edit be computed against the text that results from all the edits before it.
 
-Headless.Session also cannot be subclassed -- its constructor is private[Headless]
--- and every PIDE delay is a def on the session, so its batch-sized defaults could
-not be retuned for an editing loop.
+That holds here because the edits to a theory are totally ordered and the order
+is fixed at the point the edit is computed, not at the point it is applied.
+Requests that mutate a document are serialized against each other by a fair lock
+(MCP_Session.serialized_theory_mutation), so they do not interleave; and
+computing an edit and handing it to PIDE happen under one lock
+(MCP_Document_Models.flush), so the order edits are pushed in is the order they
+were computed in.  The file watcher is the one writer outside the request path,
+and it reaches the document through that same lock.
+
+It also requires exactly one owner per theory, which is why Headless does not
+drive the document (plans/edit_theory INV1): it keeps a private copy of the text
+and computes edits by diffing the file against that copy rather than against the
+document, so it is a second owner whose edits are ordered against nothing.
 */
 
 package isabelle.mcp
@@ -67,9 +76,33 @@ class MCP_Pide_Session(
 
   override def toString: String = session_name
 
-  /* PIDE delays under our own option names.  Isabelle's defaults are sized
-     either for a batch run (headless_*) or for a GUI (editor_*); neither is an
-     editing loop, and consolidate_delay is added to every verify. */
+  /* The delays that pace a request, under our own option names so that tuning
+     them for an editing loop does not disturb Isabelle's own defaults, which are
+     sized either for a batch run (headless_*) or for a GUI (editor_*).
+
+     Where each sits in the life of a request -- an edit is pushed, the prover
+     works, a verify waits for a verdict:
+
+     mcp_output_delay (0.1s) is how long PIDE batches prover output before
+     publishing it. The wait is woken by those publications, so it bounds how
+     often the wait can notice anything, and it is the floor on the poll interval
+     in MCP_Document_Models.await. Raising it makes every verify coarser-grained
+     and adds up to that much latency to each; lowering it costs more messages
+     and more wakeups for no earlier answer than the prover can give.
+
+     mcp_consolidate_delay (1.0s) is how long the prover waits after a node's
+     commands stop running before declaring it consolidated. A verify of a theory
+     that checks cleanly cannot return sooner than this, so it is added to
+     essentially every successful verify. Raising it makes every verify slower by
+     that much; lowering it makes the prover attempt consolidation more often
+     while an edit is still settling, which is wasted work during a run of edits.
+
+     mcp_prune_delay (30s) and mcp_prune_size (0) govern how much superseded
+     document history PIDE keeps: after the delay, versions beyond the retained
+     size are discarded. They do not affect what a request returns, only memory
+     held by a long-lived session. Raising the delay or the size holds more
+     history; lowering them prunes sooner, at the cost of doing that work more
+     often during an editing loop. */
   override def consolidate_delay: Time = session_options.seconds("mcp_consolidate_delay")
   override def output_delay: Time = session_options.seconds("mcp_output_delay")
   override def prune_delay: Time = session_options.seconds("mcp_prune_delay")

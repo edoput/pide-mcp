@@ -100,8 +100,8 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
     val (resources, models) = root_session()
     val session = models.pide_session
     val imported = Document.Node.Name.loaded_theory("MCP-Tools.MCP_Tools")
-    val root = MCP_Session.RootDocument.create(models, imported)
-    val other = MCP_Session.RootDocument.create(models, imported)
+    val root = MCP_Session.MCPRootDocument.create(models, imported)
+    val other = MCP_Session.MCPRootDocument.create(models, imported)
     val directory = root.node.path.dir
     try {
       assert(root.node.path.is_file)
@@ -139,7 +139,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       val (resources, models) = root_session()
       val session = models.pide_session
       val imported = resources.import_name(Sessions.DRAFT, File.standard_path(dir), "WrapperAncestor")
-      val root = MCP_Session.RootDocument.create(models, imported)
+      val root = MCP_Session.MCPRootDocument.create(models, imported)
       val directory = root.node.path.dir
       try {
         assert(File.read(root.node.path).contains(Outer_Syntax.quote_string(File.standard_path(source.drop_ext))))
@@ -180,7 +180,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       val master = File.standard_path(dir)
       val node = resources.import_name(Sessions.DRAFT, session.master_directory(master), "OwnerRoot")
       val ancestor = resources.import_name(Sessions.DRAFT, session.master_directory(master), "OwnerAncestor")
-      val root = new MCP_Session.RootDocument(models, node, master)
+      val root = new MCP_Session.MCPRootDocument(models, node, master)
       try {
         root.load(MCP_Test_Config.progress)
         /* `owns` is what unload_theory consults, so both the root and everything
