@@ -360,16 +360,35 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   private def watch(name: Document.Node.Name): Unit =
     file_watcher.register_parent(name.path.absolute_file)
 
-  private def sync_files(changed: Set[JFile]): Unit = {
-    val touched =
-      for {
-        (name, _) <- state.value.toList
-        if changed(name.path.absolute_file)
-        text <- read_file_opt(name)
-      } yield name -> text
-    val pushed = touched.map({ case (name, text) => change_model(name)(_.set_text(text)) })
-    if (pushed.contains(true)) flush()
-  }
+  /* Nothing may leave this method.
+
+     It is invoked as a Delay, which Isabelle runs as a task on one java.util.Timer
+     shared by the whole process, and that Timer kills its own thread when a task
+     throws.  Delay.run does not stop it: it catches to log and then rethrows.  So
+     an exception here would take down every delay in the process along with ours
+     -- PIDE's output flushing, consolidation and pruning, and the poll in `await`
+     -- leaving a server that never finishes another request and never says why.
+     Reading a file is not the only thing here that can fail: pushing reaches
+     `update`, which reports a session on its way out by raising.
+
+     We are a guest on that thread, so even an interrupt is contained rather than
+     passed on.  Losing one watcher event costs a re-read on the next request;
+     losing the timer costs the process. */
+  private def sync_files(changed: Set[JFile]): Unit =
+    try {
+      val touched =
+        for {
+          (name, _) <- state.value.toList
+          if changed(name.path.absolute_file)
+          text <- read_file_opt(name)
+        } yield name -> text
+      val pushed = touched.map({ case (name, text) => change_model(name)(_.set_text(text)) })
+      if (pushed.contains(true)) flush()
+    }
+    catch {
+      case exn: Throwable =>
+        Output.warning("MCP document watcher failed to sync: " + Exn.message(exn))
+    }
 
   /* A delete arrives as an ordinary event and the read fails.  Do nothing: saving
      by rename produces a delete followed at once by a create, so reacting would
