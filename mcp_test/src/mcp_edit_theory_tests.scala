@@ -34,6 +34,11 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   private def ctx: Tool_Context = Tool_Context.detached
 
+  /** The watcher's own debounce, so a test waiting for it cannot silently pass by
+    * waiting less than the delay it was configured with. */
+  private def watcher_delay: Time =
+    session.session.session_options.seconds("editor_load_delay")
+
   private def node_of(file_path: String): Document.Node.Name = {
     val path = Path.explode(file_path)
     session.session.resources.find_theory(path.absolute_file) getOrElse
@@ -301,6 +306,43 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
         "the document did not take the external write")
       assert(expect_ok(session.verify(ctx, thy))
         .contains("EditExternal: ok"))
+    }
+  }
+
+  /* what the watcher gives up to stay off the timer thread */
+
+  /* The watcher syncs under the same lock every request takes, so that a tool's
+     edit cannot land between its read and the change it decides.  It takes that
+     lock with tryLock and skips when the document is busy -- blocking would stall
+     the timer this Delay shares with the rest of the JVM.  Skipping is only safe
+     because refresh re-reads the closure at the start of the next request, so
+     this pins both halves: nothing while held, picked up straight after. */
+  spec_test("a watcher event during a transaction is skipped, then picked up by the next request",
+      covers = List("edit_theory#T9")) {
+    with_fixture("SkipPath", "lemma skip_path: \"True\" by simp") { (dir, thy) =>
+      expect_ok(session.verify(ctx, thy))
+      expect_ok(session.read_theory(ctx, thy))
+      val settled = version_id
+
+      val holding = Future.promise[Unit]
+      val release = Future.promise[Unit]
+      val holder = Future.fork {
+        session.models.transaction { _ => holding.fulfill(()); release.join }
+      }
+      try {
+        holding.join
+        File.write(dir + Path.basic("SkipPath.thy"),
+          theory_text("SkipPath", "lemma skip_path: \"1 = 1\" by simp"))
+        /* Past the watcher's delay, so the event has been handled -- by being
+           skipped, since the document is held. */
+        Thread.sleep(watcher_delay.scale(4).ms max 2000L)
+        assertEquals(version_id, settled,
+          "the watcher changed the document while a transaction held it")
+      }
+      finally { release.fulfill(()); holder.join }
+
+      assert(expect_ok(session.read_theory(ctx, thy)).contains("1 = 1"),
+        "the skipped change was never picked up by the next request")
     }
   }
 

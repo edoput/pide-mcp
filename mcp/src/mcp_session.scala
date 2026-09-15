@@ -175,8 +175,9 @@ object MCP_Session {
       if (resources.loaded_theory(node.theory))
         error("The MCP root must be a live theory document, not an image theory: " +
           quote(node.theory))
-      models.refresh(node)
-      models.register(node, progress = progress)
+      models.transaction { txn => txn.refresh(node); txn.register(node, progress = progress) }
+      /* Outside the transaction: the wait blocks on the prover, and holding the
+         document across it would queue every other request behind this one. */
       val result = models.await(node, Tool_Context.detached, progress)
       val ok =
         result.nodes.forall({ case (_, status) => status.ok && status.consolidated })
@@ -195,7 +196,7 @@ object MCP_Session {
     def release(): Unit = synchronized {
       if (!released) {
         available = false
-        models.remove(node)
+        models.transaction(_.remove(node))
         released = true
       }
     }
@@ -888,8 +889,8 @@ class MCP_Session private(
           /* Refresh before registering, not after: registration reads a theory
              it does not yet model straight from disk, so refreshing first leaves
              each file read once. */
-          models.refresh(node)
-          models.register(node, ctx.progress)
+          models.transaction { txn => txn.refresh(node); txn.register(node, ctx.progress) }
+          /* Outside the transaction: the wait blocks on the prover. */
           models.await(node, ctx, ctx.progress)
         }
       }
@@ -980,14 +981,16 @@ class MCP_Session private(
             MCP_Document_Model.normalize(File.read(theory_file(file_path))), offset, limit))
         }
         else {
-          models.refresh(node)
-          models.register(node, ctx.progress)
-          models.get(node) match {
-            case Some(model) =>
-              MCP_Session.Ok(MCP_Session.window_lines(model.text, offset, limit))
-            case None =>
-              MCP_Session.Error("Cannot read " + quote(file_path) + ": it resolved to " +
-                quote(node.theory) + ", which the document does not hold")
+          models.transaction { txn =>
+            txn.refresh(node)
+            txn.register(node, ctx.progress)
+            txn.get(node) match {
+              case Some(model) =>
+                MCP_Session.Ok(MCP_Session.window_lines(model.text, offset, limit))
+              case None =>
+                MCP_Session.Error("Cannot read " + quote(file_path) + ": it resolved to " +
+                  quote(node.theory) + ", which the document does not hold")
+            }
           }
         }
       }
@@ -1016,38 +1019,44 @@ class MCP_Session private(
         image_refusal("edit", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
-            models.get(node) match {
-              case None =>
-                MCP_Session.Error("Cannot edit " + quote(file_path) +
-                  ": read it first. old_string is matched against the theory as the" +
-                  " prover holds it, and read_theory is the only source of that.")
-              case Some(model) =>
-                /* Bring old_string into the document's own form first: the
-                   client edge decodes symbols on the way out, so what the
-                   agent quotes back is not byte-identical to what we hold. */
-                val target = MCP_Document_Model.normalize(old_string)
-                MCP_Session.match_offsets(model.text, target) match {
-                  case Nil =>
-                    MCP_Session.Error("Cannot edit " + quote(file_path) +
-                      ": old_string was not found. It is matched against the text" +
-                      " read_theory returned, exactly, including whitespace.")
-                  case offsets if offsets.length > 1 && !replace_all =>
-                    MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string" +
-                      " matches " + offsets.length + " times, so which one is meant" +
-                      " is a guess. Include enough surrounding text to make it unique," +
-                      " or pass replace_all to change every occurrence.")
-                  case offsets =>
-                    /* Right to left: an earlier replacement would move every
-                       offset after it. */
-                    for (offset <- offsets.reverse) models.edit(node, offset, target, new_string)
-                    val where =
-                      if (offsets.length == 1) {
-                        " at line " +
-                          (Library.count_newlines(model.text.substring(0, offsets.head)) + 1)
-                      }
-                      else " in " + offsets.length + " places"
-                    MCP_Session.Ok("Edited " + quote(node.theory) + where + ".")
-                }
+            /* One transaction over the read, the match and every application:
+               an offset means something only against the text it was located in,
+               and edit_at applies it by position without checking what it
+               deletes. */
+            models.transaction { txn =>
+              txn.get(node) match {
+                case None =>
+                  MCP_Session.Error("Cannot edit " + quote(file_path) +
+                    ": read it first. old_string is matched against the theory as the" +
+                    " prover holds it, and read_theory is the only source of that.")
+                case Some(model) =>
+                  /* Bring old_string into the document's own form first: the
+                     client edge decodes symbols on the way out, so what the
+                     agent quotes back is not byte-identical to what we hold. */
+                  val target = MCP_Document_Model.normalize(old_string)
+                  MCP_Session.match_offsets(model.text, target) match {
+                    case Nil =>
+                      MCP_Session.Error("Cannot edit " + quote(file_path) +
+                        ": old_string was not found. It is matched against the text" +
+                        " read_theory returned, exactly, including whitespace.")
+                    case offsets if offsets.length > 1 && !replace_all =>
+                      MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string" +
+                        " matches " + offsets.length + " times, so which one is meant" +
+                        " is a guess. Include enough surrounding text to make it unique," +
+                        " or pass replace_all to change every occurrence.")
+                    case offsets =>
+                      /* Right to left: an earlier replacement would move every
+                         offset after it. */
+                      for (offset <- offsets.reverse) txn.edit(node, offset, target, new_string)
+                      val where =
+                        if (offsets.length == 1) {
+                          " at line " +
+                            (Library.count_newlines(model.text.substring(0, offsets.head)) + 1)
+                        }
+                        else " in " + offsets.length + " places"
+                      MCP_Session.Ok("Edited " + quote(node.theory) + where + ".")
+                  }
+              }
             }
         }
       }
@@ -1069,31 +1078,36 @@ class MCP_Session private(
         image_refusal("write", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
-            if (models.is_modelled(node)) {
-              models.set_text(node, content)
-              MCP_Session.Ok("Wrote " + quote(node.theory) + ".")
-            }
-            else if (node.path.is_file) {
-              MCP_Session.Error("Cannot write " + quote(file_path) + ": the file exists" +
-                " but has not been read. read_theory first, so that replacing it is a" +
-                " decision rather than an accident.")
-            }
-            else {
-              Isabelle_System.make_directory(node.path.dir)
-              File.write(node.path, MCP_Document_Model.normalize(content))
-              try {
-                models.register(node, ctx.progress)
-                MCP_Session.Ok("Created " + quote(node.theory) + ".")
+            /* One transaction over the question and the branch it chooses: which
+               of the three this is depends on whether the document holds the
+               node, and that must not change underneath the answer. */
+            models.transaction { txn =>
+              if (txn.is_modelled(node)) {
+                txn.set_text(node, content)
+                MCP_Session.Ok("Wrote " + quote(node.theory) + ".")
               }
-              catch {
-                case exn: Throwable =>
-                  /* The header is only read when the node is registered, which
-                     is after the write -- so a text whose header names another
-                     theory is refused only at this point. A tool that answers
-                     "cannot write" must not have written, so the file goes away
-                     with the refusal. */
-                  node.path.file.delete()
-                  throw exn
+              else if (node.path.is_file) {
+                MCP_Session.Error("Cannot write " + quote(file_path) + ": the file exists" +
+                  " but has not been read. read_theory first, so that replacing it is a" +
+                  " decision rather than an accident.")
+              }
+              else {
+                Isabelle_System.make_directory(node.path.dir)
+                File.write(node.path, MCP_Document_Model.normalize(content))
+                try {
+                  txn.register(node, ctx.progress)
+                  MCP_Session.Ok("Created " + quote(node.theory) + ".")
+                }
+                catch {
+                  case exn: Throwable =>
+                    /* The header is only read when the node is registered, which
+                       is after the write -- so a text whose header names another
+                       theory is refused only at this point. A tool that answers
+                       "cannot write" must not have written, so the file goes away
+                       with the refusal. */
+                    node.path.file.delete()
+                    throw exn
+                }
               }
             }
         }
@@ -1138,7 +1152,9 @@ class MCP_Session private(
               MCP_Session.Error("Cannot unload " + quote(node.theory) +
                 ": it is required by the MCP root")
             }
-            else if (models.remove(node)) MCP_Session.Ok("Unloaded " + quote(node.theory))
+            else if (models.transaction(_.remove(node))) {
+              MCP_Session.Ok("Unloaded " + quote(node.theory))
+            }
             else {
               MCP_Session.Error("Cannot unload " + quote(file_path) +
                 ": the document does not hold it")

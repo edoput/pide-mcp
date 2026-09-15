@@ -109,13 +109,13 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       assert(Long_Name.base_name(root.node.theory).matches("MCP_Root_[0-9a-f]{32}"))
       assert(File.read(root.node.path).contains("imports \"MCP-Tools.MCP_Tools\""))
       root.load(MCP_Test_Config.progress)
-      assert(models.is_modelled(root.node), "a loaded root is not held as a model")
+      assert(models.transaction(_.is_modelled(root.node)), "a loaded root is not held as a model")
       assert(root.owns(root.node))
       assert(root.selector().isRight, "a loaded root has no selector")
       other.load(MCP_Test_Config.progress)
       root.release()
-      assert(!models.is_modelled(root.node), "release left the node in the document")
-      assert(models.is_modelled(other.node), "release removed an unrelated root")
+      assert(!models.transaction(_.is_modelled(root.node)), "release left the node in the document")
+      assert(models.transaction(_.is_modelled(other.node)), "release removed an unrelated root")
       assert(root.node.path.is_file, "release removed files before session termination")
       other.release()
     }
@@ -145,7 +145,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
         assert(File.read(root.node.path).contains(Outer_Syntax.quote_string(File.standard_path(source.drop_ext))))
         root.load(MCP_Test_Config.progress)
         assert(root.owns(imported), "root does not claim its source ancestor")
-        assert(models.is_modelled(imported), "the source ancestor is not held as a model")
+        assert(models.transaction(_.is_modelled(imported)), "the source ancestor is not held as a model")
         /* An edit to the ancestor on disk must reach the root: load refreshes the
            closure before waiting, which is the path an external writer takes. */
         File.write(source, text("ML \\<open>error \"reprocessed ancestor\"\\<close>"))
@@ -187,14 +187,14 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
            it imports are protected without any pinning. */
         assert(root.owns(node))
         assert(root.owns(ancestor), "root does not claim its ancestor")
-        assert(models.is_modelled(node) && models.is_modelled(ancestor))
+        assert(models.transaction(txn => txn.is_modelled(node) && txn.is_modelled(ancestor)))
         /* Removing an unrelated node leaves the root's closure alone. */
-        assert(!models.remove(resources.import_name(
-          Sessions.DRAFT, session.master_directory(master), "No_Such_Theory")))
-        assert(models.is_modelled(node) && models.is_modelled(ancestor))
+        assert(!models.transaction(_.remove(resources.import_name(
+          Sessions.DRAFT, session.master_directory(master), "No_Such_Theory"))))
+        assert(models.transaction(txn => txn.is_modelled(node) && txn.is_modelled(ancestor)))
         root.release()
         root.release()
-        assert(!models.is_modelled(node), "release left the root in the document")
+        assert(!models.transaction(_.is_modelled(node)), "release left the root in the document")
       }
       finally {
         try { models.shutdown(); root.release() } finally session.stop()
