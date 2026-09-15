@@ -1,3 +1,40 @@
+2026-09-15 — theories are addressed by path
+===========================================
+
+verify, read_theory, edit_theory, write_theory and unload_theory now take the
+arguments of the agent's own Read, Edit and Write: file_path, old_string,
+new_string, content, replace_all, offset and limit. name and master_dir are
+gone. Refines D-2026-09-10-server-public-surface, whose "keep existing parameter
+contracts" is what this changes.
+
+Why. The old shape was never a decision: it came from check_theory, which took
+it from Headless.use_theories(theories, master_dir), and the editing tools
+inherited it when they were added beside it.
+
+It did not work. edit_theory and unload_theory had no directory argument, so the
+server kept a map from theory name to the directory it was found in. read_theory
+and write_theory recorded the caller's argument rather than the directory that
+was resolved, so a call that omitted one recorded the empty string -- which the
+lookup then treated as an answer instead of searching. Every later call for that
+theory resolved under the session's private temp directory, which holds nothing,
+and edit_theory answered "the document no longer holds it; read it again".
+Reading again recorded the empty string again. Measured against a live server.
+
+The memory was the defect, not the name. An address now carries its own
+directory, and a session-qualified name resolves through the session catalogue
+without anything being recorded. Same address, same node, every time.
+
+file_path accepts either form. The name form stays because a theory in a heap
+image has no path an agent could discover: heaps carry no sources, the sources
+ship beside them, and neither find_theories nor list_theories reports a path.
+read_theory reports an image theory's source from disk; changing one is still
+refused.
+
+Two things improve as a side effect. A theory inside a session directory now
+resolves to its real session-qualified node rather than a Draft copy, so
+diagnostics name it properly. And verify on an image theory says so, where it
+used to report an empty node set as a clean result.
+
 2026-09-14 — the MCP document model
 ===================================
 

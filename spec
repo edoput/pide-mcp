@@ -24,8 +24,18 @@ they read the text the prover is checking and push edits to it. Unload preserves
 the image guard. Discovery uses the existing session catalogue; search_sources
 matches theory source text and find_theories matches theory names. Documentation
 uses the existing Scala catalogue.
-Keep existing public readiness responses and parameter contracts; the live-root
-readiness proof below is required before entering Ready.
+
+verify, read_theory, edit_theory, write_theory and unload_theory take the
+arguments of the agent's own Read, Edit and Write, so the contract an agent
+already knows carries over: file_path, old_string, new_string, content,
+replace_all, offset and limit. file_path is an absolute path to a theory file or
+a session-qualified theory name, and nothing about an address is remembered
+between calls -- a tool that had to recall where a theory was found could recall
+it wrongly, and did. read_theory reports an image theory's source from disk;
+changing one stays refused.
+
+Keep existing public readiness responses; the live-root readiness proof below is
+required before entering Ready.
 
 Verification verdict and prover bounds
 --------------------------------------
