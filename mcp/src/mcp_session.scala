@@ -89,11 +89,11 @@ object MCP_Session {
     extends RuntimeException("PIDE bridge call timed out after " +
       (delay.toNanos.toDouble / 1000000000.0) + " seconds")
 
-  private[mcp] object MCPRootDocument {
+  private[mcp] object MCP_Root_Document {
     /** The caller resolves the configured import once. Every input gets a fresh
       * live wrapper; image and source inputs differ only in their import text.
       */
-    def create(models: MCP_Document_Models, imported: Document.Node.Name): MCPRootDocument = {
+    def create(models: MCP_Document_Models, imported: Document.Node.Name): MCP_Root_Document = {
       val session = models.pide_session
       val directory = File.path(Isabelle_System.tmp_dir("mcp-root-"))
       try {
@@ -106,7 +106,7 @@ object MCP_Session {
           "\nbegin\nend\n")
         val master = File.standard_path(directory)
         val node = session.resources.import_name(Sessions.DRAFT, session.master_directory(master), name)
-        new MCPRootDocument(models, node, master, Some(directory))
+        new MCP_Root_Document(models, node, master, Some(directory))
       }
       catch {
         case exn: Throwable =>
@@ -128,7 +128,7 @@ object MCP_Session {
     * name and every ML call fails.  `owns` is what prevents that, and
     * `unload_theory` is the only thing that can remove a node.
     */
-  private[mcp] final class MCPRootDocument(
+  private[mcp] final class MCP_Root_Document(
     val models: MCP_Document_Models,
     val node: Document.Node.Name,
     val masterDirectory: String,
@@ -211,7 +211,7 @@ object MCP_Session {
     * an event arriving after that point would push an edit into a session that is
     * on its way out. */
   private[mcp] def stopRootSession(session: MCP_Pide_Session, models: MCP_Document_Models,
-      root: Option[MCPRootDocument], reportStopped: () => Unit): Unit =
+      root: Option[MCP_Root_Document], reportStopped: () => Unit): Unit =
     stopOwnedRoot(
       () => { models.shutdown(); root.foreach(_.release()) },
       () => { session.stop(); () },
@@ -452,7 +452,7 @@ object MCP_Session {
     val session = resources.start_session(progress = progress)
     val models = new MCP_Document_Models(session)
     var ownedSession: Option[MCP_Session] = None
-    var ownedRoot: Option[MCPRootDocument] = None
+    var ownedRoot: Option[MCP_Root_Document] = None
     Exn.capture {
       val master = session_dirs.headOption.map(File.standard_path).getOrElse("")
       val exactImage =
@@ -471,7 +471,7 @@ object MCP_Session {
         case None => resources.import_name(Sessions.DRAFT, session.master_directory(master), theory)
       }
       progress.echo("Registry theory: " + imported.theory, verbose = true)
-      val root = MCPRootDocument.create(models, imported)
+      val root = MCP_Root_Document.create(models, imported)
       ownedRoot = Some(root)
       root.load(progress)
 
@@ -529,7 +529,7 @@ class MCP_Session private(
   val store: Store,
   bridgePolicy: PideBridgePolicy,
   bridgeProfile: McpBridgeProfile,
-  private val rootDocument: MCP_Session.MCPRootDocument
+  private val rootDocument: MCP_Session.MCP_Root_Document
 ) extends MCP_Backend {
   /* Successful initialization is shared by concurrent callers. A failed or
      interrupted initializer may be retried on the next access (Scala lazy val). */

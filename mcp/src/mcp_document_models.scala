@@ -138,7 +138,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
      Holding the registry lock across the push would do it, but `update` blocks
      until PIDE takes the edits, and the file watcher flushes from Isabelle's one
      shared timer thread -- so every reader of the registry would wait on a PIDE
-     round-trip, including MCPRootDocument.selector, which the bridge consults on
+     round-trip, including MCP_Root_Document.selector, which the bridge consults on
      essentially every ML call.  Taking this lock first instead, and the registry
      lock only to compute, keeps computed order equal to pushed order without
      putting a blocking call under the lock everyone reads.
