@@ -27,6 +27,21 @@ class MCP_Document_Model_Tests extends MCP_Suite {
     assert(!once.contains("∀"), "glyph survived normalization: " + once)
   }
 
+  /* A CR-free fixture cannot fail the property above: Line.normalize rewrites
+     "\r\n" in one non-overlapping pass, so it is exactly a run of carriage
+     returns that survives it and makes a second pass differ. */
+  spec_test("a run of carriage returns is brought in fully, not one pass' worth",
+      covers = List("edit_theory#T1")) {
+    for (text <- List("a\r\r\nb", "a\r\r\r\nb", "a\rb", "\r\n\r\n", "a\r\nb")) {
+      val once = MCP_Document_Model.normalize(text)
+      assertEquals(MCP_Document_Model.normalize(once), once,
+        "normalize is not idempotent on " + quote(text) +
+          ", so every self-write of it would look external")
+      assert(!once.contains('\r'),
+        "a carriage return survived normalization of " + quote(text) + ": " + quote(once))
+    }
+  }
+
   spec_test("CRLF text reaches the same held form as the LF text it matches",
       covers = List("edit_theory#T1")) {
     assertEquals(

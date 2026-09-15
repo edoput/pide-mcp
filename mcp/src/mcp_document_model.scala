@@ -29,8 +29,19 @@ object MCP_Document_Model {
     * It also keeps one offset space.  An edit carries a character offset into the
     * document, and the document is in this form, so text located in any other
     * form would be located at the wrong place.
+    *
+    * The round trip only holds if this is idempotent, and Line.normalize is not:
+    * it rewrites "\r\n" in one non-overlapping pass, so a run of carriage returns
+    * keeps one of them ("a\r\r\nb" becomes "a\r\nb", and only a second pass gives
+    * "a\nb").  A text that still holds a carriage return after normalizing is one
+    * `read_file` can never produce, so every self-write would read back different
+    * and push an edit, forever.  Every carriage return is therefore turned into a
+    * line break here rather than only the ones followed by one -- which is also
+    * the faithful reading, since a lone carriage return is itself a line ending.
     */
-  def normalize(text: String): String = Symbol.encode(Line.normalize(text))
+  def normalize(text: String): String =
+    Symbol.encode(
+      if (text.contains('\r')) text.replace("\r\n", "\n").replace('\r', '\n') else text)
 
   /** Minimal edits turning `old_text` into `new_text`.
     *
