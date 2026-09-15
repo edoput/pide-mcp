@@ -66,7 +66,7 @@ end
         assertEquals(backend.ml_run(Tool_Context.detached, before.name, List("input" -> "ignored")),
           MCP_Session.Ok("version-one"))
         File.write(dir + Path.basic("CarveAncestor.thy"), ancestor("version-two"))
-        assert(backend.verify(Tool_Context.detached, "CarveAncestor", File.standard_path(dir)).ok)
+        assert(backend.verify(Tool_Context.detached, thy_path(dir, "CarveAncestor")).ok)
         val after = inherited
         assertEquals(after.description, "version-two")
         assertEquals(backend.ml_run(Tool_Context.detached, after.name, List("input" -> "ignored")),
@@ -268,7 +268,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
           "mcp_tool document_probe = \\<open>fn s => s\\<close> " +
           "(description \\<open>document fixture\\<close>)\n" +
           "ML \\<open>OS.Process.sleep (Time.fromReal 2.0)\\<close>\nend\n")
-        val loading = Future.fork(session.verify(Tool_Context.detached, name, File.standard_path(dir)))
+        val loading = Future.fork(session.verify(Tool_Context.detached, thy_path(dir, name)))
         try {
           assert(changed.await(5, TimeUnit.SECONDS), "declaration notification was not delivered")
           assert(!loading.is_finished, "declaration notification waited for document load completion")
@@ -278,7 +278,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
         }
         finally {
           loading.join_result
-          expect_ok(session.unload_theory(name))
+          expect_ok(session.unload_theory(thy_path(dir, name)))
         }
       }
     }
@@ -409,7 +409,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   "MCP-HOL", "MCP", McpBridgeProfile.base) {
 
   test("image theories cannot be unloaded and discovery remains usable") {
-    expect_error(session.unload_theory("Main"), containing = "image")
+    expect_error(session.unload_theory("HOL.Main"), containing = "heap image")
     assert(expect_ok(session.list_sessions_info()).contains("MCP-HOL"))
     assert(expect_ok(session.list_theories_info("MCP-HOL")).contains("MCP"))
     assert(expect_ok(session.search_sources("MCP")).contains("MCP"))
@@ -428,10 +428,10 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       body(dir)
     }
 
-  spec_test("wave 2: a well-formed fixture under master_dir loads and reports ok",
+  spec_test("wave 2: a well-formed fixture addressed by path loads and reports ok",
       covers = List("verify#T5")) {
     with_fixture_dir("Wave2Good1" -> wave2_theory("Wave2Good1", wave2_good)) { dir =>
-      val text = expect_ok(session.verify(Tool_Context.detached, "Wave2Good1", File.standard_path(dir)))
+      val text = expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Good1")))
       assert(text.contains("Wave2Good1: ok"), "unexpected verify reply: " + text)
     }
   }
@@ -442,10 +442,9 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       "Wave2Bad1" -> wave2_theory("Wave2Bad1", wave2_bad),
       "Wave2Good2" -> wave2_theory("Wave2Good2", wave2_good)
     ) { dir =>
-      val master_dir = File.standard_path(dir)
-      val err = expect_error(session.verify(Tool_Context.detached, "Wave2Bad1", master_dir))
+      val err = expect_error(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Bad1")))
       assert(err.contains("line"), "verify error missing a line position: " + err)
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Good2", master_dir),
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Good2")),
         "the session did not survive a prior verify error")
     }
   }
@@ -453,21 +452,20 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("wave 2: re-loading an unchanged theory is ok both times",
       covers = List("verify#T7")) {
     with_fixture_dir("Wave2Good3" -> wave2_theory("Wave2Good3", wave2_good)) { dir =>
-      val master_dir = File.standard_path(dir)
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Good3", master_dir), "first load")
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Good3", master_dir), "second load")
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Good3")), "first load")
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Good3")), "second load")
     }
   }
 
-  /* Resolution through the startup session structure, with no master_dir to
+  /* Resolution through the startup session structure, with no path to
      fall back on. The positive half alone would be vacuous -- an image theory
      contributes no node to check, so an empty node list is trivially ok -- so
      the negative half proves the name is really being resolved. */
-  spec_test("a session-qualified name resolves without master_dir",
+  spec_test("a session-qualified name resolves through the session structure",
       covers = List("verify#T8")) {
-    expect_ok(session.verify(Tool_Context.detached, "MCP-Tools.MCP_Tools", ""),
-      "a session-qualified image theory did not resolve without master_dir")
-    val result = session.verify(Tool_Context.detached, "MCP-Tools.No_Such_Theory", "")
+    expect_ok(session.verify(Tool_Context.detached, "MCP-Tools.MCP_Tools"),
+      "a session-qualified image theory did not resolve from its name alone")
+    val result = session.verify(Tool_Context.detached, "MCP-Tools.No_Such_Theory")
     assert(!result.ok,
       "an unknown qualified name must not resolve to a vacuous success: " + result)
   }
@@ -487,7 +485,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       /* A tiny deadline yields check_limit = 1 poll, so the wait gives up long
          before the theory consolidates. */
       val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.001))
-      val result = session.verify(ctx, "SlowIncomplete", File.standard_path(dir))
+      val result = session.verify(ctx, thy_path(dir, "SlowIncomplete"))
       assert(!result.ok,
         "an unconsolidated theory must not be reported as verified: " + result)
       val text = expect_error(result, containing = "incomplete")
@@ -508,7 +506,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       val ctx = new Tool_Context(cancellation, Time.seconds(60))
       val started = Time.now()
       val checking =
-        Future.fork(session.verify(ctx, "SlowCancel", File.standard_path(dir)))
+        Future.fork(session.verify(ctx, thy_path(dir, "SlowCancel")))
       Thread.sleep(1000)
       assert(!checking.is_finished, "the slow fixture finished before cancellation")
       cancellation.cancel()
@@ -523,10 +521,9 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("wave 2: load, unload, and load fresh again all succeed",
       covers = List("unload_theory#T1")) {
     with_fixture_dir("Wave2Unl1" -> wave2_theory("Wave2Unl1", wave2_good)) { dir =>
-      val master_dir = File.standard_path(dir)
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Unl1", master_dir), "load before unload")
-      expect_ok(session.unload_theory("Wave2Unl1"), "unload")
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Unl1", master_dir), "load after unload")
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Unl1")), "load before unload")
+      expect_ok(session.unload_theory(thy_path(dir, "Wave2Unl1")), "unload")
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Unl1")), "load after unload")
     }
   }
 
@@ -590,16 +587,15 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
           kernel.handle(request(Some("init"), "initialize",
             Some(JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value))))
           kernel.handle(request(None, "notifications/initialized"))
-          val masterDir = File.standard_path(dir)
           /* Two mutating requests, distinguished by request id rather than by
              tool name: load_theory was a second name for this same body. */
           call("first", "verify",
-            JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
+            JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
           assert(entered.await(5, TimeUnit.SECONDS),
             "the first verify did not enter the mutation gate")
 
           call("cancelled-check", "verify",
-            JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
+            JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
           eventually("the second verify was not admitted behind the first",
               Time.seconds(2.0)) {
             registry.snapshot.activeIds.contains(RequestId.string("cancelled-check"))
@@ -614,11 +610,11 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
           eventually("the first verify did not complete after releasing the gate",
               Time.seconds(5.0)) { successful("first") }
           call("check", "verify",
-            JSON.Object("name" -> "SerializedMutation", "master_dir" -> masterDir))
+            JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
           eventually("verify did not run after cancelled waiter", Time.seconds(5.0)) {
             successful("check")
           }
-          call("unload", "unload_theory", JSON.Object("name" -> "SerializedMutation"))
+          call("unload", "unload_theory", JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
           eventually("unload_theory did not run after verify", Time.seconds(5.0)) {
             successful("unload")
           }
@@ -636,17 +632,16 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("wave 2: THE staleness case: purge-before-reload picks up an on-disk edit",
       covers = List("verify#T1")) {
     with_fixture_dir("Wave2Stale" -> wave2_theory("Wave2Stale", wave2_good)) { dir =>
-      val master_dir = File.standard_path(dir)
       val file = dir + Path.basic("Wave2Stale.thy")
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Stale", master_dir), "initial load")
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Stale")), "initial load")
 
       File.write(file, wave2_theory("Wave2Stale", wave2_bad))
-      val err = expect_error(session.verify(Tool_Context.detached, "Wave2Stale", master_dir))
+      val err = expect_error(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Stale")))
       assert(err.contains("line"),
         "verify did not pick up the on-disk edit (purge-before-reload regressed): " + err)
 
       File.write(file, wave2_theory("Wave2Stale", wave2_good))
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Stale", master_dir),
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Stale")),
         "verify did not recover once the fixture was fixed")
     }
   }
@@ -654,7 +649,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("wave 2: checking a never-loaded filesystem theory works (purge no-op path)",
       covers = List("verify#T2")) {
     with_fixture_dir("Wave2Fresh" -> wave2_theory("Wave2Fresh", wave2_good)) { dir =>
-      expect_ok(session.verify(Tool_Context.detached, "Wave2Fresh", File.standard_path(dir)))
+      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Fresh")))
     }
   }
 
@@ -664,12 +659,11 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       "Wave2Warn" -> wave2_theory("Wave2Warn", wave2_warn),
       "Wave2Err" -> wave2_theory("Wave2Err", wave2_bad)
     ) { dir =>
-      val master_dir = File.standard_path(dir)
-      val warn_text = expect_ok(session.verify(Tool_Context.detached, "Wave2Warn", master_dir),
+      val warn_text = expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Warn")),
         "a sorry-only fixture must be ok, not isError")
       assert(warn_text.contains("warning"),
         "verify ok reply on a sorry fixture should still mention the warning: " + warn_text)
-      expect_error(session.verify(Tool_Context.detached, "Wave2Err", master_dir))
+      expect_error(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Err")))
     }
   }
 

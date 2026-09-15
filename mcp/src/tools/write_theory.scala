@@ -10,27 +10,25 @@ object WriteTheory {
     MCP_Server.Builtin_Tool(
       name = "write_theory",
       description =
-        "Writes a theory to the prover, replacing its whole text, and creates " +
-        "the theory if it does not exist yet.\n\n" +
-        "Usage:\n" +
-        "- ALWAYS prefer edit_theory for changing an existing theory. Use this " +
-        "tool to create a theory, or when replacing substantially all of one.\n" +
-        "- Overwriting a theory you have not read will FAIL. Use read_theory " +
-        "first, so that replacing it is a decision rather than an accident.\n" +
+        "Writes a theory to the prover, overwriting if one exists.\n\n" +
+        "- `file_path` must be an absolute path to a .thy file, or a " +
+        "session-qualified theory name.\n" +
+        "- When to use: creating a new theory, or fully replacing one you have " +
+        "already read. Overwriting a theory you have not read will fail. For " +
+        "partial changes, use edit_theory instead.\n" +
         "- Only what differs from the current text reaches the prover, so a " +
-        "write that changes one line costs one line of re-checking.",
+        "write that changes one line costs one line of re-checking.\n" +
+        "- A theory that is part of a heap image cannot be written.",
       input_schema =
         JSON.Object(
           "type" -> "object",
           "properties" ->
             JSON.Object(
-              "name" -> JSON.Object("type" -> "string"),
-              "text" -> JSON.Object("type" -> "string"),
-              "master_dir" -> JSON.Object("type" -> "string")),
-          "required" -> List("name", "text")),
+              "file_path" -> JSON.Object("type" -> "string"),
+              "content" -> JSON.Object("type" -> "string")),
+          "required" -> List("file_path", "content")),
       annotations = MCP_Server.mutating_annotations,
       handler_fn = (backend, ctx, args) =>
-        backend.write_theory(ctx, MCP_Server.pass_arg(args, "name"),
-          MCP_Server.pass_arg(args, "master_dir"),
-          MCP_Server.pass_arg(args, "text")))
+        backend.write_theory(ctx, MCP_Server.pass_arg(args, "file_path"),
+          MCP_Server.pass_arg(args, "content")))
 }

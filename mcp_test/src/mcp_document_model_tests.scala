@@ -119,9 +119,26 @@ class MCP_Document_Model_Tests extends MCP_Suite {
   /* reading back */
 
   test("read_theory's line numbers start at one and are right-aligned") {
-    assertEquals(MCP_Session.number_lines("a\nb\nc"), "1\ta\n2\tb\n3\tc")
-    val ten = MCP_Session.number_lines((1 to 10).map(_ => "x").mkString("\n"))
+    assertEquals(MCP_Session.window_lines("a\nb\nc"), "1\ta\n2\tb\n3\tc")
+    val ten = MCP_Session.window_lines((1 to 10).map(_ => "x").mkString("\n"))
     assert(ten.startsWith(" 1\tx"), "line numbers are not right-aligned: " + ten.take(10))
     assert(ten.endsWith("10\tx"), ten.takeRight(10))
+  }
+
+  /* split_lines yields one element per newline plus a remainder, so a theory
+     file -- which ends in one -- gains a line that is not in it. */
+  test("a trailing newline does not add a line that is not there") {
+    assertEquals(MCP_Session.window_lines("a\nb\n"), "1\ta\n2\tb")
+    assertEquals(MCP_Session.window_lines(""), "")
+  }
+
+  /* The numbers exist to match diagnostics, so a window keeps them absolute
+     rather than restarting at 1. */
+  test("a window keeps absolute line numbers") {
+    val text = (1 to 20).map(i => "line" + i).mkString("\n")
+    assertEquals(MCP_Session.window_lines(text, "3", "2"), " 3\tline3\n 4\tline4")
+    assertEquals(MCP_Session.window_lines(text, "19", ""), "19\tline19\n20\tline20")
+    assertEquals(MCP_Session.window_lines(text, "", "1"), " 1\tline1")
+    intercept[Throwable] { MCP_Session.window_lines(text, "not a number", "") }
   }
 }

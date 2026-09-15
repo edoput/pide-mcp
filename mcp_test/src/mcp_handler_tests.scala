@@ -415,20 +415,42 @@ class MCP_Tools_Tests extends MCP_Suite {
     val names = tools.map(t => get_string(t, "name")).toSet
     assert(names.contains("unload_theory"), "missing unload_theory")
     assert(names.contains("verify"), "missing verify")
-    assertEquals(required_args(tool_row("verify")), List("name"))
+    assertEquals(required_args(tool_row("verify")), List("file_path"))
+  }
+
+  /* The theory tools take the arguments of the agent's own Read/Edit/Write. */
+  test("the theory tools declare the harness argument names") {
+    assertEquals(required_args(tool_row("read_theory")), List("file_path"))
+    assertEquals(required_args(tool_row("write_theory")), List("file_path", "content"))
+    assertEquals(required_args(tool_row("edit_theory")),
+      List("file_path", "old_string", "new_string"))
+    assertEquals(required_args(tool_row("unload_theory")), List("file_path"))
+    for (name <- List("read_theory", "write_theory", "edit_theory", "verify", "unload_theory")) {
+      assert(!required_args(tool_row(name)).contains("name"),
+        name + " still declares a `name` argument")
+    }
   }
 
   test("tools/call verify reaches backend.verify") {
     val backend = new Fake_Backend
-    val reply = call_tool("verify",
-      JSON.Object("name" -> "Draft.Foo", "master_dir" -> "/tmp"), backend)
-    assert(backend.loaded_theories.contains("Draft.Foo"),
-      "backend.verify was not called with the right name")
+    val reply = call_tool("verify", JSON.Object("file_path" -> "/tmp/Foo.thy"), backend)
+    assert(backend.loaded_theories.contains("/tmp/Foo.thy"),
+      "backend.verify was not called with the address it was given")
     assert_no_error(reply)
   }
 
-  test("tools/call verify without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
-    assert_no_error(call_tool("verify", JSON.Object("name" -> "Bare")))
+  /* pass_arg turns a missing key into "", so an omitted address reaches the
+     backend as the empty string rather than as a protocol error.  The backend
+     has to be the one to refuse it -- silently resolving "" is how a caller
+     still passing the old argument name would get a successful-looking answer
+     about nothing. */
+  test("tools/call verify without file_path is refused, not resolved") {
+    assert_is_error(call_tool("verify", JSON.Object("old_argument" -> "Bare"),
+      new Fake_Backend {
+        override def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result =
+          if (file_path.isEmpty) MCP_Session.Error("No theory given")
+          else MCP_Session.Ok(file_path + ": ok")
+      }))
   }
 
   /* The split: one matches source TEXT, the other matches NAMES. */
@@ -442,16 +464,16 @@ class MCP_Tools_Tests extends MCP_Suite {
   /* T2 (plans/unload_theory): both error paths -- never loaded, and
      baked into the base image -- are clean isError, not a crash. */
   test("tools/call unload_theory on a never-loaded theory is a clean isError") {
-    assert_is_error(call_tool("unload_theory", JSON.Object("name" -> "NeverLoaded")))
+    assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "NeverLoaded")))
   }
 
   test("tools/call unload_theory on an image theory is a clean isError naming the image tier") {
-    val text = assert_is_error(call_tool("unload_theory", JSON.Object("name" -> "Image")))
-    assert(text.contains("image"), "error should name the image tier: " + text)
+    val text = assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "Image")))
+    assert(text.contains("heap image"), "error should name the heap image: " + text)
   }
 
   test("tools/call unload_theory on a loaded theory succeeds") {
-    assert_no_error(call_tool("unload_theory", JSON.Object("name" -> "Loaded")))
+    assert_no_error(call_tool("unload_theory", JSON.Object("file_path" -> "Loaded")))
   }
 
   test("tools/list includes list_sessions with readOnlyHint and idempotentHint") {

@@ -165,6 +165,11 @@ object MCP_Server {
   def pass_arg(args: List[(String, String)], key: String): String =
     args.collectFirst({ case (`key`, v) => v }).getOrElse("")
 
+  /* json_args stringifies every non-string value through JSON.Format, so a JSON
+     boolean arrives as "true"/"false" and an absent one as "". */
+  def pass_flag(args: List[(String, String)], key: String): Boolean =
+    pass_arg(args, key) == "true"
+
   val builtins: List[Builtin_Tool] =
     List(tools.UnloadTheory.unload_theory_tool,
       tools.Verify.verify_tool,

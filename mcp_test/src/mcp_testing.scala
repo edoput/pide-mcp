@@ -64,20 +64,23 @@ class Fake_Backend extends MCP_Backend {
     if (context.startsWith("isabelle://context/theory/")) MCP_Session.Ok(context)
     else MCP_Session.Error("Malformed MCP context locator " + quote(context))
 
+  /* Addresses are opaque keys here: the fake resolves nothing, which is the
+     point -- it stands in for the backend at the handler boundary, where the
+     address is still just the string the client sent. */
   var loaded_theories: Set[String] = Set("Loaded")
-  def unload_theory(name: String): MCP_Session.Result =
-    if (name == "Image") {
+  def unload_theory(file_path: String): MCP_Session.Result =
+    if (file_path == "Image") {
       MCP_Session.Error(
-        "Cannot unload " + quote(name) + ": it is baked into the base image (image tier)")
+        "Cannot unload " + quote(file_path) + ": it is part of a heap image")
     }
-    else if (loaded_theories.contains(name)) {
-      loaded_theories -= name
-      MCP_Session.Ok("Unloaded " + quote(name))
+    else if (loaded_theories.contains(file_path)) {
+      loaded_theories -= file_path
+      MCP_Session.Ok("Unloaded " + quote(file_path))
     }
-    else MCP_Session.Error("Cannot unload " + quote(name) + ": it was not loaded")
-  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
-    loaded_theories += name
-    MCP_Session.Ok(name + ": ok")
+    else MCP_Session.Error("Cannot unload " + quote(file_path) + ": it was not loaded")
+  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result = {
+    loaded_theories += file_path
+    MCP_Session.Ok(file_path + ": ok")
   }
 
   /* The editing tools in miniature: one text per theory, held in memory, with
@@ -92,44 +95,48 @@ class Fake_Backend extends MCP_Backend {
         ": it is part of a heap image"))
     else None
 
-  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result =
-    image_refusal("read", name) getOrElse {
-      held(name) match {
-        case Some(text) => MCP_Session.Ok(MCP_Session.number_lines(text))
-        case None => MCP_Session.Error("Cannot read " + quote(name) + ": no such theory")
+  def read_theory(ctx: Tool_Context, file_path: String, offset: String,
+      limit: String): MCP_Session.Result =
+    image_refusal("read", file_path) getOrElse {
+      held(file_path) match {
+        case Some(text) => MCP_Session.Ok(MCP_Session.window_lines(text, offset, limit))
+        case None => MCP_Session.Error("Cannot read " + quote(file_path) + ": no such theory")
       }
     }
 
-  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
-      new_string: String): MCP_Session.Result =
-    image_refusal("edit", name) getOrElse {
+  def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
+      new_string: String, replace_all: Boolean): MCP_Session.Result =
+    image_refusal("edit", file_path) getOrElse {
       if (old_string.isEmpty)
-        MCP_Session.Error("Cannot edit " + quote(name) + ": old_string is empty")
-      else held(name) match {
-        case None => MCP_Session.Error("Cannot edit " + quote(name) + ": read it first")
+        MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string is empty")
+      else held(file_path) match {
+        case None => MCP_Session.Error("Cannot edit " + quote(file_path) + ": read it first")
         case Some(text) =>
           MCP_Session.match_offsets(text, old_string) match {
             case Nil =>
-              MCP_Session.Error("Cannot edit " + quote(name) + ": old_string was not found")
-            case List(offset) =>
-              theory_texts += (name ->
-                (text.substring(0, offset) + new_string +
-                  text.substring(offset + old_string.length)))
-              MCP_Session.Ok("Edited " + quote(name))
-            case offsets =>
-              MCP_Session.Error("Cannot edit " + quote(name) + ": old_string matches " +
+              MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string was not found")
+            case offsets if offsets.length > 1 && !replace_all =>
+              MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string matches " +
                 offsets.length + " times")
+            case offsets =>
+              val edited =
+                offsets.reverse.foldLeft(text) { case (acc, offset) =>
+                  acc.substring(0, offset) + new_string +
+                    acc.substring(offset + old_string.length)
+                }
+              theory_texts += (file_path -> edited)
+              MCP_Session.Ok("Edited " + quote(file_path))
           }
       }
     }
 
-  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
-      text: String): MCP_Session.Result =
-    image_refusal("write", name) getOrElse {
-      val created = held(name).isEmpty
-      theory_texts += (name -> text)
-      loaded_theories += name
-      MCP_Session.Ok((if (created) "Created " else "Wrote ") + quote(name))
+  def write_theory(ctx: Tool_Context, file_path: String,
+      content: String): MCP_Session.Result =
+    image_refusal("write", file_path) getOrElse {
+      val created = held(file_path).isEmpty
+      theory_texts += (file_path -> content)
+      loaded_theories += file_path
+      MCP_Session.Ok((if (created) "Created " else "Wrote ") + quote(file_path))
     }
   def list_sessions_info(): MCP_Session.Result =
     MCP_Session.Ok("   session       chapter  heap  theories\n   HOL           main     ✓      42\n   HOL-Library   main     ✓      18")
@@ -166,13 +173,14 @@ class Throwing_Backend extends MCP_Backend {
   def ml_run(ctx: Tool_Context, name: String, args: List[(String, String)],
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
-  def unload_theory(name: String): MCP_Session.Result = boom
-  def verify(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
-  def read_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
-  def edit_theory(ctx: Tool_Context, name: String, old_string: String,
-    new_string: String): MCP_Session.Result = boom
-  def write_theory(ctx: Tool_Context, name: String, master_dir: String,
-    text: String): MCP_Session.Result = boom
+  def unload_theory(file_path: String): MCP_Session.Result = boom
+  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result = boom
+  def read_theory(ctx: Tool_Context, file_path: String, offset: String,
+    limit: String): MCP_Session.Result = boom
+  def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
+    new_string: String, replace_all: Boolean): MCP_Session.Result = boom
+  def write_theory(ctx: Tool_Context, file_path: String,
+    content: String): MCP_Session.Result = boom
   def list_sessions_info(): MCP_Session.Result = boom
   def list_theories_info(session: String): MCP_Session.Result = boom
   def search_sources(pattern: String): MCP_Session.Result = boom
@@ -186,6 +194,13 @@ class Throwing_Backend extends MCP_Backend {
 /* base suite: json access and jsonrpc/handler helpers over Fake_Backend */
 
 abstract class MCP_Suite extends munit.FunSuite with MCP_Spec_Tests {
+
+  /** The address every theory tool takes: the absolute path of a theory file
+    * inside a fixture directory. */
+  def thy_path(dir: Path, name: String): String =
+    File.standard_path(dir + Path.basic(name + ".thy"))
+
+
   /* json access */
 
   def get(json: JSON.T, path: String*)(implicit loc: munit.Location): JSON.T =

@@ -11,21 +11,18 @@ object Verify {
       name = "verify",
       description =
         "Check a theory in the prover and report diagnostics about its " +
-        "proofs. Name it by session-qualified long name " +
-        "(\"HOL-Library.Multiset\"), or by plain name with master_dir for a " +
-        "file on disk. Each theory reports ok, error, or incomplete; " +
-        "incomplete means checking did not finish, so it is not verified. " +
-        "Only what changed since the last check is re-checked.",
+        "proofs.\n\n" +
+        "- `file_path` must be an absolute path to a .thy file, or a " +
+        "session-qualified theory name (\"HOL-Library.Multiset\").\n" +
+        "- Each theory in the closure reports ok, error, or incomplete. " +
+        "Incomplete means checking did not finish, so it is not verified.\n" +
+        "- Only what changed since the last check is re-checked.",
       input_schema =
         JSON.Object(
           "type" -> "object",
-          "properties" ->
-            JSON.Object(
-              "name" -> JSON.Object("type" -> "string"),
-              "master_dir" -> JSON.Object("type" -> "string")),
-          "required" -> List("name")),
+          "properties" -> JSON.Object("file_path" -> JSON.Object("type" -> "string")),
+          "required" -> List("file_path")),
       annotations = MCP_Server.idempotent_mutating_annotations,
       handler_fn = (backend, ctx, args) =>
-        backend.verify(ctx, MCP_Server.pass_arg(args, "name"),
-          MCP_Server.pass_arg(args, "master_dir")))
+        backend.verify(ctx, MCP_Server.pass_arg(args, "file_path")))
 }

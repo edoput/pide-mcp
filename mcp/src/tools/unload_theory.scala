@@ -10,16 +10,17 @@ object UnloadTheory {
     MCP_Server.Builtin_Tool(
       name = "unload_theory",
       description =
-        "Remove a loaded theory from the prover, discarding its document " +
-        "and snapshot. Theories baked into the base image cannot be " +
-        "removed.",
+        "Remove a theory from the prover, discarding its document and " +
+        "snapshot.\n\n" +
+        "- `file_path` must be an absolute path to a .thy file, or a " +
+        "session-qualified theory name.\n" +
+        "- A theory that is part of a heap image cannot be removed.",
       input_schema =
         JSON.Object(
           "type" -> "object",
-          "properties" -> JSON.Object("name" -> JSON.Object("type" -> "string")),
-          "required" -> List("name")),
+          "properties" -> JSON.Object("file_path" -> JSON.Object("type" -> "string")),
+          "required" -> List("file_path")),
       annotations = MCP_Server.mutating_annotations,
-      handler_fn = (backend, _, args) => backend.unload_theory(MCP_Server.pass_arg(args, "name")))
-
-
+      handler_fn = (backend, _, args) =>
+        backend.unload_theory(MCP_Server.pass_arg(args, "file_path")))
 }

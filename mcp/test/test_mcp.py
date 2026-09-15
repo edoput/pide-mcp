@@ -167,52 +167,56 @@ declare [[mcp_tools del: doc_list]]
             write_draft('ML \\<open>warning "fixture-warning"\\<close>\n'
                         'mcp_tool draft_tool = \\<open>fn s => s\\<close> (description \\<open>draft\\<close>)')
             client.notifications.clear()
-            reply = call(client, "verify", name=draft, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(draft_path))
             verdict("verify reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
             verdict("declaration emits tools notification while load is pending",
                     client.await_notification("notifications/tools/list_changed"))
             write_draft('ML \\<open>error "fixture-error"\\<close>')
-            reply = call(client, "verify", name=draft, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(draft_path))
             verdict("verify reports edited error", "fixture-error" in text_of(reply), reply)
             write_draft('ML \\<open>writeln "fixed"\\<close>')
-            reply = call(client, "verify", name=draft, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(draft_path))
             verdict("verify accepts repaired file", not is_err(reply) and "fixture-error" not in text_of(reply), reply)
-            verdict("unload_theory removes loaded document", not is_err(call(client, "unload_theory", name=draft)))
-            verdict("unload_theory rejects image theory", is_err(call(client, "unload_theory", name=theory)))
+            verdict("unload_theory removes loaded document", not is_err(call(client, "unload_theory", file_path=str(draft_path))))
+            verdict("unload_theory rejects image theory", is_err(call(client, "unload_theory", file_path=theory)))
 
             # the editing loop over the public protocol: read what the prover
             # holds, change one occurrence of it, and check the result
             edit = "MCP_E2E_Edit"
-            (path / f"{edit}.thy").write_text(
+            edit_path = path / f"{edit}.thy"
+            edit_path.write_text(
                 f'theory {edit}\nimports "MCP-Tools.MCP_Tools"\nbegin\n'
                 'ML \\<open>writeln "before"\\<close>\nend\n', encoding="utf-8")
-            reply = call(client, "verify", name=edit, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(edit_path))
             verdict("verify accepts the edit fixture", not is_err(reply), reply)
-            reply = call(client, "read_theory", name=edit, master_dir=str(path))
+            reply = call(client, "read_theory", file_path=str(edit_path))
             verdict("read_theory returns numbered prover text",
                     not is_err(reply) and "1\ttheory" in text_of(reply)
                     and "before" in text_of(reply), reply)
             verdict("edit_theory refuses an old_string that is not there",
-                    is_err(call(client, "edit_theory", name=edit,
+                    is_err(call(client, "edit_theory", file_path=str(edit_path),
                                 old_string="no such text", new_string="x")))
-            reply = call(client, "edit_theory", name=edit,
+            reply = call(client, "edit_theory", file_path=str(edit_path),
                          old_string='writeln "before"', new_string='writeln "after"')
             verdict("edit_theory applies a unique match", not is_err(reply), reply)
-            reply = call(client, "verify", name=edit, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(edit_path))
             verdict("the edited theory re-checks and reports the new output",
                     not is_err(reply) and "after" in text_of(reply), reply)
             verdict("the edit reached the file too",
                     "after" in (path / f"{edit}.thy").read_text(encoding="utf-8"))
-            reply = call(client, "edit_theory", name=edit,
+            reply = call(client, "edit_theory", file_path=str(edit_path),
                          old_string='writeln "after"', new_string='error "edited-error"')
             verdict("edit_theory applies a breaking change", not is_err(reply), reply)
-            reply = call(client, "verify", name=edit, master_dir=str(path))
+            reply = call(client, "verify", file_path=str(edit_path))
             verdict("verify reports the error the edit introduced",
                     is_err(reply) and "edited-error" in text_of(reply), reply)
-            verdict("read_theory and edit_theory refuse an image theory",
-                    is_err(call(client, "read_theory", name=theory))
-                    and is_err(call(client, "edit_theory", name=theory,
-                                    old_string="theory", new_string="theorem")))
+            # an image theory can be read by name -- its source is on disk --
+            # but not changed
+            verdict("read_theory returns an image theory's source",
+                    not is_err(call(client, "read_theory", file_path=theory)))
+            verdict("edit_theory refuses an image theory",
+                    is_err(call(client, "edit_theory", file_path=theory,
+                                old_string="theory", new_string="theorem")))
 
 
 def test_live_root_refresh():
@@ -236,7 +240,8 @@ def test_live_root_refresh():
             for version in ["version-one", "version-two"]:
                 if version == "version-two":
                     write_ancestor(version)
-                    reply = call(client, "verify", name=ancestor, master_dir=str(path))
+                    reply = call(client, "verify",
+                                 file_path=str(path / f"{ancestor}.thy"))
                     verdict("reprocess imported local ancestor", not is_err(reply), reply)
                 rows = client.request("tools/list")["result"]["tools"]
                 probe = next((row for row in rows if row["name"] == "inherited_probe"), {})
