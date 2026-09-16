@@ -10,16 +10,15 @@ object ReadTheory {
     MCP_Server.Builtin_Tool(
       name = "read_theory",
       description =
-        "Reads a theory from the prover.\n\n" +
+        "Reconciles a theory from disk and returns its normalized text and revision.\n\n" +
         "- `file_path` must be an absolute path to a .thy file, or a " +
         "session-qualified theory name (\"HOL-Library.Multiset\").\n" +
         "- Results are returned using cat -n format, with line numbers starting " +
         "at 1. Use `offset` and `limit` to read part of a long theory; the line " +
         "numbers stay absolute so they still match reported diagnostics.\n" +
-        "- This reads the prover's copy, not the file. After an edit_theory the " +
-        "prover's copy is what is being checked, and edit_theory matches " +
-        "old_string against exactly this text, so read here rather than reading " +
-        "the file with another tool.\n" +
+        "- The revision identifies the full normalized text, including when reading " +
+        "a line window. Pass it as expected_revision to edit_theory, write_theory " +
+        "or verify. External changes are adopted at request boundaries.\n" +
         "- A theory that is part of a heap image has no prover copy; its source " +
         "is read from disk instead.",
       input_schema =

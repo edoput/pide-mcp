@@ -4,19 +4,9 @@ A document model for one theory, through which it is read and written so that
 checking it can be incremental.  It holds the theory's text, the edits not yet
 pushed to the prover, and the perspective it was last pushed with.
 
-A theory is a sequence of commands, and the document is edited by adding and
-removing them.  A change is expressed as a text edit against the current
-document; PIDE re-parses the affected span, keeps the identity of every command
-whose source did not move, and gives new identities only to the rest.  The prover
-re-executes a command when its identity is new and reuses its previous evaluation
-otherwise, so the cost of a change is the size of the change rather than the size
-of the theory.
-
-Hence what this file may not do.  A whole-file replace deletes every command and
-inserts one unparsed blob, which matches no freshly parsed span, so every command
-is re-created and the theory is checked again from the top (plans/edit_theory
-INV2).  Edits are therefore kept to the region that differs, and text arrives as
-an edit even the first time.
+Text edits preserve PIDE's opportunity to reuse commands and evaluations.
+Changing an earlier command or an import may invalidate later evaluations even
+when their command identities survive. PIDE owns that dependency analysis.
 */
 
 package isabelle.mcp
@@ -25,17 +15,17 @@ import isabelle._
 
 
 object MCP_Document_Model {
-  /* INVARIANT: the commands this model implies and the commands the prover holds
-     for the node are the same.  A command is in one exactly when it is in the
-     other.
+  /* Applying the pending edits to the last submitted text yields this model's
+     text. Submission is ordered; parsing and prover evaluation are asynchronous.
+     Equality with the prover at every instant is neither required nor promised. */
 
-     Nothing checks this; it holds because every change to the text is also
-     published as the edit that makes it, and because the two start equal -- both
-     empty, with the initial text delivered as an edit like any other (see
-     `init`).  Every operation below is written to preserve it, and the ways to
-     break it are all the same shape: changing `text` without recording the
-     matching edit, or handing the prover an edit that does not describe the
-     change made here. */
+  /** Content identity, independent of line endings and symbol spelling.
+    * This identifies text, not its imports, heap image, or proof result. */
+  def revision(text: String): String = {
+    val bytes = java.security.MessageDigest.getInstance("SHA-256")
+      .digest(normalize(text).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    "sha256:" + bytes.map(b => f"${b & 0xff}%02x").mkString
+  }
 
   /** An in-memory representation of a theory's text.
     *
@@ -45,7 +35,7 @@ object MCP_Document_Model {
     * into a model passes through here, so reading back a file we wrote yields the
     * text we hold.
     *
-    * Two things depend on it.  The watcher decides whether a change was ours by
+    * Two things depend on it.  Reconciliation detects a content change by
     * comparing the bytes on disk against the bytes in memory, which is only a
     * decision if both are in the same form (plans/edit_theory INV4).  And an edit
     * carries a character offset into this text, so text located in any other form
@@ -86,12 +76,12 @@ object MCP_Document_Model {
 
   /** A model for a node the document does not hold yet.
     *
-    * This is where the commands-agree invariant is established.  The prover's
+    * This is where the ordered-edit invariant is established. The prover's
     * node starts with no commands, so the model must start with none either: it
     * is built empty and its text delivered as a pending insert, rather than
     * constructed with the text already in place and the prover left to catch up.
     *
-    * The invariant is not merely tidy here, it is enforced.  A text edit applies
+    * The initial edit must insert into an empty node.  A text edit applies
     * against what the node already holds, so an edit that is not an insert at
     * offset 0 has nothing to apply to and PIDE rejects it outright ("bad text
     * edit", thy_syntax.scala:144).  VSCode's model starts empty for the same
@@ -113,6 +103,8 @@ sealed case class MCP_Document_Model(
   pending_edits: List[Text.Edit] = Nil,
   last_perspective: Document.Node.Perspective_Text.T = Document.Node.Perspective_Text.empty
 ) extends Document.Model {
+  def revision: String = MCP_Document_Model.revision(text)
+
   def session: Document.Session = pide_session
 
   /* The server has no viewport, so the perspective is constant: required, full
@@ -155,7 +147,7 @@ sealed case class MCP_Document_Model(
   }
 
   /** Adopt `new_text` wholesale, pushing only what differs.  Used by write_theory
-    * and by the watcher when a file changed underneath us. */
+    * and by reconciliation when a file changed underneath us. */
   def set_text(new_text: String): Option[MCP_Document_Model] = {
     val text1 = MCP_Document_Model.normalize(new_text)
     MCP_Document_Model.diff_edits(text, text1) match {

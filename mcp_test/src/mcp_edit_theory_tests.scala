@@ -2,13 +2,7 @@
 
 The editing loop against a live prover.
 
-Two of these tests assert on things that regress silently.  "The server's own
-write produces no edit" is true of a watcher that registers nothing at all, so
-it is asserted against a document version that must not move.  "A small change
-costs a small re-check" is true of any implementation if wall clock is the
-measure, so it is asserted against the identities the prover executes under:
-a command whose evaluation was reused keeps its exec id, and one that was run
-again does not.
+Reconciliation, revision conflicts, and command reuse against a live prover.
 */
 
 package isabelle.mcp
@@ -34,10 +28,20 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   private def ctx: Tool_Context = Tool_Context.detached
 
-  /** The watcher's own debounce, so a test waiting for it cannot silently pass by
-    * waiting less than the delay it was configured with. */
-  private def watcher_delay: Time =
-    session.session.session_options.seconds("editor_load_delay")
+  private def revision(reply: String): String =
+    reply.linesIterator.find(_.startsWith("revision: ")).get.stripPrefix("revision: ")
+
+  private def held_revision(thy: String): String =
+    session.models.transaction(_.get(node_of(thy)).map(_.revision).getOrElse(""))
+
+  // Existing editing scenarios use the currently held revision. Conflict tests
+  // below retain the revision returned by a real read and send it explicitly.
+  private def edit(thy: String, old_text: String, new_text: String,
+      replace_all: Boolean = false): MCP_Session.Result =
+    session.edit_theory(ctx, thy, old_text, new_text, replace_all, held_revision(thy))
+
+  private def write(thy: String, text: String): MCP_Session.Result =
+    session.write_theory(ctx, thy, text, held_revision(thy))
 
   private def node_of(file_path: String): Document.Node.Name = {
     val path = Path.explode(file_path)
@@ -73,10 +77,10 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       expect_ok(session.verify(ctx, thy))
       val before = expect_ok(session.read_theory(ctx, thy))
       assert(before.contains("lemma edit_read"), before)
-      assert(before.startsWith("1\t") || before.startsWith(" 1\t"),
+      assert(before.linesIterator.exists(_.startsWith("1\t")) || before.linesIterator.exists(_.startsWith(" 1\t")),
         "read_theory did not number its lines: " + before.take(20))
 
-      expect_ok(session.edit_theory(ctx, thy, "by simp", "by blast"))
+      expect_ok(edit(thy, "by simp", "by blast"))
       val after = expect_ok(session.read_theory(ctx, thy))
       assert(after.contains("by blast"), "the document did not take the edit: " + after)
       assert(!after.contains("by simp"), after)
@@ -91,7 +95,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       expect_ok(session.verify(ctx, thy))
       val text = expect_ok(session.read_theory(ctx, thy))
       assert(text.contains("\\<forall>"), "symbol was not in written form: " + text)
-      expect_ok(session.edit_theory(ctx, thy, "\\<forall>x. x = x", "True"),
+      expect_ok(edit(thy, "\\<forall>x. x = x", "True"),
         "an old_string taken from read_theory did not match")
     }
   }
@@ -103,7 +107,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     with_fixture("EditGood", "lemma edit_good: \"True\" by simp") { (dir, thy) =>
       expect_ok(session.verify(ctx, thy))
       expect_ok(session.read_theory(ctx, thy))
-      expect_ok(session.edit_theory(ctx, thy, "\"True\" by simp", "\"1 = 1\" by simp"))
+      expect_ok(edit(thy, "\"True\" by simp", "\"1 = 1\" by simp"))
       val text = expect_ok(session.verify(ctx, thy),
         "the edited theory did not check")
       assert(text.contains("EditGood: ok"), text)
@@ -118,11 +122,11 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     with_fixture("EditBad", "lemma edit_bad: \"True\" by simp") { (dir, thy) =>
       expect_ok(session.verify(ctx, thy))
       expect_ok(session.read_theory(ctx, thy))
-      expect_ok(session.edit_theory(ctx, thy, "\"True\" by simp", "\"False\" by simp"))
+      expect_ok(edit(thy, "\"True\" by simp", "\"False\" by simp"))
       val err = expect_error(session.verify(ctx, thy))
       assert(err.contains("line"), "the error carries no line position: " + err)
       /* and the session recovers */
-      expect_ok(session.edit_theory(ctx, thy, "\"False\" by simp", "\"True\" by simp"))
+      expect_ok(edit(thy, "\"False\" by simp", "\"True\" by simp"))
       assert(expect_ok(session.verify(ctx, thy)).contains("EditBad: ok"))
     }
   }
@@ -132,7 +136,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     with_fixture("EditMiss", "lemma edit_miss: \"True\" by simp") { (dir, thy) =>
       expect_ok(session.verify(ctx, thy))
       val before = expect_ok(session.read_theory(ctx, thy))
-      expect_error(session.edit_theory(ctx, thy, "no such text", "x"),
+      expect_error(edit(thy, "no such text", "x"),
         containing = "not found")
       assertEquals(expect_ok(session.read_theory(ctx, thy)), before,
         "a refused edit changed the document")
@@ -146,7 +150,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       (dir, thy) =>
         expect_ok(session.verify(ctx, thy))
         val before = expect_ok(session.read_theory(ctx, thy))
-        val err = expect_error(session.edit_theory(ctx, thy, "\"True\" by simp", "\"1=1\" by simp"))
+        val err = expect_error(edit(thy, "\"True\" by simp", "\"1=1\" by simp"))
         assert(err.contains("2 times"), "the refusal does not report the count: " + err)
         assertEquals(expect_ok(session.read_theory(ctx, thy)), before,
           "a refused edit changed the document")
@@ -156,7 +160,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("editing a theory that was never read is refused",
       covers = List("edit_theory#T5")) {
     with_fixture("EditUnread", "lemma edit_unread: \"True\" by simp") { (dir, thy) =>
-      expect_error(session.edit_theory(ctx, thy, "True", "1 = 1"),
+      expect_error(edit(thy, "True", "1 = 1"),
         containing = "read it first")
     }
   }
@@ -190,7 +194,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       covers = List("edit_theory#T5")) {
     with_fixture("AddrRoundTrip", "lemma addr_round: \"True\" by simp") { (dir, thy) =>
       expect_ok(session.read_theory(ctx, thy))
-      expect_ok(session.edit_theory(ctx, thy, "by simp", "by blast"),
+      expect_ok(edit(thy, "by simp", "by blast"),
         "the address did not survive from read_theory to edit_theory")
       assert(expect_ok(session.read_theory(ctx, thy)).contains("by blast"))
     }
@@ -226,12 +230,12 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       covers = List("edit_theory#T11")) {
     Isabelle_System.with_tmp_dir("write-theory") { dir =>
       val thy = File.standard_path(dir + Path.basic("WriteNew.thy"))
-      expect_ok(session.write_theory(ctx, thy,
+      expect_ok(write(thy,
         theory_text("WriteNew", "lemma write_new: \"True\" by simp")))
       assert((dir + Path.basic("WriteNew.thy")).is_file, "write_theory created no file")
       assert(expect_ok(session.verify(ctx, thy)).contains("WriteNew: ok"))
       /* a whole-text replace of a theory already held */
-      expect_ok(session.write_theory(ctx, thy,
+      expect_ok(write(thy,
         theory_text("WriteNew", "lemma write_new: \"1 = 1\" by simp")))
       assert(expect_ok(session.read_theory(ctx, thy)).contains("1 = 1"))
     }
@@ -244,7 +248,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       covers = List("edit_theory#T11")) {
     Isabelle_System.with_tmp_dir("write-bad-header") { dir =>
       val thy = File.standard_path(dir + Path.basic("WriteMismatch.thy"))
-      val err = expect_error(session.write_theory(ctx, thy,
+      val err = expect_error(write(thy,
         theory_text("WriteOther", "lemma write_mismatch: \"True\" by simp")))
       assert(err.contains("WriteOther"), "the refusal does not name the bad header: " + err)
       assert(!(dir + Path.basic("WriteMismatch.thy")).is_file,
@@ -255,7 +259,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("overwriting a theory that was never read is refused",
       covers = List("edit_theory#T11")) {
     with_fixture("WriteUnread", "lemma write_unread: \"True\" by simp") { (dir, thy) =>
-      expect_error(session.write_theory(ctx, thy,
+      expect_error(write(thy,
         theory_text("WriteUnread", "lemma write_unread: \"False\" by simp")),
         containing = "has not been read")
       assert(File.read(dir + Path.basic("WriteUnread.thy")).contains("True"),
@@ -265,22 +269,14 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   /* our writes versus external ones */
 
-  /* This is the half that regresses silently: a watcher that registers nothing
-     passes it perfectly, so it is paired with the external-write test below and
-     neither is evidence on its own. */
   spec_test("the server's own write produces no document edit",
       covers = List("edit_theory#T10")) {
     with_fixture("EditSelf", "lemma edit_self: \"True\" by simp") { (dir, thy) =>
       expect_ok(session.verify(ctx, thy))
       expect_ok(session.read_theory(ctx, thy))
-      expect_ok(session.edit_theory(ctx, thy, "by simp", "by auto"))
+      expect_ok(edit(thy, "by simp", "by auto"))
       expect_ok(session.verify(ctx, thy))
       val settled = version_id
-      /* Past the watcher's delay, the event for our own write has been handled. */
-      Thread.sleep(2000)
-      assertEquals(version_id, settled,
-        "the server's own file write came back as an external change")
-      /* and an explicit re-verify finds nothing to push either */
       expect_ok(session.verify(ctx, thy))
       assertEquals(version_id, settled,
         "re-verifying an unchanged theory pushed an edit")
@@ -298,10 +294,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       File.write(dir + Path.basic("EditExternal.thy"),
         theory_text("EditExternal", "lemma edit_external: \"1 = 1\" by simp"))
 
-      eventually("the watcher did not bring the external write into the document",
-          Time.seconds(30.0)) {
-        version_id != settled
-      }
+      assertEquals(version_id, settled, "an external write moved PIDE before reconciliation")
       assert(expect_ok(session.read_theory(ctx, thy)).contains("1 = 1"),
         "the document did not take the external write")
       assert(expect_ok(session.verify(ctx, thy))
@@ -309,40 +302,136 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     }
   }
 
-  /* what the watcher gives up to stay off the timer thread */
+  spec_test("stale edits and writes preserve external content",
+      covers = List("edit_theory#T14")) {
+    with_fixture("RevisionConflict", "lemma r: \"True\" by simp") { (dir, thy) =>
+      val original = revision(expect_ok(session.read_theory(ctx, thy)))
+      val external = theory_text("RevisionConflict", "lemma r: \"True\" by blast")
+      File.write(Path.explode(thy), external)
+      expect_error(session.edit_theory(ctx, thy, "True", "False", false, original),
+        containing = "Revision conflict")
+      assertEquals(File.read(Path.explode(thy)), external)
+      expect_error(session.write_theory(ctx, thy, external + "\n", original),
+        containing = "Revision conflict")
+      assertEquals(File.read(Path.explode(thy)), external)
+      expect_error(session.verify(ctx, thy, original), containing = "Revision conflict")
+      val current = revision(expect_ok(session.read_theory(ctx, thy)))
+      assert(current != original)
+      val checked = expect_ok(session.verify(ctx, thy, current))
+      assertEquals(revision(checked), current)
+      assert(checked.contains("verification_revision: "), checked)
+    }
+  }
 
-  /* The watcher syncs under the same lock every request takes, so that a tool's
-     edit cannot land between its read and the change it decides.  It takes that
-     lock with tryLock and skips when the document is busy -- blocking would stall
-     the timer this Delay shares with the rest of the JVM.  Skipping is only safe
-     because refresh re-reads the closure at the start of the next request, so
-     this pins both halves: nothing while held, picked up straight after. */
-  spec_test("a watcher event during a transaction is skipped, then picked up by the next request",
-      covers = List("edit_theory#T9")) {
-    with_fixture("SkipPath", "lemma skip_path: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
-      expect_ok(session.read_theory(ctx, thy))
-      val settled = version_id
+  spec_test("a successful edit returns the revision read and verified afterward",
+      covers = List("edit_theory#T14")) {
+    with_fixture("RevisionRoundtrip", "lemma r: \"True\" by simp") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      expect_error(session.edit_theory(ctx, thy, "simp", "blast"),
+        containing = "expected_revision is required")
+      expect_error(session.write_theory(ctx, thy, theory_text("RevisionRoundtrip", "")),
+        containing = "expected_revision is required")
+      val b = revision(expect_ok(session.edit_theory(ctx, thy, "simp", "blast", false, a)))
+      assert(a != b)
+      assertEquals(revision(expect_ok(session.read_theory(ctx, thy))), b)
+      assertEquals(revision(expect_ok(session.verify(ctx, thy, b))), b)
+      expect_error(session.edit_theory(ctx, thy, "blast", "simp", false, a),
+        containing = "Revision conflict")
+    }
+  }
 
-      val holding = Future.promise[Unit]
-      val release = Future.promise[Unit]
-      val holder = Future.fork {
-        session.models.transaction { _ => holding.fulfill(()); release.join }
+  spec_test("a file changed inside a transaction is refused before write-through",
+      covers = List("edit_theory#T14")) {
+    with_fixture("LateConflict", "lemma r: \"True\" by simp") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      val external = theory_text("LateConflict", "lemma r: \"True\" by blast")
+      session.models.transaction { txn =>
+        val node = node_of(thy)
+        txn.require_revision(node, a)
+        File.write(Path.explode(thy), external)
+        val ex = intercept[Throwable] { txn.set_text(node, external + "\n") }
+        assert(Exn.message(ex).contains("Revision conflict"))
+        assertEquals(txn.get(node).get.revision, a)
+        assertEquals(File.read(Path.explode(thy)), external)
       }
+    }
+  }
+
+  spec_test("concurrent writes with one expected revision admit only one writer",
+      covers = List("edit_theory#T14")) {
+    with_fixture("ConcurrentRevision", "lemma r: \"True\" by simp") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      val gate = Future.promise[Unit]
+      val calls = List("blast", "auto").map(method => Future.fork {
+        gate.join
+        session.edit_theory(ctx, thy, "simp", method, false, a)
+      })
+      gate.fulfill(())
+      val results = calls.map(_.join)
+      assertEquals(results.count(_.isInstanceOf[MCP_Session.Ok]), 1)
+      assertEquals(results.count(_.isInstanceOf[MCP_Session.Error]), 1)
+      val failure = results.collect { case MCP_Session.Error(text) => text }.head
+      assert(failure.contains("Revision conflict"), failure)
+    }
+  }
+
+  spec_test("verification identity changes when an import changes but target text does not",
+      covers = List("edit_theory#T15")) {
+    Isabelle_System.with_tmp_dir("revision-imports") { dir =>
+      val base = dir + Path.basic("RevisionBase.thy")
+      val top = dir + Path.basic("RevisionTop.thy")
+      File.write(base, theory_text("RevisionBase", "lemma base: \"True\" by simp"))
+      File.write(top, "theory RevisionTop imports RevisionBase begin\nend\n")
+      val thy = File.standard_path(top)
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      val before = expect_ok(session.verify(ctx, thy, a))
+      File.write(base, theory_text("RevisionBase", "lemma base: \"True\" by blast"))
+      val after = expect_ok(session.verify(ctx, thy, a))
+      assertEquals(revision(after), a)
+      def verification(text: String): String =
+        text.linesIterator.find(_.startsWith("verification_revision:")).get
+      assert(verification(before) != verification(after))
+    }
+  }
+
+  spec_test("replace_all batches nonoverlapping edits and refuses overlapping matches",
+      covers = List("edit_theory#T14")) {
+    with_fixture("BatchRevision", "lemma a: \"True\" by simp\nlemma b: \"True\" by simp\n(* aaa *)") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      assertEquals(revision(expect_ok(session.read_theory(ctx, thy, "2", "1"))), a)
+      expect_error(session.edit_theory(ctx, thy, "aa", "z", true, a),
+        containing = "overlapping")
+      assertEquals(held_revision(thy), a)
+      val changed = expect_ok(session.edit_theory(ctx, thy, "simp", "blast", true, a))
+      assert(changed.contains("2 places"), changed)
+      val text = File.read(Path.explode(thy))
+      assertEquals(MCP_Session.match_offsets(text, "blast").size, 2)
+      assert(!text.contains("simp"))
+      assertEquals(revision(expect_ok(session.verify(ctx, thy))), revision(changed))
+    }
+  }
+
+  spec_test("a disk edit during verification belongs to the next request",
+      covers = List("edit_theory#T15")) {
+    with_fixture("CapturedRevision",
+        "ML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>") { (_, thy) =>
+      val original = File.read(Path.explode(thy))
+      val expected = MCP_Document_Model.revision(original)
+      val checking = Future.fork(session.verify(ctx, thy, expected))
       try {
-        holding.join
-        File.write(dir + Path.basic("SkipPath.thy"),
-          theory_text("SkipPath", "lemma skip_path: \"1 = 1\" by simp"))
-        /* Past the watcher's delay, so the event has been handled -- by being
-           skipped, since the document is held. */
-        Thread.sleep(watcher_delay.scale(4).ms max 2000L)
-        assertEquals(version_id, settled,
-          "the watcher changed the document while a transaction held it")
+        eventually("verification never started its captured document", Time.seconds(20)) {
+          val state = session.session.get_state()
+          state.stable_tip_version.exists(v =>
+            Document_Status.Node_Status.make(Date.now(), state, v, node_of(thy)).running > 0)
+        }
+        val external = theory_text("CapturedRevision", "lemma changed: \"False\" by simp")
+        File.write(Path.explode(thy), external)
+        val result = expect_ok(checking.join)
+        assertEquals(revision(result), expected)
+        assertEquals(File.read(Path.explode(thy)), external)
+        expect_error(session.verify(ctx, thy, expected), containing = "Revision conflict")
       }
-      finally { release.fulfill(()); holder.join }
-
-      assert(expect_ok(session.read_theory(ctx, thy)).contains("1 = 1"),
-        "the skipped change was never picked up by the next request")
+      finally { checking.join }
     }
   }
 
@@ -363,7 +452,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       assert(before.length > 12, "fixture produced too few commands: " + before.length)
 
       /* the last lemma in the file */
-      expect_ok(session.edit_theory(ctx, thy,
+      expect_ok(edit(thy,
         "lemma incr_12: \"(12::nat) = 12\" by simp",
         "lemma incr_12: \"(12::nat) = 12\" by auto"))
       expect_ok(session.verify(ctx, thy))

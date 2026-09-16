@@ -71,17 +71,31 @@ owner removes that failure instead of guarding against it. Headless.Session also
 cannot be subclassed, so its PIDE delays cannot be retuned for an editing loop.
 
 The document model holds theory text in memory for a theory and ancestors, and
-pushes changes as text edits so PIDE re-checks only the commands that changed.
+pushes changes as text edits so PIDE can reuse unaffected evaluations.
 Writes sync to the file. The document perspective is constant, required and full
 range, because the server has no viewport and a perspective change is itself an
 edit that causes prover work.
 
-A file watcher brings external writes back in; the case that matters is a user tool
-rewriting a theory, since a user tool cannot change the prover's copy and has only
-the file. The watcher reports no writer identity, so our own writes are told apart
-from external ones by comparing file content against the held text: equal content
-yields no edit. A deleted file is ignored, because saving by rename produces a
-delete followed at once by a create. The watcher is inert on Windows.
+Files are reconciled at document request boundaries; there is no file watcher.
+One document lock is held through reconciliation, edits and bounded verification.
+PIDE processing and cancellation do not take that lock. Physical-file writers
+remain outside it: the server detects conflicts, while ordering belongs to the
+agent harness, which may disallow general Read/Write/Edit and other file writers
+on theory files.
+
+read_theory, edit_theory and write_theory return a revision identifying the full
+normalized text (SHA-256). edit_theory requires expected_revision; write_theory
+requires it for existing models and omits it for new files. Reconcile before
+checking the expectation, then compare the file again immediately before writing.
+Detected conflicts refuse without overwriting external content. The remaining
+compare/write race is explicitly accepted; this is not filesystem exclusion.
+
+verify optionally accepts expected_revision and refuses a mismatch. Results name
+the captured text revision and a verification_revision composed of a prover-session
+identifier and PIDE version id. Imports and diagnostics come from that version.
+An unchanged text revision does not imply unchanged dependencies or verification.
+Heap-image verification does not verify source revisions and rejects an expectation.
+Identifiers do not provide historical checkout or a guarantee about disk at return.
 
 The private root wrapper is an ordinary model. Its lifetime requirement and selector
 contract are unchanged.

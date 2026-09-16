@@ -8,14 +8,10 @@ against the same text and applied in either order do not commute: the second
 lands on text the first has moved.  Correctness therefore requires that every
 edit be computed against the text that results from all the edits before it.
 
-That holds here because the edits to a theory are totally ordered and the order
-is fixed at the point the edit is computed, not at the point it is applied.
-Requests that mutate a document are serialized against each other by a fair lock
-(MCP_Session.serialized_theory_mutation), so they do not interleave; and
-computing an edit and handing it to PIDE happen under one lock
-(MCP_Document_Models.flush), so the order edits are pushed in is the order they
-were computed in.  The file watcher is the one writer outside the request path,
-and it reaches the document through that same lock.
+One document-operation lock orders reconciliation, edits, and synchronous waits.
+PIDE's manager and result callbacks do not acquire that lock. Physical-file tools
+remain independent writers; the server detects revision conflicts but cannot
+exclude a write after its final comparison. The agent harness owns that ordering.
 
 It also requires exactly one owner per theory, which is why Headless does not
 drive the document (plans/edit_theory INV1): it keeps a private copy of the text

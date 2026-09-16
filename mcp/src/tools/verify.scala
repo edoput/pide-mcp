@@ -10,6 +10,9 @@ object Verify {
     MCP_Server.Builtin_Tool(
       name = "verify",
       description =
+        "Returns a text revision. Pass expected_revision from read_theory or a previous write; " +
+        "a mismatch is a conflict, not an implicit overwrite. " +
+        "It is optional when checking the current disk contents. Verification also returns a session-scoped PIDE verification_revision. \n\n" +
         "Check a theory in the prover and report diagnostics about its " +
         "proofs.\n\n" +
         "- `file_path` must be an absolute path to a .thy file, or a " +
@@ -20,9 +23,10 @@ object Verify {
       input_schema =
         JSON.Object(
           "type" -> "object",
-          "properties" -> JSON.Object("file_path" -> JSON.Object("type" -> "string")),
+          "properties" -> JSON.Object("expected_revision" -> JSON.Object("type" -> "string"),
+              "file_path" -> JSON.Object("type" -> "string")),
           "required" -> List("file_path")),
       annotations = MCP_Server.idempotent_mutating_annotations,
       handler_fn = (backend, ctx, args) =>
-        backend.verify(ctx, MCP_Server.pass_arg(args, "file_path")))
+        backend.verify(ctx, MCP_Server.pass_arg(args, "file_path"), MCP_Server.pass_arg(args, "expected_revision")))
 }

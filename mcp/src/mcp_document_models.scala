@@ -22,7 +22,6 @@ package isabelle.mcp
 
 import isabelle._
 
-import java.io.{File => JFile}
 
 
 object MCP_Document_Models {
@@ -70,6 +69,9 @@ object MCP_Document_Models {
     def cancel: Await_State =
       if (result.isDefined) this else copy(result = Some(Exn.Exn(Exn.Interrupt())))
 
+    def fail(message: String): Await_State =
+      if (result.isDefined) this else copy(result = Some(Exn.Exn(ERROR(message))))
+
     def join: Option[(Exn.Result[Await_Result], Await_State)] =
       result.map((_, this))
 
@@ -82,8 +84,16 @@ object MCP_Document_Models {
       if (result.isDefined) this
       else {
         val now = Date.now()
+        // Resolve imports from this PIDE version, never from files that may have
+        // changed since submission. The result and its closure name one version.
+        def closure(todo: List[Document.Node.Name], seen: Set[Document.Node.Name])
+            : Set[Document.Node.Name] = todo match {
+          case Nil => seen
+          case name :: rest if seen(name) || resources.loaded_theory(name) => closure(rest, seen)
+          case name :: rest => closure(version.nodes(name).header.imports ::: rest, seen + name)
+        }
         val statuses =
-          for (name <- targets if !resources.loaded_theory(name))
+          for (name <- closure(targets, Set.empty).toList.sortBy(_.node))
             yield name -> Document_Status.Node_Status.make(now, state, version, name)
         val stopped = beyond_limit || watchdog
         val settled =
@@ -105,35 +115,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* transactions */
 
-  /* One lock over the document, held across whatever a caller needs to do as a
-     unit.  It replaces two earlier mechanisms and subsumes both.
-
-     It replaces per-call atomicity as the guarantee.  `Synchronized` still backs
-     each map update, but per-call atomicity is not what callers needed: an edit
-     is located against a text and then applied at that offset, and `edit_at` does
-     not verify what it deletes, so the two halves have to share a hold.
-
-     It also replaces the separate push lock that used to order flushes.  Every
-     path that pushes now runs inside a transaction, so the order edits are
-     computed in is already the order they are pushed in, and `update` is still
-     called outside `state.change_result` rather than under it. */
+  /* One user, potentially concurrent tool calls. A document operation holds
+     this lock through reconciliation, submission and any prover wait. PIDE's
+     manager and result callbacks never take it. External filesystem tools do
+     not take it either: conflict detection is best effort, not exclusion. */
   private val lock = new java.util.concurrent.locks.ReentrantLock(true)
 
-  /** The only way to touch a model.
-    *
-    * A handle exists exactly while its transaction holds the lock, so a read, the
-    * decision taken from it and the act that follows are one hold.  That is the
-    * point: every one of these used to sit on the registry, where a caller could
-    * read, decide and act across three separate holds with the file watcher free
-    * to move the model in between.  Splitting them is now not expressible --
-    * outside a transaction there is no handle to split with.
-    *
-    * The members it forwards to are `private` to the registry rather than
-    * `private[mcp]`, which would have left them reachable from MCP_Session and
-    * enforced nothing.  Being an inner class is what lets this reach them.
-    *
-    * Nothing here may block on the prover; see `await`.
-    */
+  /** Model access belongs to a transaction. Do not retain this handle outside
+    * its callback; it is an API convention, not a type-level lifetime proof. */
   final class Txn private[MCP_Document_Models] () {
     def get(name: Document.Node.Name): Option[MCP_Document_Model] =
       MCP_Document_Models.this.get(name)
@@ -143,9 +132,17 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       MCP_Document_Models.this.register(name, progress)
     def refresh(name: Document.Node.Name): Unit =
       MCP_Document_Models.this.refresh(name)
-    def edit(name: Document.Node.Name, offset: Text.Offset, old_string: String,
+    def edit(name: Document.Node.Name, offsets: List[Text.Offset], old_string: String,
         new_string: String): Unit =
-      MCP_Document_Models.this.edit(name, offset, old_string, new_string)
+      MCP_Document_Models.this.edit(name, offsets, old_string, new_string)
+    def require_revision(name: Document.Node.Name, expected: String): Unit = {
+      val text = read_file(name)
+      if (change_model(name)(_.set_text(text))) flush()
+      val current = get(name).getOrElse(error("Theory is not modelled"))
+      if (expected.isEmpty) error("expected_revision is required; read_theory first")
+      if (expected != current.revision)
+        error("Revision conflict: expected " + expected + ", current " + current.revision)
+    }
     def set_text(name: Document.Node.Name, text: String): Unit =
       MCP_Document_Models.this.set_text(name, text)
     def remove(name: Document.Node.Name): Boolean =
@@ -160,26 +157,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     try body(txn) finally lock.unlock()
   }
 
-  /** Run `body` only if the document is free, and say whether it ran.
-    *
-    * For the file watcher, which runs as a Delay on Isabelle's one process-wide
-    * timer: blocking there would stall every other Delay in the JVM.  Skipping
-    * costs nothing, because `refresh` re-reads the closure at the start of every
-    * verify and read_theory, so a skipped change is picked up by the next
-    * request. */
-  def try_transaction[A](body: Txn => A): Option[A] =
-    if (!lock.tryLock()) None
-    else { try Some(body(txn)) finally lock.unlock() }
-
-  /** A snapshot that accounts for edits not yet pushed, so is_outdated is
-    * meaningful.  PIDE wants the whole model collection, not one model.
-    *
-    * Outside the transaction deliberately: MCP_Root_Document.selector consults it
-    * on essentially every ML call, and putting it behind the lock would queue
-    * those behind a read_theory's dependency parsing.  It is a pure read whose
-    * result is used read-only, so it needs no transaction.  It does take the
-    * session state and the pending edits at two instants; pending edits are empty
-    * between requests, so that window is real but inert. */
+  /** Read-only PIDE snapshot. It may be outdated during an operation; callers
+    * must use PIDE's snapshot/version semantics rather than infer completion. */
   def snapshot(name: Document.Node.Name): Document.Snapshot =
     pide_session.snapshot(name, Document.Pending_Edits.make(state.value.values))
 
@@ -200,7 +179,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /** Write a model's text out.  This is the exact inverse of `read_file`: a model
     * holds normalized text and nothing else, so reading back what we wrote yields
-    * the text we hold and the watcher sees no change (plans/edit_theory INV4). */
+    * the text we hold and reconciliation sees no change (plans/edit_theory INV4). */
   private def write_file(name: Document.Node.Name, text: String): Unit =
     File.write(name.path, text)
 
@@ -234,9 +213,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       }
     }
 
-  /** Change a model and mirror the result to its file, as one step, so the two
-    * cannot be written from different texts.  Holding the model and the file to
-    * the same value is what lets the watcher recognise the write as ours. */
+  /** Compare the file with the adopted text before writing the computed change.
+    * This excludes other server operations, not independent filesystem writers. */
   private def change_and_write(
     name: Document.Node.Name
   )(f: MCP_Document_Model => Option[MCP_Document_Model]): Boolean =
@@ -244,6 +222,11 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       models.get(name).flatMap(f) match {
         case None => (false, models)
         case Some(model1) =>
+          /* A physical writer may have changed the file since reconciliation.
+             Compare immediately before writing. There is still a race after
+             this comparison: the agent harness owns exclusion of external writes. */
+          if (read_file(name) != models(name).text)
+            error("Revision conflict: file changed before write; read_theory again")
           write_file(name, model1.text)
           (true, models + (name -> model1))
       }
@@ -262,37 +245,24 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     val closure =
       resources.dependencies(List(name -> Position.none), progress = progress)
         .check_errors.theories.filterNot(resources.loaded_theory)
-    val fresh =
-      state.change_result { models =>
-        val fresh = closure.filterNot(models.isDefinedAt)
-        val loaded =
-          for (node <- fresh)
-            yield node -> MCP_Document_Model.init(pide_session, node, read_file(node))
-        (fresh, models ++ loaded)
-      }
-    fresh.foreach(watch)
+    state.change { models =>
+      val fresh = closure.filterNot(models.isDefinedAt)
+      val loaded =
+        for (node <- fresh)
+          yield node -> MCP_Document_Model.init(pide_session, node, read_file(node))
+      models ++ loaded
+    }
     flush()
   }
 
-  /** Re-read every modelled theory in `name`'s closure and push what differs.
-    *
-    * The watcher brings external writes in, but only after its delay and only
-    * when the document is free, so a program that writes a file and immediately
-    * asks for a verdict could be answered from the text as it was before the
-    * write.  Reading here closes that window and keeps verify's question -- is
-    * this theory, as it now stands on disk, verified? -- answerable exactly.
-    *
-    * It costs one file read per theory and no prover work: a file equal to what we
-    * hold yields no edit, which is the same comparison the watcher makes
-    * (plans/edit_theory INV4).  What made the old path expensive was replacing the
-    * text wholesale, not reading it.
-    */
+  /** Reconcile the source closure at request entry. No background writer moves
+    * the document while a synchronous verification is collecting its result. */
   private def refresh(name: Document.Node.Name): Unit = {
     val closure =
       resources.dependencies(List(name -> Position.none))
         .check_errors.theories.filter(is_modelled)
     val pushed =
-      for (node <- closure; text <- read_file_opt(node))
+      for (node <- closure; text = read_file(node))
         yield change_model(node)(_.set_text(text))
     if (pushed.contains(true)) flush()
   }
@@ -325,9 +295,10 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   /** Apply an already-located replacement and push it.  The offset was located
     * against a model read in this same transaction, which is what makes applying
     * it by position safe. */
-  private def edit(name: Document.Node.Name, offset: Text.Offset,
+  private def edit(name: Document.Node.Name, offsets: List[Text.Offset],
       old_string: String, new_string: String): Unit = {
-    change_and_write(name)(model => Some(model.edit_at(offset, old_string, new_string)))
+    change_and_write(name)(model =>
+      Some(offsets.reverse.foldLeft(model)((m, offset) => m.edit_at(offset, old_string, new_string))))
     flush()
   }
 
@@ -357,16 +328,19 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   ): MCP_Document_Models.Await_Result = {
     val delay = check_delay
     val limit = ctx.check_limit(delay)
-    val targets =
-      resources.dependencies(List(name -> Position.none)).check_errors.theories
-
     val await_state =
-      Synchronized(MCP_Document_Models.Await_State(targets, watchdog_timeout))
+      Synchronized(MCP_Document_Models.Await_State(List(name), watchdog_timeout))
 
     def check_state(beyond_limit: Boolean = false): Unit = {
       val doc_state = pide_session.get_state()
-      for (version <- doc_state.stable_tip_version) {
-        await_state.change(_.check(resources, doc_state, version, beyond_limit))
+      doc_state.stable_tip_version match {
+        case Some(version) =>
+          await_state.change(_.check(resources, doc_state, version, beyond_limit))
+        case None =>
+          await_state.change(st =>
+            if (beyond_limit || st.watchdog)
+              st.fail("Checking incomplete: no assigned document version before the wait expired")
+            else st)
       }
     }
 
@@ -405,67 +379,4 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   }
 
 
-  /* the file watcher */
-
-  /* On each event from the file watcher we compare the contents: the bytes on
-     disk against the bytes in memory.  Equal means the write was ours and there
-     is nothing to do; different means someone else wrote it, and the difference
-     is pushed as an edit (plans/edit_theory INV4).
-
-     The comparison is the only thing available.  An event carries no writer and
-     no kind -- create, modify and delete all arrive alike. */
-  private val file_watcher: File_Watcher =
-    File_Watcher(sync_files, pide_session.session_options.seconds("editor_load_delay"))
-
-  private def watch(name: Document.Node.Name): Unit =
-    file_watcher.register_parent(name.path.absolute_file)
-
-  /* Nothing may leave this method.
-
-     It is invoked as a Delay, which Isabelle runs as a task on one java.util.Timer
-     shared by the whole process, and that Timer kills its own thread when a task
-     throws.  Delay.run does not stop it: it catches to log and then rethrows.  So
-     an exception here would take down every delay in the process along with ours
-     -- PIDE's output flushing, consolidation and pruning, and the poll in `await`
-     -- leaving a server that never finishes another request and never says why.
-     Reading a file is not the only thing here that can fail: pushing reaches
-     `update`, which reports a session on its way out by raising.
-
-     We are a guest on that thread, so even an interrupt is contained rather than
-     passed on.  Losing one watcher event costs a re-read on the next request;
-     losing the timer costs the process. */
-  private def sync_files(changed: Set[JFile]): Unit =
-    try {
-      /* Under the same lock every request takes, so a tool's edit cannot land
-         between this read and the change it decides -- which would revert the
-         edit in the document while the file kept it.  Skipped when the document
-         is busy: the next request's refresh re-reads anyway, and blocking here
-         would stall the timer this Delay shares with the rest of the JVM. */
-      try_transaction { _ =>
-        val touched =
-          for {
-            (name, _) <- state.value.toList
-            if changed(name.path.absolute_file)
-            text <- read_file_opt(name)
-          } yield name -> text
-        val pushed = touched.map({ case (name, text) => change_model(name)(_.set_text(text)) })
-        if (pushed.contains(true)) flush()
-      }
-      ()
-    }
-    catch {
-      case exn: Throwable =>
-        Output.warning("MCP document watcher failed to sync: " + Exn.message(exn))
-    }
-
-  /* A delete arrives as an ordinary event and the read fails.  Do nothing: saving
-     by rename produces a delete followed at once by a create, so reacting would
-     tear down the theory and everything importing it for a file that exists again
-     milliseconds later.  The model keeps its last text and the next explicit read
-     reports the file as gone. */
-  private def read_file_opt(name: Document.Node.Name): Option[String] =
-    try Some(read_file(name))
-    catch { case ERROR(_) => None }
-
-  def shutdown(): Unit = file_watcher.shutdown()
 }

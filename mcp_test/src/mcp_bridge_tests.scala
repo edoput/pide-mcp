@@ -120,7 +120,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       other.release()
     }
     finally {
-      try { models.shutdown(); root.release(); other.release() }
+      try { root.release(); other.release() }
       finally {
         try session.stop()
         finally { root.dispose(); other.dispose() }
@@ -156,7 +156,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
         assert(root.selector().isRight, "repaired root did not regain a live selector")
       }
       finally {
-        try { models.shutdown(); root.release() }
+        try { root.release() }
         finally {
           try session.stop()
           finally root.dispose()
@@ -197,7 +197,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
         assert(!models.transaction(_.is_modelled(node)), "release left the root in the document")
       }
       finally {
-        try { models.shutdown(); root.release() } finally session.stop()
+        try { root.release() } finally session.stop()
       }
     }
   }

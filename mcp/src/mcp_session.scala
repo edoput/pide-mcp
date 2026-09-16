@@ -17,7 +17,6 @@ import isabelle.mcp.control.ScheduledDeadlineScheduler
 
 import scala.util.control.NonFatal
 import scala.concurrent.duration.FiniteDuration
-import java.util.concurrent.locks.ReentrantLock
 import java.io.{File => JFile}
 import java.util.Locale
 
@@ -55,12 +54,12 @@ trait MCP_Backend {
   def read_theory(ctx: Tool_Context, file_path: String, offset: String = "",
     limit: String = ""): MCP_Session.Result
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
-    new_string: String, replace_all: Boolean = false): MCP_Session.Result
+    new_string: String, replace_all: Boolean = false, expected_revision: String = ""): MCP_Session.Result
   def write_theory(ctx: Tool_Context, file_path: String,
-    content: String): MCP_Session.Result
+    content: String, expected_revision: String = ""): MCP_Session.Result
   /* One question -- is this theory, as it now stands on disk, verified? --
      so one tool. load_theory was a second name for this same body. */
-  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String = ""): MCP_Session.Result
   def list_sessions_info(): MCP_Session.Result
   def list_theories_info(session: String): MCP_Session.Result
   /* grep: substring match over theory source text. */
@@ -168,7 +167,7 @@ object MCP_Session {
       * Refresh and registration are both idempotent, so the calls after a verify
       * only wait, and a verify that touched nothing the root imports finds it
       * settled already and returns at once. */
-    def load(progress: Progress): Unit = synchronized {
+    def load(progress: Progress): Unit = models.transaction { _ =>
       if (released) error("MCP root ownership has been released")
       available = false
       val resources = session.resources
@@ -176,8 +175,7 @@ object MCP_Session {
         error("The MCP root must be a live theory document, not an image theory: " +
           quote(node.theory))
       models.transaction { txn => txn.refresh(node); txn.register(node, progress = progress) }
-      /* Outside the transaction: the wait blocks on the prover, and holding the
-         document across it would queue every other request behind this one. */
+      // The document is fixed while PIDE processes the submitted edits.
       val result = models.await(node, Tool_Context.detached, progress)
       val ok =
         result.nodes.forall({ case (_, status) => status.ok && status.consolidated })
@@ -193,7 +191,7 @@ object MCP_Session {
     def owns(candidate: Document.Node.Name): Boolean =
       session.resources.dependencies(List(node -> Position.none)).check_errors.theories.contains(candidate)
 
-    def release(): Unit = synchronized {
+    def release(): Unit = models.transaction { _ =>
       if (!released) {
         available = false
         models.transaction(_.remove(node))
@@ -215,13 +213,11 @@ object MCP_Session {
     }
   }
 
-  /** The watcher is shut down with the root's release, before the prover stops:
-    * an event arriving after that point would push an edit into a session that is
-    * on its way out. */
+  /** Release the document root before stopping the prover. */
   private[mcp] def stopRootSession(session: MCP_Pide_Session, models: MCP_Document_Models,
       root: Option[MCP_Root_Document], reportStopped: () => Unit): Unit =
     stopOwnedRoot(
-      () => { models.shutdown(); root.foreach(_.release()) },
+      () => { root.foreach(_.release()) },
       () => { session.stop(); () },
       reportStopped, () => root.foreach(_.dispose()))
 
@@ -626,20 +622,19 @@ class MCP_Session private(
     direct_state.change_result(state =>
       (state.operations.values.toList, state.copy(closing = true)))
 
-  private val theory_mutation_lock = new ReentrantLock(true)
   private val theory_mutation_probe = Synchronized[() => Unit](() => ())
 
   private[mcp] def set_theory_mutation_probe(probe: () => Unit): Unit =
     theory_mutation_probe.change(_ => probe)
 
-  private def serialized_theory_mutation[A](body: => A): A = {
-    theory_mutation_lock.lockInterruptibly()
-    try {
-      theory_mutation_probe.value()
-      body
-    }
-    finally theory_mutation_lock.unlock()
-  }
+  private def serialized_theory_mutation[A](body: => A): A =
+    models.transaction { _ => theory_mutation_probe.value(); body }
+
+  private val verification_session = java.util.UUID.randomUUID().toString
+
+  private def revision_line(text: String): String =
+    "revision: " + MCP_Document_Model.revision(text) + "\n"
+
   /* Derived maps must also be lazy: eager construction would force full-library
      dependency discovery during startup. Each map is retained after success. */
   private lazy val sessions_map: Map[String, (String, String, List[String])] = {
@@ -882,15 +877,20 @@ class MCP_Session private(
      raises exactly that. A tool has to answer its caller, so the interrupt is
      captured here and rendered as a cancellation. */
   private def verify_result(
-    ctx: Tool_Context, address: String, node: Document.Node.Name): MCP_Session.Result = {
+    ctx: Tool_Context, address: String, node: Document.Node.Name,
+      expected_revision: String): MCP_Session.Result = {
     val result =
       try {
         Exn.capture {
           /* Refresh before registering, not after: registration reads a theory
              it does not yet model straight from disk, so refreshing first leaves
              each file read once. */
-          models.transaction { txn => txn.refresh(node); txn.register(node, ctx.progress) }
-          /* Outside the transaction: the wait blocks on the prover. */
+          models.transaction { txn =>
+            txn.refresh(node)
+            txn.register(node, ctx.progress)
+            if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
+          }
+          // The enclosing document transaction remains held during the wait.
           models.await(node, ctx, ctx.progress)
         }
       }
@@ -908,7 +908,10 @@ class MCP_Session private(
             if (msgs.isEmpty) header else header + "\n" + msgs.map("  " + _).mkString("\n")
           }
         val verified = awaited.nodes.forall({ case (_, status) => node_verified(status) })
-        val text = lines.mkString("\n")
+        val checked = awaited.snapshot(node).node.source
+        val text = revision_line(checked) +
+          "verification_revision: " + verification_session + ":" + awaited.version.id + "\n" +
+          lines.mkString("\n")
         Exn.capture(rootDocument.load(new Progress)) match {
           case Exn.Res(_) => if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
           case Exn.Exn(exn) =>
@@ -977,8 +980,8 @@ class MCP_Session private(
           /* No document copy to read: the prover has this theory from the heap
              and holds no text for it. Its source is on disk, so read that and
              say which it was. */
-          MCP_Session.Ok(MCP_Session.window_lines(
-            MCP_Document_Model.normalize(File.read(theory_file(file_path))), offset, limit))
+          val text = MCP_Document_Model.normalize(File.read(theory_file(file_path)))
+          MCP_Session.Ok(revision_line(text) + MCP_Session.window_lines(text, offset, limit))
         }
         else {
           models.transaction { txn =>
@@ -986,7 +989,7 @@ class MCP_Session private(
             txn.register(node, ctx.progress)
             txn.get(node) match {
               case Some(model) =>
-                MCP_Session.Ok(MCP_Session.window_lines(model.text, offset, limit))
+                MCP_Session.Ok(revision_line(model.text) + MCP_Session.window_lines(model.text, offset, limit))
               case None =>
                 MCP_Session.Error("Cannot read " + quote(file_path) + ": it resolved to " +
                   quote(node.theory) + ", which the document does not hold")
@@ -1009,7 +1012,7 @@ class MCP_Session private(
     * working while the agent is still editing, and the verify that follows often
     * collects a result that is already finished. */
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
-      new_string: String, replace_all: Boolean): MCP_Session.Result =
+      new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
     serialized_theory_mutation {
       if (old_string.isEmpty) {
         MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string is empty")
@@ -1024,6 +1027,7 @@ class MCP_Session private(
                and edit_at applies it by position without checking what it
                deletes. */
             models.transaction { txn =>
+              if (txn.is_modelled(node)) txn.require_revision(node, expected_revision)
               txn.get(node) match {
                 case None =>
                   MCP_Session.Error("Cannot edit " + quote(file_path) +
@@ -1047,14 +1051,18 @@ class MCP_Session private(
                     case offsets =>
                       /* Right to left: an earlier replacement would move every
                          offset after it. */
-                      for (offset <- offsets.reverse) txn.edit(node, offset, target, new_string)
+                      if (offsets.sliding(2).exists(pair =>
+                          pair.length == 2 && pair(1) < pair(0) + target.length))
+                        error("Cannot replace overlapping matches")
+                      txn.edit(node, offsets, target, new_string)
                       val where =
                         if (offsets.length == 1) {
                           " at line " +
                             (Library.count_newlines(model.text.substring(0, offsets.head)) + 1)
                         }
                         else " in " + offsets.length + " places"
-                      MCP_Session.Ok("Edited " + quote(node.theory) + where + ".")
+                      MCP_Session.Ok(revision_line(txn.get(node).get.text) +
+                        "Edited " + quote(node.theory) + where + ".")
                   }
               }
             }
@@ -1071,7 +1079,7 @@ class MCP_Session private(
     * Overwriting a theory that was never read fails: the server cannot tell an
     * intended replacement from an agent that did not know the file was there. */
   def write_theory(ctx: Tool_Context, file_path: String,
-      content: String): MCP_Session.Result =
+      content: String, expected_revision: String): MCP_Session.Result =
     serialized_theory_mutation {
       capture_theory("write", file_path) {
         val node = theory_node(file_path)
@@ -1083,8 +1091,9 @@ class MCP_Session private(
                node, and that must not change underneath the answer. */
             models.transaction { txn =>
               if (txn.is_modelled(node)) {
+                txn.require_revision(node, expected_revision)
                 txn.set_text(node, content)
-                MCP_Session.Ok("Wrote " + quote(node.theory) + ".")
+                MCP_Session.Ok(revision_line(txn.get(node).get.text) + "Wrote " + quote(node.theory) + ".")
               }
               else if (node.path.is_file) {
                 MCP_Session.Error("Cannot write " + quote(file_path) + ": the file exists" +
@@ -1092,11 +1101,16 @@ class MCP_Session private(
                   " decision rather than an accident.")
               }
               else {
+                if (expected_revision.nonEmpty)
+                  error("Revision conflict: theory no longer exists")
                 Isabelle_System.make_directory(node.path.dir)
-                File.write(node.path, MCP_Document_Model.normalize(content))
+                // CREATE_NEW refuses a file created since the existence check.
+                java.nio.file.Files.writeString(node.path.file.toPath,
+                  MCP_Document_Model.normalize(content),
+                  java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
                 try {
                   txn.register(node, ctx.progress)
-                  MCP_Session.Ok("Created " + quote(node.theory) + ".")
+                  MCP_Session.Ok(revision_line(txn.get(node).get.text) + "Created " + quote(node.theory) + ".")
                 }
                 catch {
                   case exn: Throwable =>
@@ -1105,7 +1119,10 @@ class MCP_Session private(
                        theory is refused only at this point. A tool that answers
                        "cannot write" must not have written, so the file goes away
                        with the refusal. */
-                    node.path.file.delete()
+                    // Best-effort rollback must not knowingly delete an external edit.
+                    if (node.path.is_file &&
+                        MCP_Document_Model.normalize(File.read(node.path)) ==
+                          MCP_Document_Model.normalize(content)) node.path.file.delete()
                     throw exn
                 }
               }
@@ -1119,20 +1136,22 @@ class MCP_Session private(
      The document model does the work: the theory and every source theory it
      imports become models, anything that changed on disk is pushed as an edit,
      and the wait returns once each node has consolidated or stopped running.
-     Only the commands an edit touched are re-executed, so a small change costs
-     a small re-check (plans/edit_theory INV2). */
-  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result =
+     PIDE reuses evaluations where their command and dependency state permit.
+     The result identifies the captured text and document version, not live disk. */
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
     serialized_theory_mutation {
       capture_theory("verify", file_path) {
         val node = theory_node(file_path)
         if (is_image_node(node)) {
           /* Nothing to check: the prover has it from the heap already. Say so,
              rather than reporting an empty node set as a clean result. */
+          if (expected_revision.nonEmpty)
+            error("Cannot verify a source revision of a heap image")
           MCP_Session.Ok(node.theory + ": image\n" +
             "  this theory is part of a heap image; it was checked when the image" +
             " was built and is not part of the document")
         }
-        else verify_result(ctx, file_path, node)
+        else verify_result(ctx, file_path, node, expected_revision)
       }
     }
 

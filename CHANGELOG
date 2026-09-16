@@ -1,3 +1,10 @@
+2026-09-16: Document revision conflicts
+- Return normalized text revisions from reads and mutations; require expectations
+  for edits and overwrites. Verify reports captured text and PIDE document identity.
+- Reconcile at request boundaries under one document-operation lock. Remove the
+  watcher; compare disk before writing and document the remaining external race.
+- Batch replace_all and bound waits even before PIDE assigns a document version.
+
 2026-09-15 — theories are addressed by path
 ===========================================
 

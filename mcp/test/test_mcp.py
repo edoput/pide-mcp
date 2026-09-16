@@ -193,19 +193,23 @@ declare [[mcp_tools del: doc_list]]
             verdict("read_theory returns numbered prover text",
                     not is_err(reply) and "1\ttheory" in text_of(reply)
                     and "before" in text_of(reply), reply)
+            revision = next(line.removeprefix("revision: ") for line in text_of(reply).splitlines()
+                            if line.startswith("revision: "))
             verdict("edit_theory refuses an old_string that is not there",
                     is_err(call(client, "edit_theory", file_path=str(edit_path),
-                                old_string="no such text", new_string="x")))
+                                old_string="no such text", new_string="x", expected_revision=revision)))
             reply = call(client, "edit_theory", file_path=str(edit_path),
-                         old_string='writeln "before"', new_string='writeln "after"')
+                         old_string='writeln "before"', new_string='writeln "after"', expected_revision=revision)
             verdict("edit_theory applies a unique match", not is_err(reply), reply)
             reply = call(client, "verify", file_path=str(edit_path))
             verdict("the edited theory re-checks and reports the new output",
                     not is_err(reply) and "after" in text_of(reply), reply)
+            revision = next(line.removeprefix("revision: ") for line in text_of(reply).splitlines()
+                            if line.startswith("revision: "))
             verdict("the edit reached the file too",
                     "after" in (path / f"{edit}.thy").read_text(encoding="utf-8"))
             reply = call(client, "edit_theory", file_path=str(edit_path),
-                         old_string='writeln "after"', new_string='error "edited-error"')
+                         old_string='writeln "after"', new_string='error "edited-error"', expected_revision=revision)
             verdict("edit_theory applies a breaking change", not is_err(reply), reply)
             reply = call(client, "verify", file_path=str(edit_path))
             verdict("verify reports the error the edit introduced",

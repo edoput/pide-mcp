@@ -510,6 +510,9 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
         oversizedDecoderCalled = true; Right(XML.Decode.string(payload))
       }
     }, NeverCancelled))
+    // Correlate the oversized reply with the first call deterministically:
+    // launching two futures does not establish their transport send order.
+    transport.awaitSent(1)
     val second = Future.fork(control.call(TextOperation("op", "second"), NeverCancelled))
     transport.awaitSent(2)
     val firstId = requestProperty(transport.sent(0), "id")

@@ -14,6 +14,13 @@ import isabelle._
 
 class MCP_Document_Model_Tests extends MCP_Suite {
 
+  spec_test("text revisions normalize symbols and line endings but distinguish changes",
+      covers = List("edit_theory#T14")) {
+    assertEquals(MCP_Document_Model.revision("∀x\r\n"),
+      MCP_Document_Model.revision("\\<forall>x\n"))
+    assert(MCP_Document_Model.revision("A") != MCP_Document_Model.revision("B"))
+  }
+
   /* one form */
 
   private val glyphs = "theory T imports Main begin\nlemma ∀x. P x\nend\n"

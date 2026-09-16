@@ -423,11 +423,31 @@ class MCP_Tools_Tests extends MCP_Suite {
     assertEquals(required_args(tool_row("read_theory")), List("file_path"))
     assertEquals(required_args(tool_row("write_theory")), List("file_path", "content"))
     assertEquals(required_args(tool_row("edit_theory")),
-      List("file_path", "old_string", "new_string"))
+      List("file_path", "old_string", "new_string", "expected_revision"))
     assertEquals(required_args(tool_row("unload_theory")), List("file_path"))
     for (name <- List("read_theory", "write_theory", "edit_theory", "verify", "unload_theory")) {
       assert(!required_args(tool_row(name)).contains("name"),
         name + " still declares a `name` argument")
+    }
+  }
+
+  spec_test("theory handlers forward expected_revision unchanged",
+      covers = List("edit_theory#T14")) {
+    val backend = new Fake_Backend {
+      override def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
+          new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
+        MCP_Session.Ok(expected_revision)
+      override def write_theory(ctx: Tool_Context, file_path: String,
+          content: String, expected_revision: String): MCP_Session.Result =
+        MCP_Session.Ok(expected_revision)
+      override def verify(ctx: Tool_Context, file_path: String,
+          expected_revision: String): MCP_Session.Result = MCP_Session.Ok(expected_revision)
+    }
+    for (tool <- List("edit_theory", "write_theory", "verify")) {
+      val reply = call_tool(tool, JSON.Object("file_path" -> "/tmp/T.thy",
+        "old_string" -> "a", "new_string" -> "b", "content" -> "b",
+        "expected_revision" -> "sha256:unchanged"), backend)
+      assertEquals(result_text(reply), "sha256:unchanged")
     }
   }
 
@@ -447,7 +467,7 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/call verify without file_path is refused, not resolved") {
     assert_is_error(call_tool("verify", JSON.Object("old_argument" -> "Bare"),
       new Fake_Backend {
-        override def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result =
+        override def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
           if (file_path.isEmpty) MCP_Session.Error("No theory given")
           else MCP_Session.Ok(file_path + ": ok")
       }))

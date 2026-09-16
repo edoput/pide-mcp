@@ -71,9 +71,9 @@ doc_read#T6             scala-unit                the D1a line-initial assumptio
 doc_read#T7             bridge                    full chain: the lookup workflow over a live server — doc_list -> doc_read {"name": "isar-ref"} (toc) -> doc_read {name, section} (text).
 edit_theory#D1          unstated                  The server owns its own PIDE Resources and Session and starts the prover itself. Headless.Session cannot be subclassed, so its PIDE delays cannot be r
 edit_theory#D2          unstated                  edit_theory returns once the edit is taken, not once checking finishes. Pushing the edit is what starts the checking, so a run of edits has the prover
-edit_theory#D3          unstated                  A deleted file is ignored rather than removing the node. Saving by rename produces a delete followed at once by a create, so reacting would tear down
+edit_theory#D3          unstated                  Missing files cause explicit operations to fail; there is no background watcher or background removal. The harness owns ordering of physical-file writ
 edit_theory#D4          unstated                  A model starts empty and takes its theory's text as its first edit, rather than being constructed with the text in place. The document's node starts e
-edit_theory#D5          unstated                  verify re-reads its closure from disk before waiting, rather than relying on the watcher alone. The watcher is delayed, so a program that writes a fil
+edit_theory#D5          unstated                  verify reconciles its closure at request entry, then holds the document fixed until it answers. Its text revision and session-scoped PIDE version name
 edit_theory#T1          scala-unit                An edit offset computed against symbol-form text lands at the intended position.
 edit_theory#T2          bridge,scala-unit         An old_string that matches no text refuses without applying anything.
 edit_theory#T3          bridge,scala-unit         An old_string matching more than once refuses and reports how many matches were found.
@@ -87,6 +87,8 @@ edit_theory#T10         bridge,scala-unit         The server's own write produce
 edit_theory#T11         bridge                    write_theory creates a new theory and that theory checks.
 edit_theory#T12         bridge                    The root wrapper yields a valid bridge selector when registered through the document model.
 edit_theory#T13         e2e                       The public tools read, edit and re-check a filesystem fixture.
+edit_theory#T14         bridge,scala-unit         Text revisions normalize spelling, reject stale and missing write expectations, preserve external edits, and serialize conflicting server writes.
+edit_theory#T15         bridge                    Verification reports the requested text revision and a document identity that changes when an import changes despite unchanged target text.
 find_theories#T1        scala-unit                Matches are session-qualified theory names, sorted deterministically.
 find_theories#T2        scala-unit                No matching name returns a successful no-matches report.
 find_theories#T3        scala-unit                Search sees theory_map entries contributed by the configured session catalogue.

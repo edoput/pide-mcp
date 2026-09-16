@@ -10,6 +10,9 @@ object WriteTheory {
     MCP_Server.Builtin_Tool(
       name = "write_theory",
       description =
+        "Returns a text revision. Pass expected_revision from read_theory or a previous write; " +
+        "a mismatch is a conflict, not an implicit overwrite. " +
+        "It is required for existing theories; omit it only when creating a new theory. \n\n" +
         "Writes a theory to the prover, overwriting if one exists.\n\n" +
         "- `file_path` must be an absolute path to a .thy file, or a " +
         "session-qualified theory name.\n" +
@@ -17,18 +20,19 @@ object WriteTheory {
         "already read. Overwriting a theory you have not read will fail. For " +
         "partial changes, use edit_theory instead.\n" +
         "- Only what differs from the current text reaches the prover, so a " +
-        "write that changes one line costs one line of re-checking.\n" +
+        "write preserves PIDE reuse where dependencies permit.\n" +
         "- A theory that is part of a heap image cannot be written.",
       input_schema =
         JSON.Object(
           "type" -> "object",
           "properties" ->
             JSON.Object(
+              "expected_revision" -> JSON.Object("type" -> "string"),
               "file_path" -> JSON.Object("type" -> "string"),
               "content" -> JSON.Object("type" -> "string")),
           "required" -> List("file_path", "content")),
       annotations = MCP_Server.mutating_annotations,
       handler_fn = (backend, ctx, args) =>
         backend.write_theory(ctx, MCP_Server.pass_arg(args, "file_path"),
-          MCP_Server.pass_arg(args, "content")))
+          MCP_Server.pass_arg(args, "content"), MCP_Server.pass_arg(args, "expected_revision")))
 }

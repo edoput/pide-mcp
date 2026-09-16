@@ -78,7 +78,7 @@ class Fake_Backend extends MCP_Backend {
       MCP_Session.Ok("Unloaded " + quote(file_path))
     }
     else MCP_Session.Error("Cannot unload " + quote(file_path) + ": it was not loaded")
-  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result = {
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = {
     loaded_theories += file_path
     MCP_Session.Ok(file_path + ": ok")
   }
@@ -105,7 +105,7 @@ class Fake_Backend extends MCP_Backend {
     }
 
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
-      new_string: String, replace_all: Boolean): MCP_Session.Result =
+      new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
     image_refusal("edit", file_path) getOrElse {
       if (old_string.isEmpty)
         MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string is empty")
@@ -131,7 +131,7 @@ class Fake_Backend extends MCP_Backend {
     }
 
   def write_theory(ctx: Tool_Context, file_path: String,
-      content: String): MCP_Session.Result =
+      content: String, expected_revision: String): MCP_Session.Result =
     image_refusal("write", file_path) getOrElse {
       val created = held(file_path).isEmpty
       theory_texts += (file_path -> content)
@@ -174,13 +174,13 @@ class Throwing_Backend extends MCP_Backend {
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
   def unload_theory(file_path: String): MCP_Session.Result = boom
-  def verify(ctx: Tool_Context, file_path: String): MCP_Session.Result = boom
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = boom
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
     limit: String): MCP_Session.Result = boom
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
-    new_string: String, replace_all: Boolean): MCP_Session.Result = boom
+    new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result = boom
   def write_theory(ctx: Tool_Context, file_path: String,
-    content: String): MCP_Session.Result = boom
+    content: String, expected_revision: String): MCP_Session.Result = boom
   def list_sessions_info(): MCP_Session.Result = boom
   def list_theories_info(session: String): MCP_Session.Result = boom
   def search_sources(pattern: String): MCP_Session.Result = boom
