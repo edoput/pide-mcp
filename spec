@@ -94,6 +94,9 @@ verify optionally accepts expected_revision and refuses a mismatch. Results name
 the captured text revision and a verification_revision composed of a prover-session
 identifier and PIDE version id. Imports and diagnostics come from that version.
 An unchanged text revision does not imply unchanged dependencies or verification.
+The configured root is reconciled before capture; there is no postflight root
+reload or detached wait that could replace the captured verdict. PIDE evaluates
+an unrelated required root asynchronously.
 Heap-image verification does not verify source revisions and rejects an expectation.
 Identifiers do not provide historical checkout or a guarantee about disk at return.
 

@@ -435,6 +435,55 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     }
   }
 
+  spec_test("a root edit during verification does not replace the captured root verdict",
+      covers = List("edit_theory#T15")) {
+    val path = session.current_root_selector().fold(f => fail(f.message), _.node)
+    val source = Path.explode(path)
+    val original = File.read(source)
+    val slow = original.replace("\nend\n",
+      "\nML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>\nend\n")
+    File.write(source, slow)
+    val expected = MCP_Document_Model.revision(slow)
+    val checking = Future.fork(session.verify(ctx, path, expected))
+    try {
+      eventually("root verification never started", Time.seconds(20)) {
+        val state = session.session.get_state()
+        state.stable_tip_version.exists(v =>
+          Document_Status.Node_Status.make(Date.now(), state, v, node_of(path)).running > 0)
+      }
+      File.write(source, original.replace("\nend\n",
+        "\nML \\<open>error \"later root edit\"\\<close>\nend\n"))
+      assertEquals(revision(expect_ok(checking.join)), expected)
+      expect_error(session.verify(ctx, path, expected), containing = "Revision conflict")
+    }
+    finally {
+      checking.join
+      File.write(source, original)
+      expect_ok(session.verify(ctx, path))
+    }
+  }
+
+  spec_test("verification of a slow root has no detached second wait",
+      covers = List("verify#T10", "edit_theory#T15")) {
+    val path = session.current_root_selector().fold(f => fail(f.message), _.node)
+    val source = Path.explode(path)
+    val original = File.read(source)
+    File.write(source, original.replace("\nend\n",
+      "\nML \\<open>OS.Process.sleep (Time.fromSeconds 5)\\<close>\nend\n"))
+    try {
+      val started = Time.now()
+      val result = session.verify(new Tool_Context(
+        McpApplication.Cancellation.Never, Time.seconds(0.5)), path)
+      val elapsed = Time.now() - started
+      expect_error(result, containing = "incomplete")
+      assert(elapsed < Time.seconds(2), "root verification exceeded its budget: " + elapsed)
+    }
+    finally {
+      File.write(source, original)
+      expect_ok(session.verify(ctx, path))
+    }
+  }
+
   /* incrementality -- the acceptance evidence */
 
   /* Wall clock would prove nothing: it is noisy, and a full re-check of a small

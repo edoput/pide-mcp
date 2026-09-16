@@ -164,9 +164,8 @@ object MCP_Session {
       * registered yet, then wait for the document to settle -- which is what
       * makes the selector's command and exec identities assigned.
       *
-      * Refresh and registration are both idempotent, so the calls after a verify
-      * only wait, and a verify that touched nothing the root imports finds it
-      * settled already and returns at once. */
+      * This detached wait is for bootstrap. Client verification reconciles at
+      * entry and has only its own request-bounded wait. */
     def load(progress: Progress): Unit = models.transaction { _ =>
       if (released) error("MCP root ownership has been released")
       available = false
@@ -886,6 +885,11 @@ class MCP_Session private(
              it does not yet model straight from disk, so refreshing first leaves
              each file read once. */
           models.transaction { txn =>
+            // Adopt root-tool source changes at entry, never after capturing a
+            // verdict. PIDE evaluates the required root asynchronously; verifying
+            // a different theory need not wait for that unrelated evaluation.
+            txn.refresh(rootDocument.node)
+            txn.register(rootDocument.node, ctx.progress)
             txn.refresh(node)
             txn.register(node, ctx.progress)
             if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
@@ -912,11 +916,7 @@ class MCP_Session private(
         val text = revision_line(checked) +
           "verification_revision: " + verification_session + ":" + awaited.version.id + "\n" +
           lines.mkString("\n")
-        Exn.capture(rootDocument.load(new Progress)) match {
-          case Exn.Res(_) => if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
-          case Exn.Exn(exn) =>
-            MCP_Session.Error(text + "\nMCP root refresh failed: " + MCP_Server.plain_message(exn))
-        }
+        if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
       case Exn.Exn(exn) if Exn.is_interrupt(exn) =>
         MCP_Session.Error("Cancelled while checking " + quote(address))
       case Exn.Exn(exn) =>
