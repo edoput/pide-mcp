@@ -25,6 +25,10 @@ def main():
     with T.Client(T.ISABELLE + ["mcp_server", "-s", "MCP-Tools-Tests", "-T", "MCP_Tools_Tests"]) as client:
         initialize(client)
         names = wait_for_capture_tools(client)
+        # Catalogue discovery is intentionally lazy. This regression measures
+        # dispatch while an ML call is pending, not cold catalogue construction.
+        warm = T.call(client, "list_sessions")
+        assert not T.is_err(warm), warm
         for label, fast in [
             ("Scala builtin", {"name": "list_sessions", "arguments": {}}),
             ("ML tool", {"name": names["ok"], "arguments": {"x": "quick"}}),
