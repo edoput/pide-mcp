@@ -22,7 +22,8 @@ DEFAULT_TIMEOUT = float(os.environ.get("MCP_TEST_TIMEOUT", "600"))
 
 
 class Client:
-    def __init__(self, argv: list[str], *, stderr: int | None = None):
+    def __init__(self, argv: list[str], *, stderr: int | None = None,
+                 environment: dict[str, str] | None = None):
         self.proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
@@ -31,6 +32,7 @@ class Client:
             text=True,
             bufsize=1,
             process_group=0,
+            env=environment,
         )
         self.replies: queue.Queue[str] = queue.Queue()
         self.notifications: list[dict[str, Any]] = []

@@ -22,7 +22,8 @@ def race(client, slow, fast):
 
 
 def main():
-    with T.Client(T.ISABELLE + ["mcp_server", "-s", "MCP-Tools-Tests", "-T", "MCP_Tools_Tests"]) as client:
+    with T.Client(T.ISABELLE + ["mcp_server", "-s", "MCP-Tools-Tests", "-T", "MCP_Tools_Tests"],
+                  environment=T.ISABELLE_ENV) as client:
         initialize(client)
         names = wait_for_capture_tools(client)
         for label, fast in [

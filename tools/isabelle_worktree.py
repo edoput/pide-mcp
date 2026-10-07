@@ -50,9 +50,10 @@ def checkout(path: Path) -> Path:
 
 
 def invoke(launcher: Launcher, args: list[str], *, environment=None, cwd=None) -> str:
+    invocation = launcher.invocation(args, environment)
     result = subprocess.run(
-        [*launcher.argv, *args], text=True, capture_output=True,
-        env=environment, cwd=cwd, timeout=180, check=False,
+        invocation.argv, text=True, capture_output=True,
+        env=invocation.environment, cwd=cwd, timeout=180, check=False,
     )
     if result.returncode:
         detail = (result.stdout + result.stderr).strip()
@@ -135,7 +136,7 @@ class State:
         values = {}
         for name in ("ISABELLE_HEAPS", "ISABELLE_HEAPS_SYSTEM", "ISABELLE_HOME", "ML_SYSTEM", "ISABELLE_IDENTIFIER"):
             values[name] = invoke(self.launcher, ["getenv", "-b", name], cwd=self.worktree).strip()
-        return {"argv": list(self.launcher.argv), **values}
+        return {"kind": self.launcher.kind, "command": list(self.launcher.command), **values}
 
     def saved_selection(self, installation: dict[str, object]) -> str | None:
         if not self.selection.exists():
@@ -220,7 +221,9 @@ def main(argv=None) -> int:
             if discovered.returncode:
                 raise WorktreeError("current directory is not inside a Git checkout; pass --worktree")
             selected_worktree = Path(discovered.stdout.strip())
-        state = State(checkout(selected_worktree), resolve_launcher(), args.component, args.root, args.base_heaps)
+        selected_worktree = checkout(selected_worktree)
+        state = State(selected_worktree, resolve_launcher(project=selected_worktree),
+                      args.component, args.root, args.base_heaps)
         if args.arguments and args.action != "test":
             raise WorktreeError("extra arguments are only supported for test")
         if args.action == "teardown" and not state.state.exists() and not state.state.is_symlink():
@@ -237,7 +240,9 @@ def main(argv=None) -> int:
             }
             if args.action == "setup":
                 return 0
-            return subprocess.run([*state.launcher.argv, *commands[args.action]], cwd=state.worktree, env=state.environment()).returncode
+            invocation = state.launcher.invocation(commands[args.action], state.environment())
+            return subprocess.run(invocation.argv, cwd=state.worktree,
+                                  env=invocation.environment).returncode
     except (LauncherError, OSError, WorktreeError, json.JSONDecodeError, subprocess.TimeoutExpired) as ex:
         print(f"isabelle worktree: {ex}", file=sys.stderr)
         return 2

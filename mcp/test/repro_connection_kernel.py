@@ -20,16 +20,18 @@ from typing import Any, Callable
 import uuid
 
 from mcp.test.e2e.client import Client, wait_for_ready
-from tools.isabelle_launcher import resolve_launcher
+from tools.isabelle_launcher import project_invocation
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-ISABELLE = list(resolve_launcher().argv)
+ISABELLE_INVOCATION = project_invocation((), project=PROJECT_ROOT)
+ISABELLE = list(ISABELLE_INVOCATION.argv)
 PROTOCOL = "2025-03-26"
 
 
 def server(*arguments: str, stderr: int | None = None) -> Client:
-    return Client(ISABELLE + ["mcp_server", *arguments], stderr=stderr)
+    return Client(ISABELLE + ["mcp_server", *arguments], stderr=stderr,
+                  environment=ISABELLE_INVOCATION.environment)
 
 
 def initialize(client: Client) -> dict[str, Any]:

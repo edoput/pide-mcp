@@ -9,7 +9,8 @@ mcp_tool scala_echo = \<open>fn s => Scala.function1 "echo" s\<close>
   (description \<open>Scala round trip\<close>)
 '''
     with T.fixture_session(source) as (path, session, theory):
-        with T.Client(T.ISABELLE + ["mcp_server", "-d", str(path), "-s", session, "-T", theory]) as client:
+        with T.Client(T.ISABELLE + ["mcp_server", "-d", str(path), "-s", session, "-T", theory],
+                      environment=T.ISABELLE_ENV) as client:
             T.initialize(client)
             reply = T.call(client, "scala_echo", input="hi-from-ml")
             T.verdict("ML tool body calls Scala.function1", not T.is_err(reply)

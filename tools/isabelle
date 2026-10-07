@@ -1,30 +1,51 @@
 #!/usr/bin/env python3
-"""Execute the selected Isabelle command prefix without writing to stdout."""
+"""Run Isabelle for this checkout with one profile and private state."""
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from isabelle_launcher import LauncherError, resolve_launcher
+from isabelle_worktree import State, WorktreeError, checkout
 
+DIAGNOSTIC_COMMANDS = {"version", "getenv", "components"}
 
-def main() -> int:
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, add_help=True)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--profile")
+    parser.add_argument("--project", type=Path)
+    parser.add_argument("--cleanup", action="store_true",
+                        help="remove this checkout's private Isabelle state and exit")
+    options, arguments = parser.parse_known_args(argv)
     try:
-        launcher = resolve_launcher()
-    except LauncherError as ex:
+        launcher = resolve_launcher(project=options.project, config=options.config,
+                                    profile=options.profile)
+        project = checkout(launcher.project)
+        state = State(project, launcher)
+        if options.cleanup:
+            if arguments: raise WorktreeError("--cleanup does not accept an Isabelle command")
+            if not state.state.exists() and not state.state.is_symlink(): return 0
+            with state.locked(): state.teardown()
+            return 0
+        if not arguments: raise WorktreeError("missing Isabelle command")
+        diagnostic = arguments[0] in DIAGNOSTIC_COMMANDS
+        if diagnostic:
+            invocation = launcher.invocation(arguments)
+            return subprocess.run(invocation.argv, cwd=project,
+                                  env=invocation.environment).returncode
+        with state.locked():
+            state.setup()
+            invocation = launcher.invocation(arguments, state.environment())
+            return subprocess.run(invocation.argv, cwd=project,
+                                  env=invocation.environment).returncode
+    except (LauncherError, OSError, WorktreeError, subprocess.TimeoutExpired) as ex:
         print(f"isabelle launcher: {ex}", file=sys.stderr)
         return 2
-    try:
-        if Path(launcher.argv[0]).exists() and Path(launcher.argv[0]).samefile(__file__):
-            raise LauncherError("selected launcher is this wrapper itself; select the installation executable")
-        os.execvp(launcher.argv[0], [*launcher.argv, *sys.argv[1:]])
-    except (OSError, LauncherError) as ex:
-        print(f"isabelle launcher: cannot execute {launcher.argv[0]!r}: {ex}", file=sys.stderr)
-        return 127
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__": raise SystemExit(main())

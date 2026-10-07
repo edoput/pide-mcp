@@ -28,12 +28,9 @@ def test_every_layer_has_an_explicit_shell_free_diagnostic_command() -> None:
         environment={"ISABELLE": "isabelle-fixture --flag value"},
     )
 
-    assert steps["scala-unit"].argv == (
-        "isabelle-fixture", "--flag", "value", "mcp_test", "-L", "scala-unit"
-    )
-    assert steps["scala-performance"].argv == (
-        "isabelle-fixture", "--flag", "value", "mcp_test", "-L", "scala-performance"
-    )
+    launcher = (str(ROOT / "tools/isabelle"), "--project", str(ROOT))
+    assert steps["scala-unit"].argv == launcher + ("mcp_test", "-L", "scala-unit")
+    assert steps["scala-performance"].argv == launcher + ("mcp_test", "-L", "scala-performance")
     assert steps["heap"].argv[-4:] == ("-L", "heap", "-d", "mcp/Tools")
     assert steps["bridge"].argv[-4:] == ("-L", "bridge", "-d", "mcp/Tools")
     assert steps["theories"].layers == ("ml-unit",)
@@ -42,6 +39,8 @@ def test_every_layer_has_an_explicit_shell_free_diagnostic_command() -> None:
     )
     assert steps["e2e"].argv[-2:] == ("run", "--all")
     assert all("sh" not in step.argv[:1] for step in steps.values())
+    assert all(step.environment is not None for step in steps.values()
+               if step.argv[:1] == launcher[:1])
 
 
 @spec_test(covers=("planning_gate#T3",))

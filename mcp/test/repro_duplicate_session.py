@@ -56,6 +56,7 @@ Environment:
 """
 
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -63,11 +64,11 @@ import tempfile
 import time
 
 from mcp.test.e2e.client import Client as JsonRpcClient
-from tools.isabelle_launcher import resolve_launcher
+from tools.isabelle_launcher import project_invocation
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-ISABELLE = list(resolve_launcher().argv)
+ISABELLE_INVOCATION = project_invocation((), project=Path(PROJECT_ROOT))
+ISABELLE = list(ISABELLE_INVOCATION.argv)
 SESSION = os.environ.get("MCP_SESSION", "MCP-Tools")
 TIMEOUT = float(os.environ.get("REPRO_TIMEOUT", "180"))
 
@@ -115,7 +116,8 @@ class Client:
         # per-label log file: CONTROL and REPRO share `base`, and "w+" would
         # otherwise truncate one case's log out from under the other
         self.stderr = open(os.path.join(base, "stderr-%s.log" % label), "w+")
-        self.rpc = JsonRpcClient(argv, stderr=self.stderr.fileno())
+        self.rpc = JsonRpcClient(argv, stderr=self.stderr.fileno(),
+                                 environment=ISABELLE_INVOCATION.environment)
         self.proc = self.rpc.proc
 
     def call(self, method, params=None, timeout=60):
@@ -222,7 +224,7 @@ def run_repro(label, dirs, base):
         argv += ["-d", os.path.join(base, d)]
     proc = subprocess.Popen(
         argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, text=True)
+        stderr=subprocess.PIPE, text=True, env=ISABELLE_INVOCATION.environment)
     timed_out = False
     try:
         out, err = proc.communicate(timeout=TIMEOUT)

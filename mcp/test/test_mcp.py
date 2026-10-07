@@ -16,10 +16,12 @@ import time
 import uuid
 
 from mcp.test.e2e.client import Client, wait_for_ready, wait_for_shout
-from tools.isabelle_launcher import resolve_launcher
+from tools.isabelle_launcher import project_invocation
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-ISABELLE = list(resolve_launcher().argv)
+ISABELLE_INVOCATION = project_invocation((), project=PROJECT_ROOT)
+ISABELLE = list(ISABELLE_INVOCATION.argv)
+ISABELLE_ENV = ISABELLE_INVOCATION.environment
 TIMEOUT = float(os.environ.get("MCP_TEST_TIMEOUT", "600"))
 HANDSHAKE_TIMEOUT = float(os.environ.get("MCP_HANDSHAKE_TIMEOUT", "60"))
 BUILTINS = {"check_theory", "unload_theory", "list_sessions",
@@ -80,7 +82,7 @@ def fixture_session(source, *, extra_theories=None):
 
 
 def test_public_protocol():
-    with Client(ISABELLE + ["mcp_server"]) as client:
+    with Client(ISABELLE + ["mcp_server"], environment=ISABELLE_ENV) as client:
         initialize(client)
         verdict("ping", client.request("ping").get("result") == {})
         _, tools = wait_for_shout(client)
@@ -142,7 +144,8 @@ declare [[mcp_tools del: hidden]]
 declare [[mcp_tools del: doc_list]]
 '''
     with fixture_session(source, extra_theories={target: target_source}) as (path, session, theory):
-        with Client(ISABELLE + ["mcp_server", "-d", str(path), "-s", session, "-T", theory]) as client:
+        with Client(ISABELLE + ["mcp_server", "-d", str(path), "-s", session, "-T", theory],
+                    environment=ISABELLE_ENV) as client:
             initialize(client)
             rows = client.request("tools/list")["result"]["tools"]
             names = {row["name"] for row in rows}
@@ -196,7 +199,8 @@ def test_live_root_refresh():
                 f'mcp_tool inherited_probe = \\<open>K "{version}"\\<close> '
                 f'(description \\<open>{version}\\<close>)\nend\n', encoding="utf-8")
         write_ancestor("version-one")
-        with Client(ISABELLE + ["mcp_server", "-d", str(path), "-s", "MCP-Tools", "-T", root]) as client:
+        with Client(ISABELLE + ["mcp_server", "-d", str(path), "-s", "MCP-Tools", "-T", root],
+                    environment=ISABELLE_ENV) as client:
             initialize(client)
             for version in ["version-one", "version-two"]:
                 if version == "version-two":
@@ -213,7 +217,7 @@ def test_live_root_refresh():
 def test_startup_diagnostics():
     with tempfile.TemporaryFile(mode="w+") as stderr:
         with Client(ISABELLE + ["mcp_server", "-v", "-s", "MCP-HOL", "-T", "MCP-HOL.MCP"],
-                    stderr=stderr.fileno()) as client:
+                    stderr=stderr.fileno(), environment=ISABELLE_ENV) as client:
             initialize(client)
             verdict("verbose startup preserves JSON-RPC", client.request("ping").get("result") == {})
         stderr.seek(0)

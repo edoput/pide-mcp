@@ -13,7 +13,7 @@ import time
 from typing import Callable, Mapping, TextIO
 
 from .matrix import load_layers
-from tools.isabelle_launcher import LauncherError, resolve_launcher
+from tools.isabelle_launcher import LauncherError, project_invocation
 
 
 class CommandError(ValueError):
@@ -68,9 +68,10 @@ def run_theory_catalog(
     return (build, runner(steps["theory-manifest"], root))
 
 
-def isabelle_command(environment: Mapping[str, str] | None = None) -> tuple[str, ...]:
+def isabelle_command(root: Path, arguments: tuple[str, ...],
+                     environment: Mapping[str, str] | None = None):
     try:
-        return resolve_launcher(environment).argv
+        return project_invocation(arguments, environment, project=root)
     except LauncherError as ex:
         raise CommandError(str(ex)) from ex
 
@@ -83,8 +84,9 @@ def registered_commands(
 ) -> dict[str, CommandStep]:
     root = root.resolve()
     python = python or sys.executable
-    isabelle = isabelle_command(environment)
-    child_environment = resolve_launcher(environment).child_environment(environment)
+    def isabelle(*arguments: str):
+        return isabelle_command(root, tuple(arguments), environment)
+    child_environment = isabelle().environment
     registry = load_layers(root)
     required_roles = {
         "scala_unit_suites",
@@ -113,25 +115,27 @@ def registered_commands(
     steps = {
         "scala-build": CommandStep(
             "scala-build", "compile production and test Scala components",
-            isabelle + ("scala_build",), 3600,
+            isabelle("scala_build").argv, 3600, environment=isabelle("scala_build").environment,
         ),
         "munit-catalog": CommandStep(
             "munit-catalog", "write body-free MUnit metadata",
-            isabelle + ("mcp_test", "-M", munit_manifest), 600,
+            isabelle("mcp_test", "-M", munit_manifest).argv, 600,
+            environment=isabelle("mcp_test", "-M", munit_manifest).environment,
         ),
         "theories": CommandStep(
             "theories", "build production and ML-unit theory sessions",
-            isabelle
-            + (
+            isabelle(
                 "build", "-d", theory_dir,
                 "MCP-Tools", "MCP-Tools-Tests", "MCP-HOL", "MCP-HOL-Tests",
-            ),
+            ).argv,
             7200,
             (ml,),
+            environment=isabelle("build").environment,
         ),
         "theory-manifest": CommandStep(
             "theory-manifest", "materialize structured theory-test exports",
-            isabelle + ("mcp_theory_metadata", "-M", theory_manifest), 600,
+            isabelle("mcp_theory_metadata", "-M", theory_manifest).argv, 600,
+            environment=isabelle("mcp_theory_metadata").environment,
         ),
         "spec-gate": CommandStep(
             "spec-gate", "run compatibility spec and prose drift checks",
@@ -150,19 +154,23 @@ def registered_commands(
         ),
         scala: CommandStep(
             scala, "run the complete Scala unit layer",
-            isabelle + ("mcp_test", "-L", scala), 3600, (scala,),
+            isabelle("mcp_test", "-L", scala).argv, 3600, (scala,),
+            environment=isabelle("mcp_test").environment,
         ),
         performance: CommandStep(
             performance, "run the explicit Scala performance budgets",
-            isabelle + ("mcp_test", "-L", performance), 3600, (performance,),
+            isabelle("mcp_test", "-L", performance).argv, 3600, (performance,),
+            environment=isabelle("mcp_test").environment,
         ),
         heap: CommandStep(
             heap, "run the complete fresh-heap layer",
-            isabelle + ("mcp_test", "-L", heap, "-d", theory_dir), 3600, (heap,),
+            isabelle("mcp_test", "-L", heap, "-d", theory_dir).argv, 3600, (heap,),
+            environment=isabelle("mcp_test").environment,
         ),
         bridge: CommandStep(
             bridge, "run the complete live PIDE bridge layer",
-            isabelle + ("mcp_test", "-L", bridge, "-d", theory_dir), 7200, (bridge,),
+            isabelle("mcp_test", "-L", bridge, "-d", theory_dir).argv, 7200, (bridge,),
+            environment=isabelle("mcp_test").environment,
         ),
         e2e: CommandStep(
             e2e, "run every registered procedural end-to-end case",

@@ -59,7 +59,7 @@ case $1 in
 esac
 ''')
     fake.chmod(0o755)
-    return worktree, Launcher((str(fake),), 'fixture'), user, base, poly
+    return worktree, Launcher('native', (str(fake),), 'fixture', worktree), user, base, poly
 
 
 def test_setup_registers_only_checkout_components_without_copying_heaps(environment):
@@ -177,7 +177,7 @@ def test_changed_installation_invalidates_saved_root(environment):
     with state.locked():
         state.setup()
         saved = json.loads(state.selection.read_text())
-        saved['installation']['argv'] = ['other-isabelle']
+        saved['installation']['command'] = ['other-isabelle']
         state.selection.write_text(json.dumps(saved))
         (user / 'fail-check').touch()
         state.setup()
@@ -187,5 +187,5 @@ def test_changed_installation_invalidates_saved_root(environment):
 def test_main_discovers_checkout_from_current_directory(environment, monkeypatch):
     worktree, launcher, _, _, _ = environment
     monkeypatch.chdir(worktree / 'mcp')
-    monkeypatch.setattr(isabelle_worktree, 'resolve_launcher', lambda: launcher)
+    monkeypatch.setattr(isabelle_worktree, 'resolve_launcher', lambda **_: launcher)
     assert isabelle_worktree.main(['setup']) == 0
