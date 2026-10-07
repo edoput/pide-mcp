@@ -1,0 +1,33 @@
+{
+  "actual": {
+    "ISABELLE_HEAPS": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/.isabelle-worktree/user/.isabelle/mcp-wt-1e9fdf18779b513b/heaps",
+    "ISABELLE_HEAPS_SYSTEM": "/home/edoput/.isabelle/Isabelle2025-2/heaps",
+    "ISABELLE_HOME": "/app",
+    "ISABELLE_HOME_USER": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/.isabelle-worktree/user/.isabelle/mcp-wt-1e9fdf18779b513b",
+    "ISABELLE_MCP_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp",
+    "ISABELLE_MCP_LIBRARY_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_library",
+    "ISABELLE_MCP_TEST_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test"
+  },
+  "config": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/isabelle_settings.py",
+  "expected": {
+    "ISABELLE_HOME_USER": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/.isabelle-worktree/user/.isabelle/mcp-wt-1e9fdf18779b513b",
+    "ISABELLE_MCP_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp",
+    "ISABELLE_MCP_LIBRARY_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_library",
+    "ISABELLE_MCP_TEST_HOME": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test"
+  },
+  "kind": "flatpak",
+  "mismatches": {},
+  "private_state_prepared": true,
+  "profile": "codex",
+  "project": "/home/edoput/.codex/worktrees/a90c/isabelle-mcp",
+  "selection": "profile codex",
+  "server": {
+    "directories": [
+      "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp/Tools"
+    ],
+    "options": [],
+    "session": "MCP-HOL",
+    "theory": "MCP-HOL.MCP"
+  },
+  "version": "Isabelle2025-2"
+}

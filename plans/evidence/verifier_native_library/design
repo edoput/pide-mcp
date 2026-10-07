@@ -3,7 +3,8 @@ Implementation checkpoint, 2026-10-07
 Branch: codex/verifier-native-library, baseline a7e856e25a57d6c9675f176b9d9349467d45aded.
 Checkout: /home/edoput/.codex/worktrees/a90c/isabelle-mcp.
 
-The first packaging milestone is implemented locally. The assessment below is
+The first packaging milestone is complete locally, verified by the full acceptance
+gate and an independent source review (no actionable P0/P1/P2 findings). The assessment below is
 retained as its design history; this checkpoint section states the actual scope.
 The two design/lifecycle artifacts live under plans/evidence so the repository's
 canonical plan registry does not mistake prose research artifacts for executable
@@ -44,12 +45,18 @@ Validation so far:
   observing which dispatched first. The repair waits for the first dispatch before
   starting the second, with no production behavior change.
 * Byte-identity and jar-ownership checks are in source-preservation.txt.
-* Full planning-gate acceptance is BLOCKED by missing checkout .venv and pinned
-  Python test dependencies. No dependencies were installed without authorization.
+* Full planning-gate acceptance passed all 11 stages at d5dd5a1, including
+  123 Python tooling tests, Scala unit/performance, heap/live bridge, all six
+  end-to-end cases and repository integrity. See execution.json and acceptance.txt.
+* Per user instruction, .venv links to the root project environment. No packages
+  were installed. The earlier environment blocker is retained as historical evidence.
+* Launcher inspection reports no mismatches, including the new library component.
 
-Independent review and full-gate evidence are not yet claimed. The new standalone
+Independent checkpoint review and full-gate evidence are recorded in this directory. The new standalone
 consumer validates compile-time access and theory inclusion, not a second server's
-runtime adapter. No remote fork, distribution, merge or publication occurred.
+runtime adapter. No remote fork, distribution, merge or publication occurred. The final follow-up
+commit contains evidence and the .venv ignore entry only; runtime code remains the
+reviewed and tested d5dd5a1 checkpoint.
 
 Historical extraction assessment follows
 ========================================

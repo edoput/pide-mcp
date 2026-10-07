@@ -15,3 +15,4 @@ mcp_test/lib/isabelle-spec.json
 .isabelle-worktree.lock
 mcp_library/lib/mcp_library.jar
 mcp_library/Tests/consumer/lib/consumer.jar
+.venv

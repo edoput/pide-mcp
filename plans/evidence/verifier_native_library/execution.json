@@ -1,0 +1,118 @@
+{
+  "accepted": true,
+  "failures": [],
+  "producer_catalog": {
+    "after_sha256": "sha256:d135a1563c23bad4f831f7c0bc915e392db79be70a11295a26a96b101bc8cbaa",
+    "before_sha256": "sha256:d135a1563c23bad4f831f7c0bc915e392db79be70a11295a26a96b101bc8cbaa"
+  },
+  "repository": {
+    "end": {
+      "dirty_paths": [
+        ".venv"
+      ],
+      "head": "d5dd5a184a50873d994de3056f91c1bbc20d6a43",
+      "tracked_tree_sha256": "sha256:244c3bd0576917f6684a040a482b555429a5c1f41a4818e3f19042c289d59d1a"
+    },
+    "start": {
+      "dirty_paths": [
+        ".venv"
+      ],
+      "head": "d5dd5a184a50873d994de3056f91c1bbc20d6a43",
+      "tracked_tree_sha256": "sha256:244c3bd0576917f6684a040a482b555429a5c1f41a4818e3f19042c289d59d1a"
+    }
+  },
+  "required_steps": [
+    "scala-build",
+    "munit-catalog",
+    "theories",
+    "theory-manifest",
+    "spec-gate",
+    "tooling-unit",
+    "scala-unit",
+    "scala-performance",
+    "heap",
+    "bridge",
+    "e2e"
+  ],
+  "schema": "isabelle-mcp.planning-gate-execution/v1",
+  "static_closure_passed": true,
+  "steps": [
+    {
+      "duration_seconds": 1.8169133570045233,
+      "id": "scala-build",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 3.0695511589874513,
+      "id": "munit-catalog",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 6.6772214109951165,
+      "id": "theories",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 3.1699128820037004,
+      "id": "theory-manifest",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 0.4645118890039157,
+      "id": "spec-gate",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 3.4698731179814786,
+      "id": "tooling-unit",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 9.732095402025152,
+      "id": "scala-unit",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 3.5704040809941944,
+      "id": "scala-performance",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 16.995620381989283,
+      "id": "heap",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 108.69827829801943,
+      "id": "bridge",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    },
+    {
+      "duration_seconds": 159.9937314200215,
+      "id": "e2e",
+      "passed": true,
+      "returncode": 0,
+      "timed_out": false
+    }
+  ]
+}
