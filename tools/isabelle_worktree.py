@@ -76,6 +76,7 @@ class State:
         self.launcher = launcher
         self.base_heaps = base_heaps
         self.state = worktree / ".isabelle-worktree"
+        self.lock = worktree / ".isabelle-worktree.lock"
         self.components = [real_dir(p, "component") for p in (worktree / "mcp", worktree / "mcp_test", *components)]
         self.roots = [real_dir(p, "session root") for p in roots]
         if len(set(self.components)) != len(self.components):
@@ -95,22 +96,60 @@ class State:
             raise WorktreeError(f"refusing mismatched state: {self.state}")
 
     @contextmanager
-    def locked(self, *, wait: bool = False):
-        if not self.state.exists() and not self.state.is_symlink():
-            self.state.mkdir(mode=0o700)
-            atomic_text(self.state / "owner.json", json.dumps(self.owner) + "\n")
-        self.check_owner()
-        lock = self.state / "lock"
-        fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    def locked(self, *, wait: bool = False, shared: bool = False, initialize: bool = True):
+        fd = os.open(self.lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise WorktreeError(f"refusing invalid private-state lock: {self.lock}")
             try:
-                flags = fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
+                flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                if not wait: flags |= fcntl.LOCK_NB
                 fcntl.flock(fd, flags)
             except BlockingIOError as ex:
                 raise WorktreeError(f"private state is in use: {self.state}") from ex
-            yield
+            if not self.state.exists() and not self.state.is_symlink():
+                if not initialize:
+                    yield fd
+                    return
+                self.state.mkdir(mode=0o700)
+                atomic_text(self.state / "owner.json", json.dumps(self.owner) + "\n")
+            self.check_owner()
+            yield fd
         finally:
             os.close(fd)
+
+    def prepared(self) -> bool:
+        if not self.state.is_dir() or self.state.is_symlink(): return False
+        try:
+            self.check_owner(); self.check_tree()
+            if (self.home / "etc" / "components").read_text() != "".join(
+                    str(path) + "\n" for path in self.components): return False
+            if (self.home / "ROOTS").read_text() != "".join(
+                    str(path) + "\n" for path in self.roots): return False
+            return self.saved_selection(self.installation()) is not None
+        except (OSError, ValueError, json.JSONDecodeError, WorktreeError):
+            return False
+
+    @contextmanager
+    def prepared_lock(self):
+        while True:
+            with self.locked(wait=True, shared=True, initialize=False) as fd:
+                if self.prepared():
+                    yield fd
+                    return
+            exclusive = self.locked(wait=False)
+            try: fd = exclusive.__enter__()
+            except WorktreeError as ex:
+                if "private state is in use" not in str(ex): raise
+                continue
+            try:
+                if not self.prepared(): self.setup()
+                fcntl.flock(fd, fcntl.LOCK_SH)
+                yield fd
+                return
+            finally:
+                exclusive.__exit__(None, None, None)
 
     def check_tree(self) -> None:
         # Never follow a replaced ancestor when refreshing configuration.

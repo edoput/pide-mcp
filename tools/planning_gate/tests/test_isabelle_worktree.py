@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shlex
 import subprocess
+import threading
 
 import pytest
 
@@ -180,3 +181,64 @@ def test_changed_installation_invalidates_saved_root(environment):
         (user / 'fail-check').touch()
         state.setup()
         assert json.loads(state.selection.read_text())['root'] == str(base.parent)
+
+
+def test_first_use_is_serialized_by_stable_sibling_lock(environment):
+    worktree, launcher, _, _, _ = environment
+    states = [State(worktree, launcher), State(worktree, launcher)]
+    barrier = threading.Barrier(2)
+    failures = []
+    def enter(state):
+        try:
+            barrier.wait()
+            with state.locked(wait=True):
+                assert state.state.is_dir()
+        except BaseException as ex:
+            failures.append(ex)
+    threads = [threading.Thread(target=enter, args=(state,)) for state in states]
+    for thread in threads: thread.start()
+    for thread in threads: thread.join()
+    assert failures == []
+    assert states[0].lock.is_file()
+
+
+def test_cleanup_lock_cannot_replace_live_shared_lock_inode(environment):
+    worktree, launcher, _, _, _ = environment
+    state = State(worktree, launcher)
+    with state.locked(): state.setup()
+    entered = threading.Event()
+    release = threading.Event()
+    def serve():
+        with state.locked(wait=True, shared=True):
+            entered.set()
+            release.wait()
+    thread = threading.Thread(target=serve)
+    thread.start(); assert entered.wait(2)
+    with pytest.raises(WorktreeError, match='in use'):
+        with state.locked(wait=False): pass
+    release.set(); thread.join()
+    with state.locked(wait=True): state.teardown()
+    assert state.lock.is_file()
+
+
+def test_concurrent_commands_share_prepared_state_without_waiting_for_lifetime(environment):
+    worktree, launcher, _, _, _ = environment
+    barrier = threading.Barrier(2)
+    entered = [threading.Event(), threading.Event()]
+    release = threading.Event()
+    failures = []
+    def command(index):
+        try:
+            barrier.wait()
+            with State(worktree, launcher).prepared_lock():
+                entered[index].set()
+                release.wait()
+        except BaseException as ex:
+            failures.append(ex)
+            release.set()
+    threads = [threading.Thread(target=command, args=(index,)) for index in range(2)]
+    for thread in threads: thread.start()
+    assert entered[0].wait(5) and entered[1].wait(5)
+    release.set()
+    for thread in threads: thread.join()
+    assert failures == []

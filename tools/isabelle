@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -15,6 +16,22 @@ from isabelle_launcher import LauncherError, resolve_launcher
 from isabelle_worktree import State, WorktreeError, checkout
 
 DIAGNOSTIC_COMMANDS = {"version", "getenv"}
+
+def run_supervised(argv, *, cwd, environment) -> int:
+    """Keep one visible supervisor PID and forward termination to the child group."""
+    process = subprocess.Popen(argv, cwd=cwd, env=environment, start_new_session=True)
+    previous = {}
+    def forward(signum, _frame):
+        if process.poll() is None:
+            try: os.killpg(process.pid, signum)
+            except ProcessLookupError: pass
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        previous[signum] = signal.signal(signum, forward)
+    try:
+        returncode = process.wait()
+        return 128 - returncode if returncode < 0 else returncode
+    finally:
+        for signum, handler in previous.items(): signal.signal(signum, handler)
 
 def parse_launcher_args(argv: list[str]):
     """Parse launcher options before the required ``--`` command boundary."""
@@ -88,25 +105,25 @@ def main(argv=None) -> int:
             return 0
         if options.cleanup:
             if arguments: raise WorktreeError("--cleanup does not accept an Isabelle command")
-            if not state.state.exists() and not state.state.is_symlink(): return 0
-            with state.locked(wait=True): state.teardown()
+            with state.locked(wait=True, initialize=False):
+                if not state.state.exists() and not state.state.is_symlink(): return 0
+                state.teardown()
             return 0
         if not arguments: raise WorktreeError("missing Isabelle command")
         if arguments[0] == "planning-gate":
             environment = launcher.child_environment()
-            return subprocess.run(
+            return run_supervised(
                 [str(project / "tools/planning-gate"), *arguments[1:]],
-                cwd=project, env=environment).returncode
+                cwd=project, environment=environment)
         diagnostic = arguments[0] in DIAGNOSTIC_COMMANDS
         if diagnostic:
             invocation = launcher.invocation(arguments)
-            return subprocess.run(invocation.argv, cwd=project,
-                                  env=invocation.environment).returncode
-        with state.locked(wait=True):
-            state.setup()
-        invocation = launcher.invocation(arguments, state.environment())
-        return subprocess.run(invocation.argv, cwd=project,
-                              env=invocation.environment).returncode
+            return run_supervised(invocation.argv, cwd=project,
+                                  environment=invocation.environment)
+        with state.prepared_lock():
+            invocation = launcher.invocation(arguments, state.environment())
+            return run_supervised(invocation.argv, cwd=project,
+                                  environment=invocation.environment)
     except (LauncherError, OSError, WorktreeError, subprocess.TimeoutExpired) as ex:
         print(f"isabelle launcher: {ex}", file=sys.stderr)
         return 2

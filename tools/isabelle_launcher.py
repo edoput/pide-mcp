@@ -105,7 +105,7 @@ def _string_list(value: object, label: str) -> tuple[str, ...]:
         raise LauncherError(f"{label} entries must be non-empty and contain no NUL bytes")
     return tuple(value)
 
-def _server_defaults(value: object, label: str) -> ServerDefaults | None:
+def _server_defaults(value: object, label: str, base: Path | None = None) -> ServerDefaults | None:
     if value is None: return None
     if not isinstance(value, dict): raise LauncherError(f"{label} must be a dictionary")
     unknown = set(value) - {"session", "theory", "directories", "options"}
@@ -116,8 +116,11 @@ def _server_defaults(value: object, label: str) -> ServerDefaults | None:
     if session is not None and (not isinstance(session, str) or not session or
                                 not isinstance(theory, str) or not theory):
         raise LauncherError(f"{label} session and theory must be non-empty strings")
-    return ServerDefaults(session, theory,
-        _string_list(value.get("directories", []), f"{label}.directories"),
+    directories = _string_list(value.get("directories", []), f"{label}.directories")
+    if base is not None:
+        directories = tuple(str(path if path.is_absolute() else (base / path).resolve())
+                            for path in map(Path, directories))
+    return ServerDefaults(session, theory, directories,
         _string_list(value.get("options", []), f"{label}.options"))
 
 def _module(path: Path) -> ModuleType:
@@ -141,6 +144,9 @@ def _profile(project: Path, config: Path | None, profile: str | None) -> tuple[d
         raise LauncherError(f"unknown or missing profile {selected!r} in {path}")
     value = profiles[selected]
     if not isinstance(value, dict): raise LauncherError(f"profile {selected!r} must be a dictionary")
+    unknown = set(value) - {"installation", "server"}
+    if unknown: raise LauncherError(
+        f"profile {selected!r} has unknown keys: {', '.join(sorted(unknown))}")
     return value, path, selected
 
 def _from_context(value: str) -> Launcher:
@@ -165,7 +171,8 @@ def resolve_launcher(environment: Mapping[str, str] | None = None, *, project: P
     selected_project = discover_project() if project is None else project.resolve()
     if not selected_project.is_dir(): raise LauncherError(f"project directory does not exist: {selected_project}")
     settings, settings_path, selected_profile = _profile(selected_project, config, profile)
-    server = _server_defaults(settings.get("server"), f"profile {selected_profile!r}.server")
+    server = _server_defaults(settings.get("server"), f"profile {selected_profile!r}.server",
+                              None if settings_path is None else settings_path.parent)
     explicit = environment.get("ISABELLE") if config is None and profile is None else None
     if explicit is not None:
         command = _checked_strings(explicit, "ISABELLE"); executable = shutil.which(command[0], path=environment.get("PATH"))
@@ -173,6 +180,9 @@ def resolve_launcher(environment: Mapping[str, str] | None = None, *, project: P
                         selected_project, settings_path, selected_profile, server)
     installation = settings.get("installation", ["isabelle"])
     if isinstance(installation, dict):
+        unknown = set(installation) - {"kind", "command", "app_id"}
+        if unknown: raise LauncherError(
+            f"flatpak installation has unknown keys: {', '.join(sorted(unknown))}")
         if installation.get("kind") != "flatpak" or not isinstance(installation.get("app_id"), str):
             raise LauncherError("flatpak installation requires kind='flatpak' and app_id")
         prefix = _checked_strings(installation.get("command", ["flatpak", "run", "--command=isabelle"]), "flatpak command")

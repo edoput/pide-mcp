@@ -44,7 +44,9 @@ A settings file is ordinary Python data. For example:
     }
 
 Pass it with `--config /absolute/settings.py`, optionally selecting another
-named profile from that file with `--profile`.
+named profile from that file with `--profile`. Relative server directories are
+resolved from the selected settings file, including when it is outside the
+checkout.
 
 `version` and `getenv` are nonmutating inspection commands. `components` is a
 project command because Isabelle supports write operations such as `-u`.
@@ -52,7 +54,10 @@ project command because Isabelle supports write operations such as `-u`.
 expected checkout paths, actual Isabelle settings, and mismatches without
 creating state.
 Other project commands prepare private state automatically. Remove that state
-only with `tools/isabelle --project CHECKOUT --cleanup`.
+only with `tools/isabelle --project CHECKOUT --cleanup`. A stable per-checkout
+lock serializes first preparation; live commands share it so concurrent servers
+remain supported, while cleanup waits until every command has released the
+state. Isabelle retains responsibility for serializing its own heap builds.
 
 Supply `-s SESSION -T THEORY` together to override the profile target and select
 the theory whose tools the server exposes. The server

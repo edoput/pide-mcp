@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -55,7 +56,7 @@ def test_flatpak_env_is_forwarded_dynamically_after_private_state_exists(tmp_pat
         "host-spawn", "--no-pty", "flatpak", "run", "--command=isabelle",
         "--env=USER_HOME=/state/user", "--env=ISABELLE_IDENTIFIER=checkout-id",
         "--env=ISABELLE_MCP_PAYLOAD_ARTIFACT=/state/payload", "app.codex",
-        "mcp_server", "-d", "mcp/Tools", "-v", "-s", "Root", "-T", "Root.Root",
+        "mcp_server", "-d", str(root / "mcp/Tools"), "-v", "-s", "Root", "-T", "Root.Root",
     )
 
 
@@ -63,12 +64,12 @@ def test_server_target_defaults_are_paired_and_explicit_pair_replaces_them(tmp_p
     root = project(tmp_path, SETTINGS)
     launcher = resolve_launcher({}, project=root, profile="codex")
     default = launcher.invocation(["mcp_server", "-x", "value"], {})
-    assert default.argv[-10:] == ("mcp_server", "-d", "mcp/Tools", "-v", "-s",
+    assert default.argv[-10:] == ("mcp_server", "-d", str(root / "mcp/Tools"), "-v", "-s",
                                   "MCP-Tools", "-T", "MCP_Tools", "-x", "value")
     explicit = launcher.invocation(
         ["mcp_server", "-s", "Other", "-T", "Other.Root"], {})
     assert explicit.argv[-8:] == (
-        "mcp_server", "-d", "mcp/Tools", "-v", "-s", "Other", "-T", "Other.Root")
+        "mcp_server", "-d", str(root / "mcp/Tools"), "-v", "-s", "Other", "-T", "Other.Root")
     with pytest.raises(LauncherError, match="together"):
         launcher.invocation(["mcp_server", "-s", "Other"], {})
 
@@ -81,6 +82,23 @@ PROFILES = {"native": {"installation": ["isabelle"],
 ''')
     with pytest.raises(LauncherError, match="session and theory together"):
         resolve_launcher({}, project=root)
+
+
+def test_server_directories_are_relative_to_the_selected_settings_file(tmp_path: Path) -> None:
+    root = project(tmp_path, SETTINGS)
+    external = tmp_path / "configuration" / "profiles.py"
+    external.parent.mkdir()
+    external.write_text('''
+DEFAULT_PROFILE = "native"
+PROFILES = {"native": {"installation": ["isabelle"],
+  "server": {"session": "MCP-HOL", "theory": "MCP-HOL.MCP",
+             "directories": ["sessions"]}}}
+''')
+    launcher = resolve_launcher({}, project=root, config=external)
+    invocation = launcher.invocation(["mcp_server"], {})
+    assert invocation.argv[-7:] == (
+        "mcp_server", "-d", str(external.parent / "sessions"),
+        "-s", "MCP-HOL", "-T", "MCP-HOL.MCP")
 
 
 def test_parent_child_context_keeps_project_profile_and_defaults(tmp_path: Path) -> None:
@@ -189,3 +207,32 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     assert report["actual"]["ISABELLE_HOME_USER"] == report["expected"]["ISABELLE_HOME_USER"]
     assert set(report["mismatches"]) == {"ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME"}
     assert not (checkout / ".isabelle-worktree").exists()
+
+
+def test_launcher_sigterm_reaps_the_forwarded_child_group(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[3]
+    child_pid = tmp_path / "child.pid"
+    fake = tmp_path / "isabelle"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os,subprocess\n"
+        "child=subprocess.Popen(['sleep','60'])\n"
+        "open(os.environ['CHILD_PID'],'w').write(str(child.pid))\n"
+        "raise SystemExit(child.wait())\n"
+    )
+    fake.chmod(0o755)
+    environment = dict(os.environ, ISABELLE=str(fake), CHILD_PID=str(child_pid))
+    environment.pop(CONTEXT_ENV, None)
+    wrapper = subprocess.Popen(
+        [str(root / "tools/isabelle"), "--project", str(root), "--", "version"],
+        env=environment,
+    )
+    deadline = time.monotonic() + 5
+    while not child_pid.exists() and time.monotonic() < deadline: time.sleep(0.01)
+    assert child_pid.exists()
+    child = int(child_pid.read_text())
+    wrapper.terminate()
+    assert wrapper.wait(timeout=5) == 143
+    deadline = time.monotonic() + 5
+    while Path(f"/proc/{child}").exists() and time.monotonic() < deadline: time.sleep(0.01)
+    assert not Path(f"/proc/{child}").exists()

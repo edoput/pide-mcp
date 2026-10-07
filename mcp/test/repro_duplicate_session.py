@@ -47,6 +47,7 @@ Environment:
              registry -- the failure is in ROOT parsing, which happens before
              anything is built, so the base session is irrelevant and the
              cheapest one keeps this fast)
+  MCP_THEORY   -T THEORY paired with MCP_SESSION (default: MCP_Tools)
   REPRO_TIMEOUT  seconds to wait for a terminal readiness state (default 180).
              NOTE: the CONTROL case waits on a live session build, not just
              ROOT parsing -- a cold MCP-Tools heap (e.g. right after
@@ -72,6 +73,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 ISABELLE_INVOCATION = project_invocation((), project=Path(PROJECT_ROOT))
 ISABELLE = list(ISABELLE_INVOCATION.argv)
 SESSION = os.environ.get("MCP_SESSION", "MCP-Tools")
+THEORY_ROOT = os.environ.get("MCP_THEORY", "MCP_Tools")
 TIMEOUT = float(os.environ.get("REPRO_TIMEOUT", "180"))
 
 
@@ -111,7 +113,7 @@ def make_fixture(base):
 
 class Client:
     def __init__(self, label, dirs, base):
-        argv = list(ISABELLE) + ["mcp_server", "-s", SESSION]
+        argv = list(ISABELLE) + ["mcp_server", "-s", SESSION, "-T", THEORY_ROOT]
         for d in dirs:
             argv += ["-d", os.path.join(base, d)]
         self.argv = argv
@@ -221,7 +223,7 @@ def run_repro(label, dirs, base):
     print("\n" + "=" * 72)
     print("%s: -d %s" % (label, "  -d ".join(dirs)))
     print("=" * 72)
-    argv = list(ISABELLE) + ["mcp_server", "-s", SESSION]
+    argv = list(ISABELLE) + ["mcp_server", "-s", SESSION, "-T", THEORY_ROOT]
     for d in dirs:
         argv += ["-d", os.path.join(base, d)]
     proc = subprocess.Popen(
