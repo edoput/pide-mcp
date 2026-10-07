@@ -160,8 +160,21 @@ the carve-out does not claim that protection.
 
 Reusable tool library
 ---------------------
-The mcp_library component owns the verifier-native theory infrastructure and
-Scala bridge. Its jar depends on Isabelle, not the MCP server. The project
-launcher registers mcp_library before mcp and mcp_test. The server's existing
-MCP-Tools.MCP_Tools catalogue retains its example tools and built-in mirrors.
-See mcp_library/README for inclusion in another Isabelle component.
+The verifier-native theory infrastructure and Scala bridge are an external
+Isabelle component. Register the standalone library with the chosen installation:
+
+    tools/isabelle --profile PROFILE --installation -- components -u /absolute/path/to/isabelle-tool-library
+    tools/isabelle --profile PROFILE -- scala_build
+    tools/isabelle --profile PROFILE -- build MCP-Tools MCP-HOL
+
+The launcher discovers ISABELLE_MCP_LIBRARY_HOME from that registration and
+includes only that dependency before the checkout's mcp and mcp_test components
+in its private state. An absent registration or a library inside the server
+checkout is an error; there is no bundled fallback. The manifests consume
+ISABELLE_MCP_LIBRARY_JAR; sessions and options come from component registration.
+The server's MCP-Tools.MCP_Tools catalogue keeps its example tools and mirrors.
+
+--installation explicitly targets the selected installation's user state, without
+preparing checkout state. Use it for component registration. Ordinary builds keep
+heaps in private checkout state. See the external component's README and PROVENANCE
+for library inclusion and source history. No submodule or vendored copy is used.

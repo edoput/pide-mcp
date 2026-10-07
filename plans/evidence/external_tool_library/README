@@ -1,0 +1,54 @@
+External component extraction
+=============================
+
+Authorized scope: a separate local Git repository with fresh history, registered
+using Isabelle's components command, and a server dependency on the external jar
+and sessions. No protocol, API, lifecycle, cancellation, catalogue, context locator,
+or admission changes. The bridge remains manually attached. No submodule, subtree,
+vendoring, nested repository, remote, merge, or assigned license.
+
+Library: /home/edoput/repo/isabelle-tool-library
+Initial commit: 1864189 (27 component files copied unchanged plus provenance/ignore).
+Current commit: b169ee5 (standalone verification documentation and fixture only).
+Source: https://github.com/edoput/pide-mcp.git
+Source revision: 0dc3f562d989e46c673a2672d8435e5063e735bf, mcp_library/.
+All runtime sources and component/session settings match that revision byte for byte.
+The original lifecycle/design evidence in ../verifier_native_library is historical;
+its mcp_library paths now refer to the external repository root. Nothing in those
+records is erased or reinterpreted as new acceptance evidence.
+
+Registration command (from the server checkout):
+  tools/isabelle --profile codex --installation -- components -u /home/edoput/repo/isabelle-tool-library
+Selected installation: Isabelle2025-2, configured codex Flatpak profile.
+Changed user catalogue: /home/edoput/.isabelle/Isabelle2025-2/etc/components
+All three previous entries remain unchanged; before/after files are retained here.
+Isabelle's components command also bootstrapped the existing installation-registered
+server/test Scala jars before adding the library; no source edits were made there.
+
+Server integration:
+  No internal mcp_library directory, automatic registration, or fallback remains.
+  The launcher reads ISABELLE_MCP_LIBRARY_HOME from the selected installation's
+  registration and registers that directory before this checkout's mcp/mcp_test
+  in checkout-private state. Other user components are not copied into private state.
+  An absent registration or a path inside this checkout fails explicitly.
+  mcp/etc/build.props and mcp_test/etc/build.props already consume the external
+  ISABELLE_MCP_LIBRARY_JAR requirement; session dependencies need no name changes.
+  --installation is an explicit launcher mode for installation-level commands;
+  normal server builds still use private heaps and the same installation profile.
+
+Reproduction commands (from server checkout):
+  tools/isabelle --profile codex -- scala_build
+  tools/isabelle --profile codex -- scala /home/edoput/repo/isabelle-tool-library/Tests/check_scala.scala
+  tools/isabelle --profile codex -- build -d /home/edoput/repo/isabelle-tool-library/Tests MCP-Tool-Library MCP-Tool-Library-HOL MCP-Library-Inclusion MCP-Tools-Tests MCP-HOL-Tests
+  tools/isabelle --profile codex --inspect
+  tools/isabelle --profile codex -- planning-gate done
+
+Evidence:
+  source-integrity.json: source preservation, local commits, no library remotes.
+  inspection.json/private-registration.txt: actual component/jar/state paths.
+  scala-build.txt/library-compilation.txt: server and independent library/consumer.
+  theory-regression.txt: standalone inclusion and server theory regression.
+  launcher-tests.txt: focused launcher tests, including missing/internal dependency
+  failure, changed registration refresh, and installation registration bootstrap.
+
+Distribution remains local. Licensing is undecided; no license is invented.

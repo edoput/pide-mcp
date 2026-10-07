@@ -13,6 +13,4 @@ mcp_test/lib/munit-spec.json
 mcp_test/lib/isabelle-spec.json
 .isabelle-worktree/
 .isabelle-worktree.lock
-mcp_library/lib/mcp_library.jar
-mcp_library/Tests/consumer/lib/consumer.jar
 .venv

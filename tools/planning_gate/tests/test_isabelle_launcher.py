@@ -182,7 +182,8 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     checkout = tmp_path / "inspect-project"
     (checkout / "mcp").mkdir(parents=True)
     (checkout / "mcp_test").mkdir()
-    (checkout / "mcp_library").mkdir()
+    library = tmp_path / "external library"
+    library.mkdir()
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
     fake = tmp_path / "inspect-isabelle"
     fake.write_text(
@@ -191,7 +192,8 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
         "if sys.argv[1] == 'version': print('Fixture2025')\n"
         "elif sys.argv[1] == 'getenv':\n"
         " key=sys.argv[3]; print({'ISABELLE_HOME':'/install',"
-        "'ISABELLE_HOME_USER':os.environ['USER_HOME']+'/.isabelle/'+os.environ['ISABELLE_IDENTIFIER'],"
+        "'ISABELLE_HOME_USER':os.environ.get('USER_HOME','/user')+'/.isabelle/'+os.environ.get('ISABELLE_IDENTIFIER','fixture'),"
+        f"'ISABELLE_MCP_LIBRARY_HOME':{str(library)!r},"
         "'ISABELLE_HEAPS':'/user-heaps','ISABELLE_HEAPS_SYSTEM':'/system-heaps'}.get(key,''))\n"
     )
     fake.chmod(0o755)
@@ -206,7 +208,7 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     assert report["version"] == "Fixture2025"
     assert report["private_state_prepared"] is False
     assert report["actual"]["ISABELLE_HOME_USER"] == report["expected"]["ISABELLE_HOME_USER"]
-    assert set(report["mismatches"]) == {"ISABELLE_MCP_LIBRARY_HOME", "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME"}
+    assert set(report["mismatches"]) == {"ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME"}
     assert not (checkout / ".isabelle-worktree").exists()
 
 
@@ -237,3 +239,21 @@ def test_launcher_sigterm_reaps_the_forwarded_child_group(tmp_path: Path) -> Non
     deadline = time.monotonic() + 5
     while Path(f"/proc/{child}").exists() and time.monotonic() < deadline: time.sleep(0.01)
     assert not Path(f"/proc/{child}").exists()
+
+
+def test_installation_components_command_does_not_prepare_checkout(tmp_path):
+    repository = Path(__file__).resolve().parents[3]
+    checkout = tmp_path / 'unprepared'
+    checkout.mkdir()
+    subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+    fake = tmp_path / 'isabelle'
+    fake.write_text(f'#!{sys.executable}\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
+    fake.chmod(0o755)
+    environment = dict(os.environ, ISABELLE=str(fake))
+    environment.pop(CONTEXT_ENV, None)
+    result = subprocess.run(
+        [str(repository / 'tools/isabelle'), '--project', str(checkout), '--installation',
+         '--', 'components', '-u', '/external/library'], env=environment, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ['components', '-u', '/external/library']
+    assert not (checkout / '.isabelle-worktree').exists()

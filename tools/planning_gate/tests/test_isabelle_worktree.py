@@ -16,7 +16,8 @@ def environment(tmp_path):
     worktree = tmp_path / 'checkout with spaces'
     (worktree / 'mcp').mkdir(parents=True)
     (worktree / 'mcp_test').mkdir()
-    (worktree / 'mcp_library').mkdir()
+    library = tmp_path / 'external library'
+    library.mkdir()
     subprocess.run(['git', 'init', '-q', str(worktree)], check=True)
     system = tmp_path / 'system heaps'
     user = tmp_path / 'user heaps'
@@ -42,6 +43,7 @@ case $1 in
   version) echo Fixture ;;
   getenv)
     case $3 in
+      ISABELLE_MCP_LIBRARY_HOME) printf '%s\\n' ''' + shlex.quote(str(library)) + ''' ;;
       ISABELLE_HEAPS) printf '%s\\n' "$ISABELLE_HEAPS" ;;
       ISABELLE_HEAPS_SYSTEM) printf '%s\\n' "$ISABELLE_HEAPS_SYSTEM" ;;
       ISABELLE_HOME) printf '%s\\n' "$ISABELLE_HOME" ;;
@@ -62,14 +64,14 @@ esac
     return worktree, Launcher('native', (str(fake),), 'fixture', worktree), user, base, poly
 
 
-def test_setup_registers_only_checkout_components_without_copying_heaps(environment):
+def test_setup_registers_external_library_and_checkout_components_without_copying_heaps(environment):
     worktree, launcher, user, base, _ = environment
     state = State(worktree, launcher)
     before = {p: p.read_bytes() for p in base.rglob('*') if p.is_file()}
     with state.locked():
         state.setup()
         assert (state.home / 'etc/components').read_text().splitlines() == [
-            str(worktree / 'mcp_library'), str(worktree / 'mcp'), str(worktree / 'mcp_test')]
+            str(worktree.parent / 'external library'), str(worktree / 'mcp'), str(worktree / 'mcp_test')]
         assert list((state.home / 'heaps').iterdir()) == []
         assert (state.home / 'etc/preferences').read_text() == 'system_heaps = false\n'
     assert all(p.read_bytes() == content for p, content in before.items())
@@ -244,3 +246,31 @@ def test_concurrent_commands_share_prepared_state_without_waiting_for_lifetime(e
     release.set()
     for thread in threads: thread.join()
     assert failures == []
+
+@pytest.mark.parametrize('registration', ['', 'internal'])
+def test_missing_or_internal_library_has_no_bundled_fallback(environment, monkeypatch, registration):
+    import tools.isabelle_worktree as module
+    worktree, launcher, *_ = environment
+    internal = worktree / 'mcp_library'
+    internal.mkdir()
+    original = module.invoke
+    monkeypatch.setattr(module, 'invoke', lambda launcher, args, **kwargs:
+        (str(internal) if registration else '') if args == ['getenv', '-b', 'ISABELLE_MCP_LIBRARY_HOME']
+        else original(launcher, args, **kwargs))
+    with pytest.raises(WorktreeError, match='register the external|outside the server'):
+        State(worktree, launcher)
+
+
+def test_changed_registration_refreshes_private_catalog(environment):
+    worktree, launcher, *_ = environment
+    first = State(worktree, launcher)
+    with first.prepared_lock(): pass
+    replacement = worktree.parent / 'replacement library'
+    replacement.mkdir()
+    fake = Path(launcher.command[0])
+    fake.write_text(fake.read_text().replace(str(first.library), str(replacement)))
+    second = State(worktree, launcher)
+    with second.prepared_lock():
+        registered = (second.home / 'etc/components').read_text().splitlines()
+        assert registered[0] == str(replacement)
+        assert str(first.library) not in registered

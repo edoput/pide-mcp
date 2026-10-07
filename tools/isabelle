@@ -39,6 +39,8 @@ def parse_launcher_args(argv: list[str]):
     parser.add_argument("--config", type=Path)
     parser.add_argument("--profile")
     parser.add_argument("--project", type=Path)
+    parser.add_argument("--installation", action="store_true",
+                        help="run in the selected installation's user state, without checkout components")
     parser.add_argument("--cleanup", action="store_true",
                         help="remove this checkout's private Isabelle state and exit")
     parser.add_argument("--inspect", action="store_true",
@@ -57,6 +59,16 @@ def main(argv=None) -> int:
         launcher = resolve_launcher(project=options.project, config=options.config,
                                     profile=options.profile)
         project = checkout(launcher.project)
+        if options.installation:
+            if options.inspect or options.cleanup or not arguments or arguments[0] == "planning-gate":
+                raise WorktreeError("--installation requires an Isabelle command and excludes --inspect/--cleanup")
+            invocation = launcher.invocation(arguments)
+            return run_supervised(invocation.argv, cwd=project,
+                                  environment=invocation.environment)
+        if arguments and arguments[0] in DIAGNOSTIC_COMMANDS and not options.inspect and not options.cleanup:
+            invocation = launcher.invocation(arguments)
+            return run_supervised(invocation.argv, cwd=project,
+                                  environment=invocation.environment)
         state = State(project, launcher)
         if options.inspect:
             if arguments: raise WorktreeError("--inspect does not accept an Isabelle command")
@@ -85,7 +97,7 @@ def main(argv=None) -> int:
                     "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME")
             actual = {key: probe(["getenv", "-b", key]) for key in keys}
             expected = {"ISABELLE_HOME_USER": str(state.home),
-                        "ISABELLE_MCP_LIBRARY_HOME": str(project / "mcp_library"),
+                        "ISABELLE_MCP_LIBRARY_HOME": str(state.library),
                         "ISABELLE_MCP_HOME": str(project / "mcp"),
                         "ISABELLE_MCP_TEST_HOME": str(project / "mcp_test")}
             print(json.dumps({
@@ -117,11 +129,6 @@ def main(argv=None) -> int:
             return run_supervised(
                 [str(project / "tools/planning-gate"), *arguments[1:]],
                 cwd=project, environment=environment)
-        diagnostic = arguments[0] in DIAGNOSTIC_COMMANDS
-        if diagnostic:
-            invocation = launcher.invocation(arguments)
-            return run_supervised(invocation.argv, cwd=project,
-                                  environment=invocation.environment)
         with state.prepared_lock():
             invocation = launcher.invocation(arguments, state.environment())
             return run_supervised(invocation.argv, cwd=project,

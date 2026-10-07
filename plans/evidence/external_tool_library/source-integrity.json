@@ -1,0 +1,12 @@
+{
+  "source_commit": "0dc3f562d989e46c673a2672d8435e5063e735bf",
+  "library_commit": "b169ee50084cae8db200891167e43e6c15807c68",
+  "changed_from_source": [
+    "README",
+    "Tests/check_scala.scala"
+  ],
+  "library_status": "",
+  "library_remotes": "",
+  "original_component_entries_preserved": true,
+  "internal_library_exists": false
+}

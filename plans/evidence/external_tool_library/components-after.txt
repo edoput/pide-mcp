@@ -1,0 +1,4 @@
+/home/edoput/repo/isabelle-mcp/mcp
+/home/edoput/repo/isabelle-mcp/mcp_test
+/home/edoput/repo/afp-current/afp-2026-08-12
+/home/edoput/repo/isabelle-tool-library

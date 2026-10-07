@@ -77,7 +77,14 @@ class State:
         self.base_heaps = base_heaps
         self.state = worktree / ".isabelle-worktree"
         self.lock = worktree / ".isabelle-worktree.lock"
-        self.components = [real_dir(p, "component") for p in (worktree / "mcp_library", worktree / "mcp", worktree / "mcp_test", *components)]
+        library = invoke(launcher, ["getenv", "-b", "ISABELLE_MCP_LIBRARY_HOME"], cwd=worktree).strip()
+        if not library:
+            raise WorktreeError("register the external tool library first: tools/isabelle --profile PROFILE "
+                                "--installation -- components -u /absolute/path/to/isabelle-tool-library")
+        self.library = real_dir(Path(library), "registered tool library")
+        if self.library.is_relative_to(worktree.resolve()):
+            raise WorktreeError("registered tool library must be outside the server checkout")
+        self.components = [real_dir(p, "component") for p in (self.library, worktree / "mcp", worktree / "mcp_test", *components)]
         self.roots = [real_dir(p, "session root") for p in roots]
         if len(set(self.components)) != len(self.components):
             raise WorktreeError("duplicate component path")

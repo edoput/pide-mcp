@@ -1,0 +1,3 @@
+checking base heaps without rebuilding them (Isabelle may compile configured Scala components)
+checking base heap root: /home/edoput/.isabelle/Isabelle2025-2/heaps
+private Isabelle state ready: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.isabelle-worktree/user/.isabelle/mcp-wt-1e9fdf18779b513b
