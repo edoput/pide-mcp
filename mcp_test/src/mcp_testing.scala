@@ -25,7 +25,7 @@ object MCP_Test_Config {
 
 class Fake_Backend extends MCP_Backend {
   val fake_root_context = "isabelle://context/theory/MCP_Tools"
-  def root_context(): MCP_Session.Result = MCP_Session.Ok(fake_root_context)
+  def root_context(ctx: Tool_Context): MCP_Session.Result = MCP_Session.Ok(fake_root_context)
   var stopped = false
   var extra_ml_tools: List[MCP_Session.Tool_Row] = Nil
   /* (plans/builtin_activation) settable builtin activation section --
@@ -36,11 +36,11 @@ class Fake_Backend extends MCP_Backend {
   var changed_handler: String => Unit = _ => ()
   override def set_changed_handler(handler: String => Unit): Unit =
     changed_handler = handler
-  /* rows carry full internal names + params like the real bridge; the
+  /* rows carry full internal names + schemas like the real bridge; the
      Handler's exposure() shortens "MCP_Tools.shout" to "shout" and
-     resolves tools/call back to the internal name; the params expand
+     resolves tools/call back to the internal name; the schemas expand
      into the mvp {input :: string} schema */
-  def ml_tools(context: String): MCP_Session.Tools_Reply = {
+  def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
     val rows = MCP_Session.Tool_Row(
       "MCP_Tools.shout", "uppercase the input", "string_fun",
       MCP_Session.Schema_Object(List(
@@ -48,32 +48,28 @@ class Fake_Backend extends MCP_Backend {
       MCP_Session.Tool_Annotations.default) :: extra_ml_tools
     val context_field = MCP_Session.Schema_Field(
       "context", MCP_Session.Schema_String,
-      "Optional target context URL; defaults to the startup root", false)
+      "Optional context URL; defaults to the startup root", false)
     MCP_Session.Tools_Reply(
-      rows.map(row => row.copy(
-        schema = row.schema match {
-          case MCP_Session.Schema_Object(fields) => MCP_Session.Schema_Object(fields :+ context_field)
-          case schema => schema
-        })), builtin_activation)
+      rows.map(row => row.copy(schema = row.schema match {
+        case MCP_Session.Schema_Object(fields) => MCP_Session.Schema_Object(fields :+ context_field)
+        case schema => schema
+      })), builtin_activation)
   }
-  def ml_run(name: String, args: JSON.Object.T,
+  def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =
     if (name == "MCP_Tools.shout") {
       args.get("input") match {
         case Some(input: String) => MCP_Session.Ok(input.toUpperCase)
         case None => MCP_Session.Error("Missing required argument: input")
+        case Some(_) => MCP_Session.Error("Argument input must be a string")
       }
     }
     else MCP_Session.Error("Unknown MCP tool " + quote(name))
-  def check_context(context: String): MCP_Session.Result =
+  def check_context(ctx: Tool_Context, context: String): MCP_Session.Result =
     if (context.startsWith("isabelle://context/theory/")) MCP_Session.Ok(context)
     else MCP_Session.Error("Malformed MCP context locator " + quote(context))
 
   var loaded_theories: Set[String] = Set("Loaded")
-  def load_theory(name: String, master_dir: String): MCP_Session.Result = {
-    loaded_theories += name
-    MCP_Session.Ok(name + ": ok")
-  }
   def unload_theory(name: String): MCP_Session.Result =
     if (name == "Image") {
       MCP_Session.Error(
@@ -84,7 +80,7 @@ class Fake_Backend extends MCP_Backend {
       MCP_Session.Ok("Unloaded " + quote(name))
     }
     else MCP_Session.Error("Cannot unload " + quote(name) + ": it was not loaded")
-  def check_theory(name: String, master_dir: String): MCP_Session.Result = {
+  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = {
     loaded_theories += name
     MCP_Session.Ok(name + ": ok")
   }
@@ -93,6 +89,8 @@ class Fake_Backend extends MCP_Backend {
   def list_theories_info(session: String): MCP_Session.Result =
     MCP_Session.Ok("   theory name\n   HOL.Main\n   HOL.Nat")
   def search_sources(pattern: String): MCP_Session.Result =
+    MCP_Session.Ok("   matching source lines\n   HOL.Main:1: theory Main")
+  def find_theories(pattern: String): MCP_Session.Result =
     MCP_Session.Ok("   matching theories\n   HOL.Main")
   private val fake_doc_catalog: List[Doc_Catalog.Section] =
     List(Doc_Catalog.Section("Isabelle Reference Manuals",
@@ -116,17 +114,17 @@ class Fake_Backend extends MCP_Backend {
    Not_Ready/Failed carry no backend field. */
 class Throwing_Backend extends MCP_Backend {
   private def boom: Nothing = throw new RuntimeException("backend touched unexpectedly")
-  def root_context(): MCP_Session.Result = boom
-  def ml_tools(context: String): MCP_Session.Tools_Reply = boom
-  def ml_run(name: String, args: JSON.Object.T,
+  def root_context(ctx: Tool_Context): MCP_Session.Result = boom
+  def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = boom
+  def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result = boom
-  def check_context(context: String): MCP_Session.Result = boom
-  def load_theory(name: String, master_dir: String): MCP_Session.Result = boom
+  def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
   def unload_theory(name: String): MCP_Session.Result = boom
-  def check_theory(name: String, master_dir: String): MCP_Session.Result = boom
+  def check_theory(ctx: Tool_Context, name: String, master_dir: String): MCP_Session.Result = boom
   def list_sessions_info(): MCP_Session.Result = boom
   def list_theories_info(session: String): MCP_Session.Result = boom
   def search_sources(pattern: String): MCP_Session.Result = boom
+  def find_theories(pattern: String): MCP_Session.Result = boom
   def doc_list(pattern: String): MCP_Session.Result = boom
   def doc_read(name: String, section: String, lines: String): MCP_Session.Result = boom
   def stop(): Unit = boom
