@@ -1,0 +1,175 @@
+planning gate start HEAD: a11e0a98e8cad5628c34424155586a8da984ce38
+working tree: clean
+
+==> scala-build: compile production and test Scala components
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- scala_build
+<== PASS scala-build (exit 0, 3.7s)
+
+==> munit-catalog: write body-free MUnit metadata
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_test -M mcp_test/lib/munit-spec.json
+Wrote full test metadata manifest to "mcp_test/lib/munit-spec.json"
+<== PASS munit-catalog (exit 0, 5.9s)
+
+==> theories: build production and ML-unit theory sessions
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- build -d mcp/Tools MCP-Tools MCP-Tools-Tests MCP-HOL MCP-HOL-Tests
+0:00:05 elapsed time
+<== PASS theories (exit 0, 11.3s)
+
+==> theory-manifest: materialize structured theory-test exports
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_theory_metadata -M mcp_test/lib/isabelle-spec.json
+Wrote full Isabelle test metadata manifest to "mcp_test/lib/isabelle-spec.json"
+<== PASS theory-manifest (exit 0, 5.0s)
+static closure: PASS (25 plans; 416 tests; 39 reviewed legacy gaps)
+
+==> spec-gate: run compatibility spec and prose drift checks
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.venv/bin/python tools/spec_gate.py --test-manifest mcp_test/lib/munit-spec.json --theory-manifest mcp_test/lib/isabelle-spec.json
+
+registry
+  PASS  plans/ASSUMPTIONS matches plans/
+
+plan status
+  PASS  every plan carries a status: line
+  PASS  exactly one status: line per plan
+  PASS  plans/README agrees with each plan header
+
+spec ids
+  PASS  every spec section carries an id
+  PASS  ids are well formed
+  PASS  ids are unique
+  PASS  supersedes/superseded_by resolve
+  PASS  ids cited by CHANGELOG/plans exist in spec
+
+refinement queue
+  PASS  every 'spec refinement' carries OPEN or FOLDED <date>
+
+citation coverage
+
+Isabelle manifest
+  PASS  Isabelle manifest is current, complete, and semantically valid
+
+munit manifest
+  PASS  manifest identifies the current test-layer registry
+  PASS  manifest identifies the current compiled test jar
+  PASS  munit manifest is structurally and semantically valid
+  note  96/214 assumptions cited by a test (44%)
+  PASS  no test cites an unknown assumption id
+
+test obligations
+  note  78/130 test obligations are linked (60%)
+  note  bridge        5 unlinked, e.g. doc_list#T5, doc_read#T7, readiness#T7
+  note  bridge,scala-unit   1 unlinked, e.g. list_theories#T1
+  note  e2e           9 unlinked, e.g. check_theory#T4, check_theory#T9, find_theories#T6
+  note  scala-unit    6 unlinked, e.g. list_sessions#T2, list_sessions#T3, list_theories#T2
+  note  tooling-unit  29 unlinked, e.g. plan_format#T1, plan_format#T2, plan_format#T3
+  note  unstated      2 unlinked, e.g. list_sessions#T1, readiness_catalog#T6
+
+spec gate: all checks pass
+<== PASS spec-gate (exit 0, 1.4s)
+
+==> tooling-unit: run planning-gate tooling tests
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.venv/bin/python -m pytest -q tools/planning_gate/tests
+........................................................................ [ 56%]
+.......................................................                  [100%]
+127 passed in 6.04s
+<== PASS tooling-unit (exit 0, 6.5s)
+
+==> scala-unit: run the complete Scala unit layer
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_test -L scala-unit
+Wrote full test metadata manifest to "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test/lib/munit-spec.json"
+Running test layer scala-unit
+All tests passed
+<== PASS scala-unit (exit 0, 17.7s)
+
+==> scala-performance: run the explicit Scala performance budgets
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_test -L scala-performance
+Wrote full test metadata manifest to "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test/lib/munit-spec.json"
+Running test layer scala-performance
+All tests passed
+<== PASS scala-performance (exit 0, 6.2s)
+
+==> heap: run the complete fresh-heap layer
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_test -L heap -d mcp/Tools
+Wrote full test metadata manifest to "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test/lib/munit-spec.json"
+Running test layer heap
+All tests passed
+<== PASS heap (exit 0, 33.0s)
+
+==> bridge: run the complete live PIDE bridge layer
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/isabelle --project /home/edoput/.codex/worktrees/a90c/isabelle-mcp -- mcp_test -L bridge -d mcp/Tools
+Wrote full test metadata manifest to "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test/lib/munit-spec.json"
+Running test layer bridge
+Checking session image MCP-Tools ...
+Session image MCP-Tools: reused
+Starting session MCP-Tools ...
+Starting session MCP-Tools ...
+Checking session image MCP-Tools ...
+Session image MCP-Tools: reused
+Starting session MCP-Tools ...
+Loading 3 theories ...
+Starting session MCP-Tools ...
+Starting session MCP-Tools ...
+Loading 2 theories ...
+Loading 2 theories ...
+Loading 2 theories ...
+Starting session MCP-Tools ...
+Loading 2 theories ...
+Checking session image MCP-Tools ...
+Session image MCP-Tools: reused
+Starting session MCP-Tools ...
+Loading 2 theories ...
+*** Unowned PIDE bridge reply for hello id selector-initial
+*** Unowned PIDE bridge reply for hello id selector-missing-0
+*** Unowned PIDE bridge reply for hello id selector-duplicate-0
+*** Unowned PIDE bridge reply for hello id selector-missing-1
+*** Unowned PIDE bridge reply for hello id selector-duplicate-1
+*** Unowned PIDE bridge reply for hello id selector-missing-2
+*** Unowned PIDE bridge reply for hello id selector-duplicate-2
+*** Unowned PIDE bridge reply for hello id selector-malformed
+*** Unowned PIDE bridge reply for hello id selector-name
+*** Unowned PIDE bridge reply for hello id selector-non-end
+*** Unowned PIDE bridge reply for hello id selector-stale-hello
+*** Unowned PIDE bridge reply for tools id selector-stale-call
+*** Unowned PIDE bridge reply for tools id selector-fresh
+Starting PIDE session MCP-Tools for MCP_Bridge_Tests ...
+Checking session image MCP-Tools ...
+Session image MCP-Tools: reused
+Starting session MCP-Tools ...
+Starting session MCP-Tools ...
+Starting PIDE session MCP-HOL for MCP_Theory_Bridge_Tests ...
+Checking session image MCP-HOL ...
+Session image MCP-HOL: reused
+Starting session MCP-HOL ...
+Starting PIDE session MCP-Tools-Tests for MCP_Run_Tool_Async_Tests ...
+Checking session image MCP-Tools-Tests ...
+Session image MCP-Tools-Tests: build required
+Building MCP-Tools-Tests ...
+Finished MCP-Tools-Tests (0:00:02 elapsed time)
+Session image MCP-Tools-Tests: build completed
+Starting session MCP-Tools-Tests ...
+Checking session image MCP-Bridge-Deadline-Fixture ...
+Session image MCP-Bridge-Deadline-Fixture: build required
+Building MCP-Bridge-Deadline-Fixture ...
+Finished MCP-Bridge-Deadline-Fixture (0:00:00 elapsed time)
+Session image MCP-Bridge-Deadline-Fixture: build completed
+Starting session MCP-Bridge-Deadline-Fixture ...
+Starting PIDE session MCP-Tools-Tests for MCP_Bridge_Shutdown_Tests ...
+Checking session image MCP-Tools-Tests ...
+Session image MCP-Tools-Tests: reused
+Starting session MCP-Tools-Tests ...
+All tests passed
+<== PASS bridge (exit 0, 123.0s)
+
+==> e2e: run every registered procedural end-to-end case
+    argv: /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.venv/bin/python -m mcp.test.e2e run --all
+e2e: running 6 case(s) with 1 worker(s)
+PASS e2e connection cancellation under saturation and JSON-RPC batches (exit 0)
+PASS e2e connection EOF drain for zero, one, many, and deadline cancellation (exit 0)
+PASS e2e connection lifecycle, single-client ownership, and backend readiness (exit 0)
+PASS e2e concurrent serve-loop regression (exit 0)
+PASS e2e duplicate session-directory startup regression (exit 0)
+PASS e2e public protocol, retained tools, and context execution (exit 0)
+e2e: 6 passed; 0 failed
+<== PASS e2e (exit 0, 210.0s)
+repository integrity: PASS
+execution evidence: {"accepted":true,"failures":[],"producer_catalog":{"after_sha256":"sha256:fbdafd8f469d55814e1453390646af4487c1270b3e4f6572a50d73b96dbea09e","before_sha256":"sha256:fbdafd8f469d55814e1453390646af4487c1270b3e4f6572a50d73b96dbea09e"},"repository":{"end":{"dirty_paths":[],"head":"a11e0a98e8cad5628c34424155586a8da984ce38","tracked_tree_sha256":"sha256:844acfe34ed75d99f2765c18b7d71e96b73d14ce4b229967f98b32c3e03e9d6d"},"start":{"dirty_paths":[],"head":"a11e0a98e8cad5628c34424155586a8da984ce38","tracked_tree_sha256":"sha256:844acfe34ed75d99f2765c18b7d71e96b73d14ce4b229967f98b32c3e03e9d6d"}},"required_steps":["scala-build","munit-catalog","theories","theory-manifest","spec-gate","tooling-unit","scala-unit","scala-performance","heap","bridge","e2e"],"schema":"isabelle-mcp.planning-gate-execution/v1","static_closure_passed":true,"steps":[{"duration_seconds":3.6721141869784333,"id":"scala-build","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":5.876813675015001,"id":"munit-catalog","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":11.292030052019982,"id":"theories","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":5.024013907997869,"id":"theory-manifest","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":1.4209447209723294,"id":"spec-gate","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":6.477856699988479,"id":"tooling-unit","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":17.703007123986026,"id":"scala-unit","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":6.177098351996392,"id":"scala-performance","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":33.01240530598443,"id":"heap","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":122.97834848801722,"id":"bridge","passed":true,"returncode":0,"timed_out":false},{"duration_seconds":210.0102284650202,"id":"e2e","passed":true,"returncode":0,"timed_out":false}]}
+planning gate done: PASS

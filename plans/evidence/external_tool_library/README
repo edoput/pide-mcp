@@ -52,3 +52,9 @@ Evidence:
   failure, changed registration refresh, and installation registration bootstrap.
 
 Distribution remains local. Licensing is undecided; no license is invented.
+
+Final acceptance: all 11 required stages PASS at clean checkpoint
+a11e0a98e8cad5628c34424155586a8da984ce38; all 6 e2e cases passed.
+See acceptance.txt and execution.json. Independent read-only checkpoint review
+found no actionable P0/P1/P2; see review.txt. The final follow-up commit only
+records this evidence and does not change implementation.

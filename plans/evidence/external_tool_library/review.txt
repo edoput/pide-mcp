@@ -1,0 +1,13 @@
+Independent checkpoint review
+Checkpoint: a11e0a9
+Base: 0dc3f562d989e46c673a2672d8435e5063e735bf
+Detached worktree: /tmp/isabelle-external-review-a11e0a9
+Reviewer: gpt-5.6-luna, high reasoning, empty conversation fork, read-only.
+
+Outcome: no actionable P0/P1/P2 findings.
+Reviewer checked registered external path validation, component ordering,
+installation/private-state separation, changed-registration refresh, removal of
+internal fallback, and committed verification evidence. git diff --check and
+Python parsing passed. Reviewer did not run pytest because system Python lacked
+pytest; primary agent's 35 focused tests used the already configured project venv.
+No code repairs required. Full acceptance is recorded separately.
