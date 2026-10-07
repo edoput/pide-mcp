@@ -302,6 +302,21 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
       "path" -> "Demo.thy",
       "edits" -> List(JSON.Object("old_text" -> "old", "new_text" -> "new")))),
       MCP_Session.Ok("Demo.thy:1"))
+    expect_error(session.ml_run(Tool_Context.detached, "MCP_Tools.edit_summary", JSON.Object(
+      "path" -> "Demo.thy",
+      "edits" -> List(JSON.Object(
+        "old_text" -> "old", "new_text" -> "new", "extra" -> "undeclared")))),
+      containing = "edits.0.extra")
+    expect_error(session.ml_run(Tool_Context.detached, "MCP_Tools.edit_summary", JSON.Object(
+      "path" -> "Demo.thy",
+      "edits" -> List(JSON.Object("old_text" -> 1.5, "new_text" -> "new")))),
+      containing = "integer JSON numbers only")
+    expect_error(session.ml_run(Tool_Context.detached, "MCP_Tools.edit_summary", JSON.Object(
+      "path" -> "Demo.thy",
+      "edits" -> List(JSON.Object("old_text" -> 2147483648L, "new_text" -> "new")))),
+      containing = "must be a string")
+    assertEquals(session.ml_run(Tool_Context.detached, "MCP_Tools.edit_summary", JSON.Object(
+      "path" -> "After.thy", "edits" -> List.empty[JSON.T])), MCP_Session.Ok("After.thy:0"))
   }
 
   test("bridge: ml_run round trip") {

@@ -383,7 +383,32 @@ in
         required = false, default = NONE, description = "collision"}], constraints = [],
        form = MCP_Tool.String_Fun, annotations = MCP_Tool.read_only,
        run = fn _ => fn _ => "wrong"} base)));
+  val _ = \<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
+    MCP_Tool.declare (Binding.name "reserved_schema_field")
+      {description = "invalid", schema = MCP_Codec.Object
+         [{name = "context", schema = MCP_Codec.String,
+           description = "collision", required = true}],
+       params = [], constraints = [], form = MCP_Tool.String_Fun,
+       annotations = MCP_Tool.read_only, run = fn _ => fn _ => "wrong"} base)));
 end;
+
+val closed_codec = MCP_Codec.object
+  [MCP_Codec.field "known" MCP_Codec.string "known field" true]
+  (fn ctxt => fn path => fn entries =>
+    MCP_Codec.required MCP_Codec.string ctxt path entries "known");
+\<^assert> (MCP_Codec.decode closed_codec \<^context>
+  (MCP_Codec.V_Object [("known", MCP_Codec.V_String "ok")]) = "ok");
+\<^assert> (MCP_Protocol.run_tool \<^context> "MCP_Tools.edit_summary"
+  (MCP_Codec.V_Object
+    [("path", MCP_Codec.V_String "Demo.thy"),
+     ("edits", MCP_Codec.V_Array
+       [MCP_Codec.V_Object
+         [("old_text", MCP_Codec.V_String "old"),
+          ("new_text", MCP_Codec.V_String "new")]])]) = ("ok", "Demo.thy:1"));
+\<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
+  MCP_Codec.decode closed_codec \<^context>
+    (MCP_Codec.V_Object
+      [("known", MCP_Codec.V_String "ok"), ("extra", MCP_Codec.V_String "no")]))));
 
 (*Listing ignores target input: the root determines the catalogue even when
   the target string is malformed. Target resolution remains a run-time concern.*)

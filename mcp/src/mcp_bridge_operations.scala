@@ -5,7 +5,7 @@ Typed application payload codecs for the internal PIDE bridge.
 
 package isabelle.mcp
 
-import isabelle.{JSON, Value, XML}
+import isabelle.{JSON, XML}
 import isabelle.mcp.pide.BridgeOperation
 
 import scala.util.control.NonFatal
@@ -28,6 +28,12 @@ private[mcp] object McpBridgeProfile {
 
 
 private[mcp] object McpBridgeOperations {
+  final class InvalidJsonNumber(message: String) extends IllegalArgumentException(message)
+
+  private def invalidNumber(value: Any): Nothing =
+    throw new InvalidJsonNumber(
+      "MCP tool arguments support integer JSON numbers only; received " + value)
+
   private abstract class Operation[A](
     val name: String,
     val requestPayload: XML.Body
@@ -50,7 +56,13 @@ private[mcp] object McpBridgeOperations {
       { case null => (Nil, Nil) },
       { case s: String => (Nil, string(s)) },
       { case b: Boolean => (Nil, bool(b)) },
-      { case Value.Int(n) => (Nil, int(n)) },
+      { case n: Int => (Nil, string(n.toString))
+        case n: Long => (Nil, string(n.toString))
+        case n: Double if n.isWhole && Math.abs(n) <= 9007199254740992.0 =>
+          (Nil, string(BigDecimal(n).toBigInt.toString))
+        case n: Double => invalidNumber(n)
+        case n: Float => invalidNumber(n)
+        case n: Number => invalidNumber(n) },
       { case xs: List[_] => (Nil, list(encodeJson)(xs)) },
       { case JSON.Object(obj) => (Nil, list(pair(string, encodeJson))(obj.toList)) }
     ))(value)

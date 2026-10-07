@@ -209,9 +209,29 @@ fun list (codec: 'a T) : 'a list T =
 fun field name (codec: 'a T) description required =
   {name = name, schema = #schema codec, description = description, required = required};
 fun object fields decode : 'a T =
-  {schema = Object fields,
-   decode = fn ctxt => fn p => fn V_Object entries => decode ctxt p entries
-     | _ => expected "an object" p};
+  let
+    val names = map #name fields;
+    val duplicate_fields = duplicates (op =) names;
+    val _ =
+      if null duplicate_fields then ()
+      else error ("Duplicate MCP codec field " ^ quote (hd duplicate_fields));
+    fun decode_object ctxt p entries =
+      let
+        val entry_names = map #1 entries;
+        val duplicate_entries = duplicates (op =) entry_names;
+        val unknown = subtract (op =) names entry_names;
+        val _ =
+          if null duplicate_entries then ()
+          else error (path (hd duplicate_entries :: p) ^ " occurs more than once");
+        val _ =
+          if null unknown then ()
+          else error (path (hd unknown :: p) ^ " is not declared");
+      in decode ctxt p entries end;
+  in
+    {schema = Object fields,
+     decode = fn ctxt => fn p => fn V_Object entries => decode_object ctxt p entries
+       | _ => expected "an object" p}
+  end;
 fun required (codec: 'a T) ctxt p entries name =
   (case AList.lookup (op =) entries name of
     SOME value => #decode codec ctxt (name :: p) value
@@ -397,9 +417,21 @@ structure Registry =
 open Registry;
 
 fun declare binding (tool: tool) lthy =
-  if exists (fn p => #name p = "context") (#params tool)
-  then error "MCP tool parameter context is reserved for framework target selection"
-  else Registry.declare binding tool lthy;
+  let
+    val schema_fields =
+      (case #schema tool of MCP_Codec.Object fields => fields
+      | _ => error "MCP tool input schema must be an object");
+    val schema_names = map #name schema_fields;
+    val duplicate_fields = duplicates (op =) schema_names;
+    val _ =
+      if exists (fn p => #name p = "context") (#params tool) orelse
+         member (op =) schema_names "context"
+      then error "MCP tool parameter context is reserved for framework target selection"
+      else ();
+    val _ =
+      if null duplicate_fields then ()
+      else error ("Duplicate MCP tool schema field " ^ quote (hd duplicate_fields));
+  in Registry.declare binding tool lthy end;
 
 fun legacy_value args =
   let

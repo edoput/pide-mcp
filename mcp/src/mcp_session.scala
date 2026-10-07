@@ -653,8 +653,14 @@ class MCP_Session private(
 
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =
-    bridge_result(bridge.call(
-      McpBridgeOperations.runTool(context, name, args), ctx.cancellation))
+    try {
+      bridge_result(bridge.call(
+        McpBridgeOperations.runTool(context, name, args), ctx.cancellation))
+    }
+    catch {
+      case exn: McpBridgeOperations.InvalidJsonNumber =>
+        MCP_Session.Error(exn.getMessage)
+    }
 
   /* Validate and canonicalize an opaque context locator in ML. */
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result =
