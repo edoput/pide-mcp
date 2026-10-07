@@ -1,0 +1,250 @@
+Wrote full test metadata manifest to "/home/edoput/.codex/worktrees/a90c/isabelle-mcp/mcp_test/lib/munit-spec.json"
+Running test layer scala-unit
+PASS [functional] Scala runner exposes every blocking layer independently and all means their union
+PASS [functional] test layers are loaded parametrically from the shared registry
+PASS [functional] spec metadata export includes every registered suite
+PASS [functional] MUnit metadata distinguishes functional assertions from performance budgets
+PASS [functional] spec metadata discovery is deterministic and does not evaluate test bodies
+PASS [functional] spec metadata rejects malformed and mistyped links at registration
+PASS [functional] spec metadata rejects incomplete suite registries before writing
+PASS [functional] test-layer registry rejects malformed or ambiguous entries
+PASS [functional] spec metadata discovery body sentinel
+PASS [functional] Isabelle metadata manifest is deterministic and uses the shared ML layer
+PASS [functional] Isabelle metadata exporter rejects incomplete and duplicate input
+PASS [functional] typed JSON-RPC values preserve single, batch, empty-batch, and malformed framing
+PASS [functional] stdio and scripted data planes obey the same receive contract
+PASS [functional] stdio input is strict UTF-8
+PASS [functional] data planes serialize complete UTF-8 single and batch envelopes
+PASS [functional] data-plane sends are complete and lossless under concurrent callers
+PASS [functional] stdio send reports an output failure
+PASS [functional] Handler delegates typed application operations while retaining response IDs
+PASS [functional] application port receives no wire identity and Handler keeps control operations
+PASS [functional] failed ready root listing emits one correlated error without a fallback catalogue
+PASS [functional] bridge policy validates all named resource bounds together
+PASS [functional] bridge call ids come from an independent per-bridge string generator
+PASS [functional] heterogeneous pending calls resolve reverse-order replies by internal id
+PASS [functional] known invalid replies fail only their owner and unowned replies diagnose
+PASS [functional] pending admission is bounded without a queue and recovers capacity
+PASS [functional] all three domain operations use the single v1 command and result function
+PASS [functional] each call selects the current root and a failed selection leaves capacity reusable
+PASS [functional] drain acknowledgements have an exact control-envelope shape
+PASS [functional] ordinary result envelopes reject every duplicate and extra property
+PASS [functional] reply size protocol decodes structured too_large and rejects malformed counts
+PASS [functional] reply size limit admits exact envelopes and rejects raw oversized replies before decoding
+PASS [functional] reply size oversized replies without a safe outer id only diagnose
+PASS [functional] reply size routes oversized control replies and malformed outer functions
+PASS [functional] missing outer result identity immediately rejects the inner owner
+PASS [functional] outer correlation terminalizes malformed bodies without crossing owners
+PASS [functional] base-profile hello gates ordinary calls and accepts extra operations
+PASS [functional] startup hello is single-flight and keeps its first waiter as owner
+PASS [functional] a re-entrant successful hello remains first after send throws
+PASS [functional] largest accepted startup timeout does not overflow into immediate expiry
+PASS [functional] the base profile requires exactly the surviving operations
+PASS [functional] an operation omitted from hello is rejected locally without a call envelope
+PASS [functional] startup hello rejects a wrong revision, missing operation, and malformed reply
+PASS [functional] startup hello fails on transport failure and bounded no-reply timeout
+PASS [functional] a timed-out startup hello cannot reopen the bridge through a late reply
+PASS [functional] status operation payloads preserve structured PIDE markup as XML bodies
+PASS [functional] production transport recognizes only unknown correlated MCP results
+PASS [functional] one PideBridge over a scripted transport correlates reverse replies
+PASS [functional] cancellation is ordered around dispatch and loses cleanly to a reply
+PASS [functional] send failure and transport termination fail owned calls without leaks
+PASS [functional] stop sends ordered cancellation then one drain and shares its acknowledgement
+PASS [functional] a re-entrant drain acknowledgement remains first after send throws
+PASS [functional] session termination is reported only after session stop succeeds
+PASS [functional] owned root files are disposed after a failed stop without claiming termination
+PASS [functional] drain timeout requires session termination before Stopped
+PASS [functional] correlated drain protocol failures require the forced-stop fallback
+PASS [functional] drain-shaped replies immediately reject an ordinary owner
+PASS [functional] drain send and transport failures require the forced-stop fallback
+PASS [functional] ordinary bridge deadline races have one winner and recover capacity
+PASS [functional] cancellation and stop remove ordinary bridge deadlines
+PASS [functional] synchronous decoder rejection cancels work already handed to the transport
+PASS [functional] unknown result function fails its known owner and cancels the sent call
+PASS [functional] payload measurement records every operation request and reply plus named large reply categories
+PASS [functional] payload measurement is deterministic and maxima are derived from cases
+PASS [functional] payload measurement retains reviewed large source-text bases through serialization
+PASS [functional] payload measurement rejects incomplete request and reply operation coverage
+PASS [functional] payload measurement check mode rejects stale artifacts without rewriting them
+PASS [functional] connection policy validates leaves and snapshots options once
+PASS [functional] MCP 2025-03-26 rules classify valid and invalid wire messages
+PASS [functional] lifecycle accepts only the MCP 2025-03-26 transition table
+PASS [functional] deterministic schedulers execute sequentially with no waiting queue
+PASS [functional] one kernel contract runs against deterministic and bounded schedulers
+PASS [functional] stdio data plane and bounded scheduler run the kernel contract together
+PASS [functional] request ids accept strings and integers, reject fractional numbers and null
+PASS [functional] request registry owns terminal dispositions and releases ordinary capacity once
+PASS [functional] cancellation callbacks are exactly-once, outside registry ownership, and suppress stale completion
+PASS [functional] timeout and shutdown propagate cancellation without consuming late worker completion
+PASS [functional] request timeout and worker completion race to one response and one disposition
+PASS [functional] kernel reserves rejected request IDs before lifecycle admission
+PASS [functional] typed list_changed notifications are emitted only after Ready
+PASS [functional] batch aggregation uses the same application, scheduler, and registry path
+PASS [functional] notification-only batches emit no frame
+PASS [functional] revision rules reject empty and initialize batches as one non-array error
+PASS [functional] batch aggregates invalid non-object elements with null ids
+PASS [functional] same-batch cancellation omits its slot and suppresses the late worker result
+PASS [functional] all-cancelled batch responses emit neither an empty array nor a late result
+PASS [functional] batch response order follows completion order, not input order
+PASS [functional] final close aborts unresolved batch contexts without a post-close aggregate
+PASS [functional] aggregate emission and final close linearize under the batch output lock
+PASS [functional] registry detects foreign and duplicate tokens and applies every invariant reaction
+PASS [functional] direct-handoff scheduler reserves exactly its bound with no task queue
+PASS [functional] kernel rejects a scheduler whose execution capacity disagrees with policy
+PASS [functional] initialize response selects the configured revision and injected server identity
+PASS [functional] scheduler permits are one-shot and shutdown consumes unstarted work
+PASS [functional] kernel saturates the configured bound without a waiting queue and recovers
+PASS [functional] cancellation immediately after admission abandons its permit and cannot run or reply
+PASS [functional] cancellation during saturation releases registry capacity before the worker permit
+PASS [functional] terminal cancellation callbacks run outside the kernel terminal lock
+PASS [functional] application timeout outcome leaves the public registry as terminal owner
+PASS [functional] worker errors and exceptions release capacity and emit one owned response
+PASS [functional] bounded workers may complete responses out of order
+PASS [functional] EOF drain handles zero and reverse-completing in-flight requests before close
+PASS [functional] maximum finite shutdown drain waits for admitted work instead of overflowing
+PASS [functional] EOF deadline terminalizes remaining work before close and suppresses late output
+PASS [functional] EOF drain waits for a winning response write before returning
+PASS [functional] an output failure closes kernel execution and never retries the response
+PASS [functional] output failure closes the gate before another completed worker can write
+PASS [functional] composition root retains each injected port behind the shared kernel contract
+PASS [functional] one-shot stdio runtime keeps one application instance for the full client lifetime
+PASS [functional] MCP Ready is independent from Isabelle backend readiness
+PASS [functional] initialize echoes protocolVersion
+PASS [functional] initialize without params falls back to default version
+PASS [functional] notifications/initialized gets no reply
+PASS [functional] ping replies with empty result
+PASS [functional] unknown method with id yields -32601
+PASS [functional] unknown notification is ignored
+PASS [functional] malformed json yields -32700
+PASS [functional] request without method yields -32600
+PASS [functional] serve drains accepted lifecycle requests before stopping on EOF
+PASS [functional] initialize never touches the backend, in any readiness state
+PASS [functional] tools/list answers while not ready with exactly the static builtin table
+PASS [functional] tools/call while not ready is isError (not a json-rpc error), naming the progress
+PASS [functional] Failed is reported distinctly from Not_Ready, carrying the failure message
+PASS [functional] Handler holds no cached backend -- a readiness transition is observed immediately
+PASS [functional] decode_message strips YXML position markup into readable text
+PASS [functional] decode_message round-trips a plain string with no markup unchanged
+PASS [functional] decode_message falls back to the raw string on malformed/partial YXML
+PASS [functional] plain_message decodes an exception's YXML-bearing message
+PASS [functional] Failed built via plain_message carries decoded text, not raw YXML bytes
+PASS [functional] application preserves a typed bridge timeout as a timeout outcome
+PASS [functional] application forwards the connection cancellation handle to every prover-backed path
+PASS [functional] tools/list reports the backend tools with the fixed schema
+PASS [functional] tools/call runs the tool
+PASS [functional] tools/call without input is a tool error
+PASS [functional] tools/call without name yields -32602
+PASS [functional] tools/call backend error is a tool error
+PASS [functional] retired resource methods are unsupported
+PASS [functional] builtin catalogue contains exactly the retained eight tools
+PASS [functional] load_theory is gone, not aliased
+PASS [functional] the same Handler obtains a fresh root for every list and default ML call
+PASS [functional] builtin names match the mcp tool-name regex
+PASS [functional] tools/list includes unload_theory/check_theory
+PASS [functional] tools/call check_theory reaches backend.check_theory
+PASS [functional] tools/call check_theory without master_dir reaches backend with an empty master_dir, not a missing-argument error
+PASS [functional] tools/list offers search_sources and find_theories as distinct tools
+PASS [functional] tools/call unload_theory on a never-loaded theory is a clean isError
+PASS [functional] tools/call unload_theory on an image theory is a clean isError naming the image tier
+PASS [functional] tools/call unload_theory on a loaded theory succeeds
+PASS [functional] tools/list includes list_sessions with readOnlyHint and idempotentHint
+PASS [functional] tools/call list_sessions reaches backend.list_sessions_info
+PASS [functional] tools/list includes list_theories with a required session parameter
+PASS [functional] tools/call list_theories reaches backend.list_theories_info
+PASS [functional] tools/list includes search_sources with a required pattern parameter
+PASS [functional] tools/call search_sources reaches backend.search_sources
+PASS [functional] tools/list includes doc_list with an optional pattern parameter
+PASS [functional] tools/call doc_list reaches backend.doc_list
+PASS [functional] tools/call doc_list with a pattern filters entry names
+PASS [functional] tools/list includes doc_read with name required, section/lines optional
+PASS [functional] tools/call doc_read reaches backend.doc_read
+PASS [functional] tools/list: a colliding ML tool does not shadow the list_sessions builtin
+PASS [functional] tools/list: an empty builtins section serves the full builtin table (availability floor)
+PASS [functional] tools/list: a builtin marked (name, false) is hidden from the listing
+PASS [functional] tools/list: a builtin marked (name, true) is listed (no different from absent)
+PASS [functional] tools/call: a builtin hidden via (name, false) is still callable
+PASS [functional] exposure: unambiguous entries get their base name
+PASS [functional] exposure: a base-name clash across theories qualifies both, dots become __
+PASS [functional] exposure: reserved (builtin) names force qualification or drop the entry
+PASS [functional] exposure: results always match the MCP tool-name regex
+PASS [functional] tools/call resolves an exposed qualified name to the internal row
+PASS [functional] ML tools advertise optional context while Scala builtins retain their own schemas
+PASS [functional] a context URL travels unchanged as a named argument while root selects the catalogue
+PASS [functional] tools/list renders a recursive typed object schema
+PASS [functional] tools/list renders optional scalar fields without pseudo-type metadata
+PASS [functional] tools/list expands a list-of param into {type: array, items: {...}} (plans/param_schema_v2 A8/A9)
+PASS [functional] tools/list gives a zero-param ML tool only the optional framework context
+PASS [functional] tools/list renders an ML row's own annotations record -- only the Some hints, and no "annotations" key at all for an all-absent record (plans/param_schema_v2 A10)
+PASS [functional] tools/call forwards ALL json arguments as named pairs
+PASS [functional] initialize declares only tools listChanged
+PASS [functional] serve emits list_changed through its live connection data plane
+PASS [functional] production serve rejects saturation without a waiting queue and recovers capacity
+PASS [functional] production deadline emits one timeout response and suppresses the late backend result
+PASS [functional] production EOF drains an ordinary reply before backend teardown
+PASS [functional] cancelling the request stops the derived Progress
+PASS [functional] a Progress derived after cancellation is already stopped
+PASS [functional] expose_interrupt throws once the request is cancelled
+PASS [functional] a detached context is never cancelled
+PASS [functional] check_limit is derived from the deadline, under it by the margin
+PASS [functional] no deadline means Isabelle's unlimited, not a zero-poll bound
+PASS [functional] a deadline shorter than one poll still allows one poll
+PASS [functional] flatMap stops at the bind once cancelled
+PASS [functional] an uncancelled tool composes through binds
+PASS [functional] an interrupt raised inside prover work becomes a value, not a throw
+PASS [functional] an ordinary failure inside prover work becomes a value
+PASS [functional] the tool receives the context's derived Progress, not a fresh one
+PASS [functional] find_theories reports sorted session-qualified names
+PASS [functional] find_theories with no matching name is a successful no-matches report
+PASS [functional] find_theories sees every catalogue entry
+PASS [functional] find_theories matches literal substrings, not regexes
+PASS [functional] find_theories with an empty pattern reports no matches
+PASS [functional] find_theories ignores source content: it is not search_sources
+PASS [functional] search_sources reports theory, line number and the matching line
+PASS [functional] search_sources with no matching content is a successful no-matches report
+PASS [functional] search_sources reads every catalogue entry's source
+PASS [functional] search_sources matches literal substrings, not regexes
+PASS [functional] search_sources with an empty pattern reads no source at all
+PASS [functional] a Unicode pattern matches the \\<symbol> form stored in sources
+PASS [functional] search_sources ignores theory names: it is not find_theories
+PASS [functional] search_sources bounds its output and says it truncated
+PASS [functional] an unreadable source is skipped rather than failing the whole search
+PASS [functional] json_args: a json array becomes repeated pairs in array order
+PASS [functional] json_args: a json integer becomes a bare (unquoted) string pair
+PASS [functional] Symbol.decode is idempotent on already-decoded text
+PASS [functional] Symbol.encode is a no-op on text that is already symbol notation
+PASS [functional] control symbols decode to marker glyphs, and round-trip through encode
+PASS [functional] symbols without a unicode code pass through decode unchanged
+PASS [functional] text_result decodes symbol notation for the client
+PASS [functional] text_result decodes error text too
+PASS [functional] text_result leaves already-unicode text alone
+PASS [functional] tools/call: symbol notation coming back from the prover reaches the client as unicode
+PASS [functional] tools/call: unicode sent by the model survives the round trip as unicode
+PASS [functional] isar-ref joins to session Isar_Ref
+PASS [functional] logics-ZF joins to session Logics_ZF
+PASS [functional] main joins to session Main
+PASS [functional] join maps every variant name to the session
+PASS [functional] join across sessions accumulates into one map
+PASS [functional] NEWS is a plain entry, not joined to a session
+PASS [functional] pattern isar* returns exactly the isar-ref entry
+PASS [functional] an unmatched pattern is an empty listing, not an error
+PASS [functional] empty pattern lists everything
+PASS [functional] Isar_Ref toc has more than 40 rows spanning multiple files
+PASS [functional] toc includes both chapter and section levels, all with a line
+PASS [functional] section extraction stops at the next same-level heading
+PASS [functional] an ambiguous section query returns candidates, not text
+PASS [functional] an unknown section query is No_Match, not an error
+PASS [functional] plain_read with an explicit lines window returns exactly that window
+PASS [functional] plain_read rejects a malformed lines range
+PASS [functional] a chapter-sized section read truncates with a narrow-the-section note
+PASS [functional] scanner heading count matches a raw line-start count
+PASS [functional] two colliding -d roots produce a Collision, and check() does not throw
+PASS [functional] a clean -d set produces an empty issue list
+PASS [functional] a nonexistent -d dir produces a Bad_Dir
+PASS [functional] a ROOT file with a syntax error produces a Root_Error
+PASS [functional] two bad -d dirs produce two issues, not just the first
+PASS [functional] a -d session colliding with a component is classified From_Components
+PASS [functional] render() is non-empty, multi-line, and names the session and both paths
+PASS [functional] render() of an empty issue list is empty
+PASS [functional] check() of an empty -d list is empty without forcing the baseline
+PASS [functional] a clean -d set never reports a Collision with only From_Components sites
+All tests passed

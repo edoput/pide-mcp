@@ -16,6 +16,7 @@ def environment(tmp_path):
     worktree = tmp_path / 'checkout with spaces'
     (worktree / 'mcp').mkdir(parents=True)
     (worktree / 'mcp_test').mkdir()
+    (worktree / 'mcp_library').mkdir()
     subprocess.run(['git', 'init', '-q', str(worktree)], check=True)
     system = tmp_path / 'system heaps'
     user = tmp_path / 'user heaps'
@@ -68,7 +69,7 @@ def test_setup_registers_only_checkout_components_without_copying_heaps(environm
     with state.locked():
         state.setup()
         assert (state.home / 'etc/components').read_text().splitlines() == [
-            str(worktree / 'mcp'), str(worktree / 'mcp_test')]
+            str(worktree / 'mcp_library'), str(worktree / 'mcp'), str(worktree / 'mcp_test')]
         assert list((state.home / 'heaps').iterdir()) == []
         assert (state.home / 'etc/preferences').read_text() == 'system_heaps = false\n'
     assert all(p.read_bytes() == content for p, content in before.items())

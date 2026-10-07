@@ -1,0 +1,316 @@
+Implementation checkpoint, 2026-10-07
+=====================================
+Branch: codex/verifier-native-library, baseline a7e856e25a57d6c9675f176b9d9349467d45aded.
+Checkout: /home/edoput/.codex/worktrees/a90c/isabelle-mcp.
+
+The first packaging milestone is implemented locally. The assessment below is
+retained as its design history; this checkpoint section states the actual scope.
+The two design/lifecycle artifacts live under plans/evidence so the repository's
+canonical plan registry does not mistake prose research artifacts for executable
+acceptance plans.
+
+Actual ownership:
+* mcp_library/etc/build.props owns mcp_library.jar, requiring Isabelle only.
+* mcp_library/src owns the unchanged protocol and deadline scheduler, the bridge
+  with only its PideBridge/SessionPideTransport class visibility widened, shared
+  McpToolData and the existing operation/profile code retargeted to that data.
+* MCP_Session re-exports McpToolData for existing server/test source references.
+* mcp_library/Tools owns all six unchanged ML implementation files, Registry,
+  Codecs, Cancellation theories, and generic MCP_Tool_Library declarations.
+* MCP-Tool-Library and MCP-Tool-Library-HOL are independent reusable sessions.
+* mcp/Tools/MCP_Tools keeps the existing example tools, built-in mirrors, and
+  qualified MCP_Tools.mcp_tools activation attribute. Existing MCP-Tools/MCP-HOL
+  entry points and server catalogue remain available.
+* The library component owns mcp_bridge_max_reply_bytes with unchanged default.
+* The project launcher registers library, server, test components in that order;
+  server/test build manifests reference the library jar rather than recompiling it.
+
+Manual PIDE attachment and the server's catalogue-change handler remain as before.
+No new async API, queue, response semantics, policy representation, protocol bytes,
+cancellation state or automatic attachment was introduced. Host-injected capacity
+and timing policy remain intact. The library README documents external inclusion.
+The native attachment/API proposals below are deferred beyond this milestone.
+
+Validation so far:
+* Separate library/server/test Scala compilation passed.
+* Explicit isolated recompilation and external-package consumer compilation passed;
+  all checkout-local ambient jars were excluded (Tests/check_scala.scala).
+* Library Pure/HOL and existing MCP-Tools-Tests/MCP-HOL-Tests builds passed.
+* Standalone HOL inclusion passes with no initial server catalogue and its own tool.
+* Heap and live PIDE bridge layers passed.
+* Scala unit layer: 247 tests passed after correcting a pre-existing dispatch-order
+  assumption in the oversized-reply test. The stalled run was stopped after a JVM
+  dump located first.join at line 522; the fixture started two futures without
+  observing which dispatched first. The repair waits for the first dispatch before
+  starting the second, with no production behavior change.
+* Byte-identity and jar-ownership checks are in source-preservation.txt.
+* Full planning-gate acceptance is BLOCKED by missing checkout .venv and pinned
+  Python test dependencies. No dependencies were installed without authorization.
+
+Independent review and full-gate evidence are not yet claimed. The new standalone
+consumer validates compile-time access and theory inclusion, not a second server's
+runtime adapter. No remote fork, distribution, merge or publication occurred.
+
+Historical extraction assessment follows
+========================================
+
+Verifier-native library extraction assessment
+============================================
+
+Status: completed initial investigation and design deliverable; not an
+implemented extraction or independent compilation result.
+Baseline: a7e856e25a57d6c9675f176b9d9349467d45aded, detached HEAD.
+Date: 2026-10-07. Production source remains unchanged.
+Companion: lifecycle in this directory.
+
+Current decision
+----------------
+Assess and extract the existing design; do not redesign mechanisms that already
+serve the purpose. This supersedes the proposed consuming channel, per-invocation
+mailbox, shared response queue, and exhaustion API. Those were alternatives, not
+necessary extraction work. Streaming remains outside scope. Shared PIDE attachment
+and host-owned process drain remain the accepted ownership direction.
+
+Verdict
+-------
+The existing design is structurally extractable. Source ownership, visibility,
+component configuration, and host attachment need work; response delivery does
+not. Preserve the shared pending registry, per-invocation typed promises, IDs,
+version-one envelopes, operation decoders, ML execution/cancellation/cleanup,
+and drain. Independent compilation has not yet demonstrated this assessment.
+
+Existing mechanism and why it suffices
+-------------------------------------
+mcp/src/mcp_pide_bridge.scala:
+* PendingRegistry.Call (335): ID and typed Promise[BridgeResult[A]].
+* PendingRegistry (347): shared map of IDs to typed decoders and promises.
+* register (386): allocates ownership; complete (405) removes ownership before
+  decoding and fulfillment. fail/drain provide competing terminal paths.
+* call (563): register, hook cancellation, arm deadline, dispatch, then join.
+* cancel (656): settle locally, clear deadline, send ML cancel if dispatched.
+
+The current engine already allows concurrent callers and out-of-order replies.
+Reading A cannot consume B. No extra response dispatcher or queue is necessary.
+The registry releases its entry at settlement; retained result lifetime follows
+references to its promise/handle. Repeated reads are possible, but do not require
+a module-wide completed-response archive. Preserve this existing behavior.
+
+Necessary API exposure for the accepted asynchronous submission requirement:
+return the existing call handle after dispatch instead of joining inside submit;
+keep call as submission followed by waiting. Preserve immediate admission failure
+as Either rather than adding an always-successful handle allocation convention.
+Illustrative shape, not compiled or a final naming commitment:
+
+  trait Invocation[A] {
+    def result: BridgeResult[A]   // joins the existing private promise
+    def cancel(): Unit           // delegates to the existing bridge cancel(id)
+  }
+
+  trait ToolClient {
+    def submit[A](operation: BridgeOperation[A],
+      cancellation: BridgeCancellation): Either[BridgeFailure, Invocation[A]]
+
+    final def call[A](operation: BridgeOperation[A],
+      cancellation: BridgeCancellation): BridgeResult[A] =
+      submit(operation, cancellation).flatMap(_.result)
+  }
+
+The host supplies ToolClient after its attachment/catalogue has become ready.
+Neither method takes a Session or Proof.context. BridgeOperation[A] keeps its
+existing name/requestPayload/decodeReply contract. Existing tools, runTool and
+checkContext operation constructors and their argument encodings can move
+unchanged for the first compile boundary. Their legacy context payload string
+is not target selection: ML ignores it for tools/run_tool, and reads an optional
+locator from the run_tool argument object's reserved context field instead.
+
+Example using the existing operation shape (types relocated, not redesigned):
+
+  val operation = McpBridgeOperations.runTool(
+    catalogueLocator, "Example.inspect", args)
+  client.submit(operation, cancellation) match {
+    case Left(failure) => reportSubmissionFailure(failure)
+    case Right(invocation) =>
+      // Caller can retain invocation, do other work, or invoke cancel().
+      reportOutcome(invocation.result)
+  }
+
+catalogueLocator above is the existing payload field, NOT an instruction to
+switch this client's bound catalogue. To target a different execution context,
+args may contain "context" -> locator; omitting it uses the catalogue context.
+The callbacks reportSubmissionFailure/reportOutcome are caller code, not library
+response callbacks. Admission failure remains distinct from an admitted call
+that later fails. A synchronous/re-entrant reply may settle before submit returns.
+
+Keep the writable promise private. Existing BridgeCancellation is already a
+server-independent cancellation port. The proposed handle.cancel convenience
+forwards to the existing bridge cancel route; it adds no cancellation state.
+Do not expose Promise.cancel as bridge cancellation. No new ML
+lifecycle, callback stream, or response-consumption protocol is required.
+
+Source/dependency cut
+---------------------
+Paths below are repository-relative; symbols identify the inspected blocks.
+
+1. Extractable without behavioral redesign
+* mcp/Tools/MCP_Registry.thy + mcp_registry.ML: Generic_Data/name-space registry,
+  activation, declaration notifications; Pure-based.
+* MCP_Codecs.thy + mcp_codecs.ML: theory-local codecs, schemas and decoding.
+* mcp_context_locator.ML: resolver registry, locator syntax and ML resolution.
+* MCP_Cancellation.thy + mcp_cancellation.ML: existing process-wide executor.
+* mcp_tool_runtime.ML: typed_run and typed_capture; retain buffered capture.
+* mcp_bridge.ML: operation registry, root validation, protocol command, bounded
+  terminal publication. Needs its option declaration packaged with it (below).
+* mcp/src/mcp_pide_protocol.scala: existing request/reply encoding and validation.
+* PendingRegistry and bridge lifecycle in mcp_pide_bridge.scala: move intact.
+* mcp_deadline_scheduler.scala: depends on Scala/JDK only; reusable as written.
+* mcp/Tools/HOL/MCP.thy: retain HOL-anchored import adapter and its regressions.
+
+2. Necessary source ownership and public visibility changes
+* mcp_bridge_operations.scala refers to MCP_Session.Result, Tools_Reply and
+  decode_tools_reply. Move Result/Ok/Error, schema/annotation/row/catalogue types
+  and their decoders out of MCP_Session (lines 194-273) into the library. Server
+  imports/aliases may preserve existing source usage. Do not move MCP_Backend,
+  server boot, document editing or built-in tools along with these types.
+* PideBridge imports McpBridgeProfile. This is a small value containing a name
+  and required operation names, not an essential server dependency. It can move
+  with the operations unchanged; no replacement profile protocol is necessary.
+* PideBridge, SessionPideTransport, McpBridgeOperations and McpBridgeProfile have
+  private[mcp] access. Expose a narrow usable entry point for external adapters;
+  keep registry internals and test-only functions private. Renaming all packages
+  or protocol identifiers is not a prerequisite for separate compilation.
+* MCP_Tools.thy combines generic declaration/parser/protocol code with a final
+  block enumerating this server's built-in mirrors. Move only that block into a
+  server-owned importing theory. Keep Builtin form and the two-section catalogue
+  encoding initially, so existing bytes and activation behavior remain unchanged.
+* mcp/Tools/mcp_bridge.ML:max_reply_bytes reads Options.default_int
+  "mcp_bridge_max_reply_bytes". Move that declaration from mcp/etc/options to the
+  library component; preserve name/default and avoid duplicate declarations.
+  This is a concrete runtime dependency, not just a Scala compilation issue.
+* mcp_session.scala:ChangeHandler receives MCP.tools_changed. Make that receiving
+  hook available at the library attachment; keep JSON-RPC list_changed mapping
+  in the server. These are catalogue notifications, not invocation streaming.
+
+3. Host adapter responsibilities that should remain outside the core
+* Headless process startup/stop, loading and pinning the catalogue document,
+  temporary RootDocument wrapper ownership, server options and connection policy.
+* RootDocument.selector uses generic PIDE snapshot operations, but its class also
+  owns Headless resources and calls MCP_Server.plain_message. The existing root
+  selector callback is already the separation point: leave the whole host class
+  in the server first. A reusable selector helper is optional, not an extraction
+  prerequisite. Keep theory/node/command/exec identity validation unchanged.
+* SessionPideTransport uses base Session operations despite accepting
+  Headless.Session. Preserve it as the current adapter; widening to Session is
+  a small attachment generalization, not a new transport implementation.
+* Server-exposed tool names, JSON-RPC errors, scheduling, documents, source search,
+  documentation and built-in dispatch remain server-owned.
+
+Native attachment and lifecycle limits
+--------------------------------------
+Native source inspected from local Flatpak deployment
+562dba603fa95c72982c2e3db8d2782acbc0a4f3170905081e5098aaafe0f72e,
+ISABELLE_ID 89701cf1768e, files/src/Pure/PIDE:
+* session.scala:117: Protocol_Handler.init receives the live Session.
+* session.scala:604: services are discovered/initialized at prover startup.
+* protocol_handlers.scala: handler class/function names are unique per session;
+  exit clears handlers; no individual unregister operation is exposed.
+* headless.scala:46: Headless.Session extends base Session.
+
+No session parameter is needed on invocation. The engine already accepts
+PideTransport and a root-selector callback rather than a session. A running
+prover and evaluated catalogue still have to be attached by the host. Native
+service initialization can supply that attachment internally. Implementing the
+accepted PIDE-managed service is integration work beyond merely moving sources;
+it need not alter pending ownership, promises or ML lifecycle. Avoid duplicate
+handler registration and reserve drain for the host shutdown path. The existing
+transport close only detaches its all_messages consumer, not the handler itself.
+
+The current engine binds a root-selector callback at construction. Extract that
+single catalogue binding as it stands. Multiple independently bound catalogue
+clients sharing one attachment would need additional routing/composition work;
+do not implement that merely because attachment sharing is accepted.
+
+Catalogue lookup/activation precedes optional target locator resolution in ML.
+No locator means the catalogue context. Do not introduce target-dependent tool
+signatures, constructed contexts on calls, or heap-only root selection.
+
+Policy versus extraction
+-------------------------
+maxPending is currently supplied by the server from mcp_max_in_flight; timeout
+and drain duration are likewise supplied by the host. The bridge enforces them.
+It does not autonomously select a numeric admission bound. Keeping this injected
+policy initially preserves behavior and is mechanically extractable. Requiring
+all library clients to choose a cap is a separate API question given the user's
+host-policy requirement; do not silently remove protection, or claim it must
+be removed to achieve separate compilation. Reply-size bounds are separate.
+ML only rejects duplicate IDs/closed admission; it has no numeric invocation cap.
+
+Concrete compilation and ownership boundary
+------------------------------------------
+Desired dependency direction (component names are descriptive):
+
+  Isabelle Pure/PIDE + Scala/JDK
+              ^
+              |
+  tool library: theory bundle + Scala bridge/domain codecs + reply-size option
+              ^
+              |
+  existing MCP server: host adapter + built-in mirror theory + JSON-RPC/tools
+
+The library build manifest takes mcp_pide_bridge.scala, mcp_pide_protocol.scala,
+mcp_bridge_operations.scala, mcp_deadline_scheduler.scala and the extracted
+MCP_Session domain-type/decoder block. Existing packages may remain initially.
+The server manifest removes those source entries and adds the library jar as
+a requirement, alongside ISABELLE_SCALA_JAR. Each Scala definition has one
+compilation owner. The server component depends on the library component so its
+options/theory paths are available. Do not copy classes into both jars.
+
+The library theory bundle owns MCP_Registry, MCP_Codecs, MCP_Cancellation and
+the generic part of MCP_Tools, with their ML files and the HOL adapter. The
+server imports it from a theory containing the existing built-in declarations.
+The server's configured catalogue wrapper imports that server integration theory
+where needed to preserve the existing catalogue. A library-only client imports
+its chosen catalogue without inheriting this server's built-in mirror list.
+This changes source ownership/import wiring, not the two-section wire encoding.
+
+Earliest consequential decisions for the implementation phase
+------------------------------------------------------------
+1. Numeric admission policy: preserving host-supplied maxPending is the smallest
+   extraction. A library API allowing no numeric cap needs a deliberate policy
+   representation change; moving all enforcement into the server is another
+   choice. No choice is silently treated as approved here.
+2. Native attachment availability: service initialization has an internal Session,
+   but how a host obtains its ready ToolClient/catalogue binding remains an
+   integration API decision. No implicit global active session is proposed.
+   Automatic service registration and the existing manual registration must not
+   both install handlers in the same session.
+
+Method/type/component names are provisional. These naming choices do not block
+the source assessment. No decision about a response queue, intermediate messages,
+new wire version or new ML lifecycle is needed. Independent catalogue bindings
+within one prover are not an added requirement of this initial extraction.
+
+Validation required for an actual extraction
+--------------------------------------------
+1. Compile a library jar requiring only ISABELLE_SCALA_JAR (and Scala/JDK), then
+   compile the existing server against it. No dependency back to the server jar.
+2. Build the Pure theory bundle and HOL adapter with the library component's own
+   option declaration and no server built-in declarations. Build the server-owned
+   mirror theory and verify existing catalogue/activation behavior is preserved.
+3. Reuse mcp_test/src/mcp_pide_bridge_tests.scala: reverse-order typed completion
+   (249), invalid/unowned replies (268), admission recovery (323), root selection
+   (362), envelope/size checks, hello and cancellation/drain tests. Split server
+   teardown tests from core tests instead of requiring MCP_Session in library tests.
+4. Run existing theory tests for declarations/codecs/context resolution and HOL
+   import safety. Preserve bytes and behavior before packaging or external reuse.
+5. Verify submit returns before a delayed reply and the blocking wrapper still
+   waits; exercise reply/cancel/timeout races through the same pending registry.
+6. Native automatic attachment needs its own initialization/exit integration
+   check; separate compilation does not prove that runtime wiring.
+
+Assessment limits
+-----------------
+This turn inspected sources and updated design artifacts only. No code was
+moved, no builds/tests ran, and no remote fork or packaging was created. Existing
+lifecycle caveats in the companion artifact remain; extraction does not prove
+stronger cancellation or unconditional cleanup. Library extraction is feasible
+by inspection, with the compilation/runtime checks above still outstanding.

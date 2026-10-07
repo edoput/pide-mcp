@@ -81,9 +81,11 @@ def main(argv=None) -> int:
                     f"diagnostic version failed (exit {version_result.returncode}): "
                     f"{(version_result.stdout + version_result.stderr).strip()}")
             keys = ("ISABELLE_HOME", "ISABELLE_HOME_USER", "ISABELLE_HEAPS",
-                    "ISABELLE_HEAPS_SYSTEM", "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME")
+                    "ISABELLE_HEAPS_SYSTEM", "ISABELLE_MCP_LIBRARY_HOME",
+                    "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME")
             actual = {key: probe(["getenv", "-b", key]) for key in keys}
             expected = {"ISABELLE_HOME_USER": str(state.home),
+                        "ISABELLE_MCP_LIBRARY_HOME": str(project / "mcp_library"),
                         "ISABELLE_MCP_HOME": str(project / "mcp"),
                         "ISABELLE_MCP_TEST_HOME": str(project / "mcp_test")}
             print(json.dumps({

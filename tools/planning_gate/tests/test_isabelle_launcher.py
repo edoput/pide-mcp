@@ -182,6 +182,7 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     checkout = tmp_path / "inspect-project"
     (checkout / "mcp").mkdir(parents=True)
     (checkout / "mcp_test").mkdir()
+    (checkout / "mcp_library").mkdir()
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
     fake = tmp_path / "inspect-isabelle"
     fake.write_text(
@@ -205,7 +206,7 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     assert report["version"] == "Fixture2025"
     assert report["private_state_prepared"] is False
     assert report["actual"]["ISABELLE_HOME_USER"] == report["expected"]["ISABELLE_HOME_USER"]
-    assert set(report["mismatches"]) == {"ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME"}
+    assert set(report["mismatches"]) == {"ISABELLE_MCP_LIBRARY_HOME", "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME"}
     assert not (checkout / ".isabelle-worktree").exists()
 
 

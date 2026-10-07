@@ -227,7 +227,7 @@ private[mcp] object SessionPideTransport {
 
 
 /** Production data plane for a known set of protocol-result functions. */
-private[mcp] final class SessionPideTransport(
+final class SessionPideTransport(
   session: Headless.Session,
   resultFunctions: Set[String]
 ) extends PideTransport {
@@ -469,7 +469,7 @@ trait BridgeCancellation {
 /** One terminal-race owner over typed operations, the versioned protocol,
   * and replaceable byte delivery.
   */
-private[mcp] final class PideBridge(
+final class PideBridge(
   transport: PideTransport,
   policy: PideBridgePolicy,
   deadlineScheduler: DeadlineScheduler,

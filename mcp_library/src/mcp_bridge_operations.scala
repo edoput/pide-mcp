@@ -16,18 +16,18 @@ import scala.util.control.NonFatal
   * The startup hello may advertise additional extension operations, but it
   * must include every operation required by the selected application surface.
   */
-private[mcp] final case class McpBridgeProfile private (
+final case class McpBridgeProfile private (
   name: String,
   requiredOperationNames: Set[String]
 )
 
-private[mcp] object McpBridgeProfile {
+object McpBridgeProfile {
   val base: McpBridgeProfile =
     McpBridgeProfile("base", McpBridgeOperations.baseOperationNames)
 }
 
 
-private[mcp] object McpBridgeOperations {
+object McpBridgeOperations {
   final class InvalidJsonNumber(message: String) extends IllegalArgumentException(message)
 
   private def invalidNumber(value: Any): Nothing =
@@ -72,34 +72,34 @@ private[mcp] object McpBridgeOperations {
   private val decodeStatusBody =
     XML.Decode.pair(XML.Decode.string, XML.Decode.self)
 
-  def tools(context: String): BridgeOperation[MCP_Session.Tools_Reply] =
-    new Operation[MCP_Session.Tools_Reply]("tools", XML.Encode.string(context)) {
-      protected def decode(payload: XML.Body): MCP_Session.Tools_Reply =
-        MCP_Session.decode_tools_reply(payload)
+  def tools(context: String): BridgeOperation[McpToolData.Tools_Reply] =
+    new Operation[McpToolData.Tools_Reply]("tools", XML.Encode.string(context)) {
+      protected def decode(payload: XML.Body): McpToolData.Tools_Reply =
+        McpToolData.decode_tools_reply(payload)
     }
 
   def runTool(context: String, name: String,
-    args: JSON.Object.T): BridgeOperation[MCP_Session.Result] =
+    args: JSON.Object.T): BridgeOperation[McpToolData.Result] =
     statusText(
       "run_tool",
       XML.Encode.pair(XML.Encode.string,
         XML.Encode.pair(XML.Encode.string, encodeArgs))((context, (name, args.toList))))
 
   /** None asks ML for the canonical registry-root context. */
-  def checkContext(context: Option[String]): BridgeOperation[MCP_Session.Result] =
+  def checkContext(context: Option[String]): BridgeOperation[McpToolData.Result] =
     statusText("check_context", XML.Encode.option(XML.Encode.string)(context))
 
   private def statusText(operation: String,
-    request: XML.Body): BridgeOperation[MCP_Session.Result] =
-    new Operation[MCP_Session.Result](operation, request) {
-      protected def decode(payload: XML.Body): MCP_Session.Result = {
+    request: XML.Body): BridgeOperation[McpToolData.Result] =
+    new Operation[McpToolData.Result](operation, request) {
+      protected def decode(payload: XML.Body): McpToolData.Result = {
         val (status, body) = decodeStatusBody(payload)
         statusResult(status, XML.content(body))
       }
     }
 
-  private def statusResult(status: String, text: String): MCP_Session.Result =
-    if (status == "ok") MCP_Session.Ok(text) else MCP_Session.Error(text)
+  private def statusResult(status: String, text: String): McpToolData.Result =
+    if (status == "ok") McpToolData.Ok(text) else McpToolData.Error(text)
 
   val operationNames: Set[String] = Set("tools", "run_tool", "check_context")
   val baseOperationNames: Set[String] = operationNames

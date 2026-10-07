@@ -1,0 +1,11 @@
+Source preservation check against a7e856e25a57d6c9675f176b9d9349467d45aded:
+mcp_registry.ML: byte-identical
+mcp_codecs.ML: byte-identical
+mcp_context_locator.ML: byte-identical
+mcp_cancellation.ML: byte-identical
+mcp_bridge.ML: byte-identical
+mcp_tool_runtime.ML: byte-identical
+mcp_pide_protocol.scala: byte-identical
+mcp_deadline_scheduler.scala: byte-identical
+mcp_pide_bridge.scala: only SessionPideTransport/PideBridge visibility widened
+Library/server class and TASTy entries: no duplicates

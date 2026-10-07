@@ -5,7 +5,8 @@ module = lib/mcp.jar
 
 # list of jar modules needed during the compilation process
 requirements = \
-  env:ISABELLE_SCALA_JAR
+  env:ISABELLE_SCALA_JAR \
+  env:ISABELLE_MCP_LIBRARY_JAR
 
 # list of files that should be included in the output jar file
 #resources = \ source:target
@@ -22,12 +23,8 @@ sources = \
   src/mcp_request_registry.scala \
   src/mcp_revision_rules.scala \
   src/mcp_request_scheduler.scala \
-  src/mcp_deadline_scheduler.scala \
   src/mcp_connection_kernel.scala \
   src/mcp_connection_runtime.scala \
-  src/mcp_pide_protocol.scala \
-  src/mcp_pide_bridge.scala \
-  src/mcp_bridge_operations.scala \
   src/mcp_session.scala \
   src/tools/mcp_tool_context.scala \
   src/tools/source_search.scala \

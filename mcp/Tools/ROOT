@@ -1,5 +1,7 @@
 session "MCP-Tools" = Pure +
   description "MCP tool registry and protocol commands for isabelle mcp_server"
+  sessions
+    "MCP-Tool-Library"
   theories
     MCP_Tools
 

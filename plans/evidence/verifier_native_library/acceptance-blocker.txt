@@ -1,0 +1,3 @@
+planning gate: missing executable /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.venv/bin/python
+Create the repository virtual environment and install:
+  /home/edoput/.codex/worktrees/a90c/isabelle-mcp/.venv/bin/python -m pip install -r /home/edoput/.codex/worktrees/a90c/isabelle-mcp/tools/planning_gate/requirements.txt

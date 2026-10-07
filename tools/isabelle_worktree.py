@@ -77,7 +77,7 @@ class State:
         self.base_heaps = base_heaps
         self.state = worktree / ".isabelle-worktree"
         self.lock = worktree / ".isabelle-worktree.lock"
-        self.components = [real_dir(p, "component") for p in (worktree / "mcp", worktree / "mcp_test", *components)]
+        self.components = [real_dir(p, "component") for p in (worktree / "mcp_library", worktree / "mcp", worktree / "mcp_test", *components)]
         self.roots = [real_dir(p, "session root") for p in roots]
         if len(set(self.components)) != len(self.components):
             raise WorktreeError("duplicate component path")

@@ -4,6 +4,9 @@ theory MCP_Tools_Tests
     MCP_Fixture_B MCP_Fixture_C MCP_Fixture_Sibling
 begin
 
+ML \<open>\<^assert> (Attrib.check_name \<^context>
+  ("MCP_Tools.mcp_tools", Position.none) = "MCP_Tools.mcp_tools")\<close>
+
 text \<open>Unit tests: the theory fails to load iff a test fails, so
 \<^verbatim>\<open>isabelle build -d mcp/Tools MCP-Tools-Tests\<close> is the test runner.
 This session is separate from MCP-Tools so the registrations below never

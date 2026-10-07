@@ -1,0 +1,145 @@
+Packaging checkpoint, 2026-10-07
+==============================
+The current implementation relocates the bridge/protocol to mcp_library/src and
+ML executor/protocol to mcp_library/Tools. Source anchors below refer to the
+baseline paths; the ML files and protocol are byte-identical, and the bridge only
+widens the two adapter/engine class declarations. No lifecycle transition was
+changed. The generic theory is now MCP_Tool_Library; server catalogue declarations
+remain in MCP_Tools. No model checking has been performed.
+
+Verifier-native invocation lifecycle: source-grounded transition model
+=====================================================================
+
+Status: descriptive model, not model-checked and not a strengthened contract.
+Baseline a7e856e25a57d6c9675f176b9d9349467d45aded. Date 2026-10-07.
+Scope: current Scala bridge, current ML cancellation executor and terminal
+protocol. No hypothetical intermediate-message protocol is included.
+Current extraction direction, 2026-10-07: preserve the existing pending registry
+and typed promises. Streaming remains outside scope. Earlier proposed queue,
+consuming-channel and Consumed-state refinements are superseded; none were
+implemented. Returning the existing handle before joining exposes asynchronous
+submission without changing the ML execution model or local settlement races.
+Promise reads do not consume the outcome. Result retention follows live promise
+references after removal from the pending registry, not an indefinite module
+archive. A completed promise is not proof that the ML future has stopped.
+
+State vocabulary
+----------------
+For each generated invocation id i:
+  local[i] = Unsubmitted | Pending | Settled(outcome)
+  route[i] = BeforeRegistration | Running(group) | Cancelled(group) | Cleaned
+  execution[i] = NotScheduled | Scheduled | Executing | Finished(result)
+  sampled[i] = Unset | Publish | Suppress
+  publication[i] = Unattempted | Suppressed | Attempted | Failed
+  call/cancel/reply messages = separately represented in-flight events
+For the bridge: Starting | Open | Stopping | Stopped.
+For ML: accepting is Boolean; routes and drainWaiters are process-global.
+
+BeforeRegistration/Cleaned are history labels for the same implementation
+absence. Execution state is not encoded by Running/Cancelled: those tags are
+route/cancellation state, not proof that a thread is running or stopped.
+The model distinguishes local settlement, publication attempt and delivery.
+
+Transitions and source anchors
+------------------------------
+T0 Ready: Scala hello validates revision/advertised operations; opens bridge.
+  mcp/src/mcp_pide_bridge.scala: awaitReady and hello receive path.
+  ML execute_hello resolves a completed root but does not register a call route.
+T1 Submit: register pending owner and typed promise; hook cancellation; arm
+  deadline; mark sent before enqueueing call. Synchronous delivery is allowed.
+  mcp/src/mcp_pide_bridge.scala: call, dispatch, PendingRegistry.register.
+T2 Admit ML: validate document root and operation, create group, register route.
+  Reject duplicate ids or closed admission. No numeric ML capacity bound.
+  mcp/Tools/mcp_bridge.ML: execute_call; mcp_cancellation.ML: register/fork_group.
+T3 Schedule/execute: schedule body in group and result callback outside group.
+  Callback depends on body future and is non-interruptible.
+  mcp_cancellation.ML: fork_group.
+T4 Local cancel/timeout: remove pending owner and settle locally; if sent,
+  enqueue cancel. Does not wait for ML or receive a per-call stop acknowledgement.
+  mcp_pide_bridge.scala: cancel, timeout, sendCancel.
+T5 Receive cancel: Running -> Cancelled under synchronized update, then request
+  Future.cancel_group. Already Cancelled/absent is a no-op.
+  mcp_cancellation.ML: cancel. Requesting interruption is not Finished(result).
+T6 Body finishes: callback joins body result, then finish samples route state.
+  Running -> sampled Publish; Cancelled -> sampled Suppress; absence errors.
+  finish retains the route. mcp_cancellation.ML: finish/fork_group.
+T7 Publish/suppress: sample Suppress skips publication; sample Publish attempts
+  terminal publication with Exn.capture_body. A later cancel does not resample.
+  mcp_cancellation.ML: fork_group; mcp_bridge.ML: remote_result/publish.
+T8 Cleanup: remove route after publication attempt/suppression, release waiting
+  drain ids if routes empty, then rethrow captured publication exception.
+  mcp_cancellation.ML: cleanup/fork_group. Release of drain acknowledgements
+  itself may fail; registry cleanup and message delivery are different events.
+T9 Receive terminal: atomically remove Scala pending owner; decode or settle
+  failure. An unowned/late reply cannot fulfill the former pending promise.
+  mcp_pide_bridge.scala: PendingRegistry.complete/reject/fail and receive.
+T10 Host stop: Scala closes its admission, settles pending calls SessionStopped,
+  sends cancels for sent calls, then sends drain and waits boundedly.
+  mcp_pide_bridge.scala: beginStop. This is more than the ML drain action alone.
+T11 ML drain: accepting := false; acknowledge immediately if routes empty,
+  otherwise store waiter. Does not cancel calls or reopen admission later.
+  mcp_cancellation.ML: drain/cleanup.
+T12 Transport/process termination: local outstanding work is settled by bridge
+  termination paths. Actual session stop is host-owned; a failed drain is not
+  evidence of stopped execution. mcp_pide_bridge.scala: transportTerminated,
+  sessionStopped; mcp_session.scala: stopAndReportSessionTermination.
+
+Representative traces
+---------------------
+Normal: T1 T2 T3 T6(Publish) T7 T8 T9.
+Cancel sampled: T1 T2 T3 T4 T5 T6(Suppress) T7 T8; no terminal reply required
+  to settle the caller, which already observed cancellation at T4.
+Late cancel: T1 T2 T3 T6(Publish) T4 T5 T7 T8 T9(unowned).
+  A Cancelled route can coexist with a previously sampled Publish decision.
+Cancel before dispatch: T1 registers; cancellation wins before dispatch; local
+  result settles and no call is sent. No ML route is expected.
+Drain with active call: T11 closes admission and stores waiter; eventual T8
+  releases acknowledgement. Without body/callback progress drain need not finish.
+Publication failure: T6(Publish), T7(Failed), T8 still removes route, provided
+  failure occurs inside the captured publication attempt.
+
+Candidate properties and qualifications
+--------------------------------------
+P1 At most one local terminal outcome per admitted id, from pending ownership
+  removal and promise settlement. Assumes registry operations complete normally.
+P2 Replies are routed by unique generated id and checked operation. This is
+  correlation, not authentication against a malicious transport or client.
+P3 If finish samples Cancelled, the executor suppresses its terminal publication.
+  NOT: any cancellation before actual send suppresses a reply.
+P4 A normally progressing callback cleans its route after publication attempt
+  or suppression, including a captured publication exception.
+P5 Successful ML drain acknowledgement is emitted only after admission closes
+  and the route table is empty; route registration thereafter is rejected.
+  It says nothing about unrelated Isabelle tasks or independently spawned work.
+P6 Eventual cleanup is conditional: body future and callback must finish,
+  scheduling must succeed and execution must not lose the process.
+
+Known abstraction limits and checks needed before formalization
+-------------------------------------------------------------
+* fork_group registers BEFORE scheduling body/result futures; no compensating
+  cleanup surrounds scheduling failure. A model must include failure here or
+  explicitly assume successful scheduling, not claim unconditional liveness.
+* PendingRegistry removes ownership before decoding/fulfilling; a finer model
+  needs a Completing state if proving properties of asynchronous observation.
+* A cancel received before ML registration finds no route and leaves no
+  tombstone. Ordered call/cancel delivery is an explicit transport assumption
+  for cancellation arguments, not a property of the cancellation registry.
+* Root/operation validation failures occur before registration and use the
+  command error path. Duplicate-id malformed traffic is outside the well-formed
+  generated-id traces; do not infer exactly-one remote message for arbitrary
+  repeated envelopes.
+* Publication attempted does not imply delivery. Model channel loss, transport
+  failure, process exit and fairness separately for liveness claims.
+* The ML registry is process-global across catalogues. Do not model independent
+  client drains without changing the implementation and obtaining approval.
+* Native service exit can supply process termination notification; current
+  SessionPideTransport.Handler has no exit override and transport close only
+  detaches its all_messages consumer, not its protocol handler registration.
+* Captured output is a final buffered result; no intermediate message ordering
+  or callback guarantees can be proved from this terminal-only model.
+
+Extraction obligation: preserve these transitions while moving source and
+exposing the existing invocation handle. No response queue or consumption state
+is needed. Native attachment wiring and source packaging must not silently
+strengthen cancellation, publication, cleanup or drain guarantees. The candidate
+properties above remain source-grounded claims to verify, not model-check results.

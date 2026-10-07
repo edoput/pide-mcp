@@ -157,3 +157,11 @@ contracts. Replacement proof tooling and configurable availability are deferred.
 Current boundary: reply-size, admission and lifecycle protections are retained.
 A request-byte guard was absent in the baseline and remains explicitly deferred;
 the carve-out does not claim that protection.
+
+Reusable tool library
+---------------------
+The mcp_library component owns the verifier-native theory infrastructure and
+Scala bridge. Its jar depends on Isabelle, not the MCP server. The project
+launcher registers mcp_library before mcp and mcp_test. The server's existing
+MCP-Tools.MCP_Tools catalogue retains its example tools and built-in mirrors.
+See mcp_library/README for inclusion in another Isabelle component.

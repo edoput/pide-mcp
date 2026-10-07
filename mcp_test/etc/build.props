@@ -9,6 +9,7 @@ module = lib/mcp_test.jar
 requirements = \
   env:ISABELLE_SCALA_JAR \
   env:ISABELLE_MCP_JAR \
+  env:ISABELLE_MCP_LIBRARY_JAR \
   lib/ext/munit_3-1.1.1.jar \
   lib/ext/munit-diff_3-1.1.1.jar \
   lib/ext/junit-interface-1.1.1.jar \
