@@ -21,7 +21,8 @@ different settings file, profile, or checkout with `--config`, `--profile`, and
 `session` and `theory`, plus component `directories` and additional `options`.
 These defaults apply only to `mcp_server`; an explicit target must provide both
 `-s` and `-T` together and replaces the profile target. Profiles contain
-installation and server defaults only;
+installation and server defaults only; any explicit `-d` arguments replace the
+profile directories.
 the launcher always derives source and private-state paths from the selected
 checkout. An explicit `ISABELLE` command prefix remains a useful one-off native
 installation override when no config/profile override is supplied.
@@ -58,6 +59,9 @@ only with `tools/isabelle --project CHECKOUT --cleanup`. A stable per-checkout
 lock serializes first preparation; live commands share it so concurrent servers
 remain supported, while cleanup waits until every command has released the
 state. Isabelle retains responsibility for serializing its own heap builds.
+The launcher disables the JVM shared performance-data file for its children;
+concurrent Flatpak JVMs otherwise emit a VM warning on stdout, which would
+corrupt the MCP JSON-RPC channel.
 
 Supply `-s SESSION -T THEORY` together to override the profile target and select
 the theory whose tools the server exposes. The server

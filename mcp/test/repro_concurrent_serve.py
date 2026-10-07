@@ -26,6 +26,10 @@ def main():
                   environment=T.ISABELLE_ENV) as client:
         initialize(client)
         names = wait_for_capture_tools(client)
+        # Measure scheduling, not first-use library discovery: warm the Scala
+        # builtin before racing it against the deliberately slow ML call.
+        warm = T.call(client, "list_sessions")
+        T.verdict("warm independent Scala builtin", not T.is_err(warm), warm)
         for label, fast in [
             ("Scala builtin", {"name": "list_sessions", "arguments": {}}),
             ("ML tool", {"name": names["ok"], "arguments": {"x": "quick"}}),

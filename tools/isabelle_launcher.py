@@ -55,8 +55,8 @@ class Launcher:
             target = () if supplied_session else (
                 () if self.server.session is None else
                 ("-s", self.server.session, "-T", self.server.theory))
-            directories = tuple(value for directory in self.server.directories
-                                for value in ("-d", directory))
+            directories = () if "-d" in arguments[1:] else tuple(
+                value for directory in self.server.directories for value in ("-d", directory))
             arguments = (arguments[0], *directories, *self.server.options,
                          *target, *arguments[1:])
         if self.kind == "native": return (*self.command, *arguments)

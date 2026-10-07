@@ -123,8 +123,9 @@ def test_explicit_base_root_is_quoted_as_data(environment):
     state = State(worktree, launcher, base_heaps=base_root)
     with state.locked():
         state.setup()
-        assignment = (state.home / 'etc/settings').read_text().strip()
-        assert shlex.split(assignment) == ['ISABELLE_HEAPS_SYSTEM=' + base_root]
+        settings = (state.home / 'etc/settings').read_text().splitlines()
+        assert shlex.split(settings[0]) == ['ISABELLE_HEAPS_SYSTEM=' + base_root]
+        assert settings[1].endswith('-XX:+PerfDisableSharedMem"')
 
 
 def test_automatic_selection_falls_back_from_user_to_system_root(environment):

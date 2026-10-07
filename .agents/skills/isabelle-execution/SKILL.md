@@ -57,6 +57,11 @@ source or state paths. The launcher serializes one project context for planning
 gate and e2e descendants, so installation, project, defaults, and environment
 cannot drift between parent and child processes.
 
+Private Isabelle settings append `-XX:+PerfDisableSharedMem` to
+`ISABELLE_JAVA_SYSTEM_OPTIONS` so concurrent Flatpak JVMs cannot write a
+performance-data warning to the server's JSON-RPC stdout channel. Do not use
+`JAVA_TOOL_OPTIONS`: Isabelle explicitly unsets it.
+
 The current code requires Isabelle2025-2. After Scala changes run
 `tools/isabelle --profile PROFILE -- scala_build`; after ML/theory changes run the
 relevant `build`; focused tests use `mcp_test`. Full acceptance is

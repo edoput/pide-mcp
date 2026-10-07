@@ -67,9 +67,9 @@ def test_server_target_defaults_are_paired_and_explicit_pair_replaces_them(tmp_p
     assert default.argv[-10:] == ("mcp_server", "-d", str(root / "mcp/Tools"), "-v", "-s",
                                   "MCP-Tools", "-T", "MCP_Tools", "-x", "value")
     explicit = launcher.invocation(
-        ["mcp_server", "-s", "Other", "-T", "Other.Root"], {})
+        ["mcp_server", "-d", "/other/sessions", "-s", "Other", "-T", "Other.Root"], {})
     assert explicit.argv[-8:] == (
-        "mcp_server", "-d", str(root / "mcp/Tools"), "-v", "-s", "Other", "-T", "Other.Root")
+        "mcp_server", "-v", "-d", "/other/sessions", "-s", "Other", "-T", "Other.Root")
     with pytest.raises(LauncherError, match="together"):
         launcher.invocation(["mcp_server", "-s", "Other"], {})
 

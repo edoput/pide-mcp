@@ -119,14 +119,16 @@ project context to planning-gate and e2e descendants. Flatpak routes add
 USER_HOME, ISABELLE_IDENTIFIER and payload-artifact settings dynamically after
 state selection. A profile server target binds session and theory as a pair;
 explicit target overrides must supply both `-s` and `-T`, and relative server
-directories resolve from the selected settings file. Version/getenv and
+directories resolve from the selected settings file; explicit `-d` arguments
+replace those defaults. Version/getenv and
 `--inspect` are nonmutating; project state
 cleanup is explicit. A stable checkout lock serializes preparation, live
 commands hold shared ownership of prepared state, and cleanup requires exclusive
 ownership; multiple server processes therefore remain supported without state
 being deleted underneath them. The visible launcher supervises one child
 process group and forwards termination so stopping its PID also stops the
-selected native or Flatpak command.
+selected native or Flatpak command. Launcher JVMs disable shared performance
+data so concurrent VM diagnostics cannot enter the MCP stdout protocol.
 
 Verification and deferred work
 ------------------------------

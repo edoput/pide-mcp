@@ -127,7 +127,9 @@ class State:
                     str(path) + "\n" for path in self.components): return False
             if (self.home / "ROOTS").read_text() != "".join(
                     str(path) + "\n" for path in self.roots): return False
-            return self.saved_selection(self.installation()) is not None
+            base_heaps = self.saved_selection(self.installation())
+            return (base_heaps is not None and
+                    (self.home / "etc" / "settings").read_text() == self.settings(base_heaps))
         except (OSError, ValueError, json.JSONDecodeError, WorktreeError):
             return False
 
@@ -169,6 +171,12 @@ class State:
         atomic_text(self.home / "etc" / "components", "".join(str(p) + "\n" for p in self.components))
         atomic_text(self.home / "ROOTS", "".join(str(p) + "\n" for p in self.roots))
 
+    @staticmethod
+    def settings(base_heaps: str) -> str:
+        return ("ISABELLE_HEAPS_SYSTEM=" + shlex.quote(base_heaps) + "\n" +
+                'ISABELLE_JAVA_SYSTEM_OPTIONS="${ISABELLE_JAVA_SYSTEM_OPTIONS:-} '
+                '-XX:+PerfDisableSharedMem"\n')
+
     def installation(self) -> dict[str, object]:
         """Read the selected Isabelle's roots before changing private settings."""
         values = {}
@@ -202,8 +210,7 @@ class State:
         (self.home / "etc").mkdir(parents=True, exist_ok=True)
         (self.home / "heaps").mkdir(exist_ok=True)
         self.catalogs()
-        atomic_text(self.home / "etc" / "settings",
-                    "ISABELLE_HEAPS_SYSTEM=" + shlex.quote(base_heaps) + "\n")
+        atomic_text(self.home / "etc" / "settings", self.settings(base_heaps))
         # Keep all mutable build output in this checkout. Isabelle's Store
         # chooses compatible system heaps and validates their build metadata.
         atomic_text(self.home / "etc" / "preferences", "system_heaps = false\n")

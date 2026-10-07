@@ -76,7 +76,11 @@ class Client:
         self.send_raw(json.dumps(message))
 
     def recv_json(self, timeout: float = DEFAULT_TIMEOUT) -> Any:
-        return json.loads(self.replies.get(timeout=timeout))
+        raw = self.replies.get(timeout=timeout)
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as ex:
+            raise RuntimeError(f"non-JSON server stdout: {raw!r}") from ex
 
     def recv(self, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
         value = self.recv_json(timeout)
