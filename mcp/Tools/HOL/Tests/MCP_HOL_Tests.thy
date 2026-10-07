@@ -11,4 +11,11 @@ mcp_tool hol_probe (description \<open>HOL registration probe\<close>) :: "unit"
   = run \<open>fn _ => fn () => ""\<close>
 ML \<open>\<^assert> (MCP_Tool.defined (Context.Proof \<^context>) "MCP_HOL_Tests.hol_probe")\<close>
 
+ML \<open>
+val hol_collision = MCP_Codec.parse_signature \<^context>
+  (Input.source true "nat" (Position.none, Position.none));
+\<^assert> (case hol_collision of MCP_Codec.Name ("nat", _) => true | _ => false);
+\<^assert> (Exn.is_exn (Exn.capture (MCP_Codec.source \<^context>) hol_collision));
+\<close>
+
 end

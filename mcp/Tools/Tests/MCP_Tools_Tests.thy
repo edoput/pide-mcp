@@ -12,6 +12,26 @@ land in the production heap the server loads. Importing both fixture
 arms (B: del, C: none) makes this theory the merge point of the
 activation diamond.\<close>
 
+section \<open>Codec type syntax\<close>
+
+ML \<open>
+local
+  fun source text = Input.source true text (Position.none, Position.none);
+  val nested = MCP_Codec.parse_signature \<^context> (source "string \<Rightarrow> (MCP_Fixture_A.fixture_kind list) list");
+  val _ =
+    (case nested of
+      MCP_Codec.Arrow (MCP_Codec.Name ("string", _),
+        MCP_Codec.List (MCP_Codec.List (MCP_Codec.Name ("MCP_Fixture_A.fixture_kind", _)))) => ()
+    | _ => error "unexpected nested codec syntax tree");
+  val nested_codec =
+    (case MCP_Codec.argument_types nested of [_, typ] => MCP_Codec.source \<^context> typ
+    | _ => error "unexpected codec signature arity");
+  val _ = \<^assert> (String.isSubstring "MCP_Codec.list" nested_codec);
+  val function_field = MCP_Codec.parse_signature \<^context> (source "(string \<Rightarrow> bool) list");
+  val _ = \<^assert> (Exn.is_exn (Exn.capture (MCP_Codec.source \<^context>) function_field));
+in end
+\<close>
+
 section \<open>Context locators\<close>
 
 spec_test \<open>context locator codec is canonical and rejects malformed addresses\<close>

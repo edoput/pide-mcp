@@ -1,6 +1,6 @@
 theory MCP_Tools
-  imports Pure
-  keywords "mcp_codec" "mcp_tool" "mcp_test" :: thy_decl
+  imports MCP_Codecs
+  keywords "mcp_tool" "mcp_test" :: thy_decl
     and "print_mcp_tools" :: diag
     and "description" "params" "format" "run" "capture"
 begin
@@ -16,231 +16,7 @@ text \<open>The header reserves \<^verbatim>\<open>mcp_test\<close> now so it ne
 the command itself arrives with its own phase-3 wave (see
 plans/mcp_tool_command).\<close>
 
-section \<open>MCP registries: context entities with activation\<close>
-
-text \<open>Tools are CONTEXT ENTITIES (spec phase 3, "the
-pivot"): a \<^verbatim>\<open>Name_Space.table\<close> holds the registrations (so a
-tool has a position -- ctrl+click -- a theory-qualified name, and
-completion), and a name set holds the ACTIVATION state, both in
-\<^verbatim>\<open>Generic_Data\<close>. Registration follows theory imports;
-activation is toggled by the \<open>[[mcp_tools add/del: name]]\<close> declaration
-attribute (PLURAL — the singular is the command keyword, and command
-keywords delimit spans so they cannot appear inside \<open>[[...]]\<close>; same
-reason the simproc attribute is not called simproc_setup), so bundles
-scope tools with no extra machinery. Both
-components merge by UNION (standard context-data behavior, as for
-simpsets): a del on one import path plus an add on another resurrects
-the tool; the escape hatch is a del in the importing theory.
-
-\<^verbatim>\<open>MCP_Tool.declare\<close> is the ONE registration entry point (decided
-2026-07-11): there is no other API, and re-running a theory replays
-declarations into fresh data, so builds are naturally idempotent.\<close>
-
-ML \<open>
-signature MCP_REGISTRY =
-sig
-  type value
-  val space_of: Context.generic -> Name_Space.T
-  val declare: binding -> value -> local_theory -> string * local_theory
-  val declare_global: binding -> value -> theory -> string * theory
-  val check: Proof.context -> xstring * Position.T -> string
-  val get: Context.generic -> string -> value
-  val defined: Context.generic -> string -> bool
-  val list: Context.generic -> (string * value) list
-  val active: Context.generic -> (string * value) list
-  val is_active: Context.generic -> string -> bool
-  val activate: string -> Context.generic -> Context.generic
-  val deactivate: string -> Context.generic -> Context.generic
-  val add_del_attribute: attribute context_parser
-  val print: bool -> Proof.context -> (string * value -> Pretty.T list) -> unit
-end;
-
-functor MCP_Registry(val kind: string val changed: string type value): MCP_REGISTRY =
-struct
-
-type value = value;
-
-structure Data = Generic_Data
-(
-  type T = value Name_Space.table * Symtab.set  (*definitions, active names*)
-  val empty = (Name_Space.empty_table kind, Symtab.empty)
-  fun merge ((table1, active1), (table2, active2)) =
-    (Name_Space.merge_tables (table1, table2),
-     Symtab.merge (K true) (active1, active2))
-);
-
-val table_of = #1 o Data.get;
-val active_set = #2 o Data.get;
-val space_of = Name_Space.space_of_table o table_of;
-
-(*a notification for the Isabelle/Scala server (spec: listChanged);
-  outside a PIDE/server process the protocol channel is undefined and
-  the message is deliberately dropped*)
-fun notify_changed () =
-  Output.protocol_message [Markup.function changed] []
-    handle Output.Protocol_Message _ => ();
-
-(*define + activate: registered tools are active by default; scoped
-  registration is deactivation at the declaration site (spec phase 3)*)
-fun new_entry binding x context =
-  let
-    val (name, table') = Name_Space.define context true (binding, x) (table_of context);
-  in (name, Data.map (fn (_, active) => (table', Symtab.insert_set name active)) context) end;
-
-fun declare binding x lthy =
-  let
-    val (name, lthy') =
-      lthy
-      |> Local_Theory.background_theory_result (fn thy =>
-          let val (name, context') = new_entry binding x (Context.Theory thy)
-          in (name, Context.the_theory context') end)
-      ||> Local_Theory.map_contexts (fn _ => fn ctxt =>
-          Context.the_proof (#2 (new_entry binding x (Context.Proof ctxt))));
-    val _ = notify_changed ();
-  in (name, lthy') end;
-
-fun declare_global binding x thy =
-  let val (name, context') = new_entry binding x (Context.Theory thy)
-  in (notify_changed (); (name, Context.the_theory context')) end;
-
-fun check ctxt arg =
-  #1 (Name_Space.check (Context.Proof ctxt) (table_of (Context.Proof ctxt)) arg);
-
-fun get context name = Name_Space.get (table_of context) name;
-fun defined context name = is_some (Name_Space.lookup (table_of context) name);
-
-fun list context = Name_Space.dest_table (table_of context);
-fun is_active context name = Symtab.defined (active_set context) name;
-fun active context = filter (is_active context o #1) (list context);
-
-fun activate name = Data.map (apsnd (Symtab.insert_set name));
-fun deactivate name = Data.map (apsnd (Symtab.remove_set name));
-
-(*declare [[<kind> add: name]] / [[<kind> del: name]]; bare name = add*)
-val add_del_attribute =
-  Scan.optional (Scan.lift ((Args.add >> K true || Args.del >> K false) --| Args.colon)) true
-    -- Args.context -- Scan.lift Parse.name_position >>
-    (fn ((add, ctxt), arg) =>
-      let val name = check ctxt arg in
-        Thm.declaration_attribute
-          (K (if add then activate name else deactivate name))
-      end);
-
-(*shared body of the print_mcp_* commands: entity markup on every name
-  (ctrl+click to the registration), "!" includes inactive entries*)
-fun print verbose ctxt prt_value =
-  let
-    val context = Context.Proof ctxt;
-    val table = table_of context;
-    val space = Name_Space.space_of_table table;
-    fun prt (name, x) =
-      Pretty.block
-        (Pretty.mark_str (Name_Space.markup space name, Name_Space.extern ctxt space name) ::
-          Pretty.str (if is_active context name then "" else " (inactive)") ::
-          prt_value (name, x));
-    val entries =
-      list context |> filter (fn (name, _) => verbose orelse is_active context name);
-  in
-    Pretty.writeln
-      (Pretty.big_list (kind ^ (if verbose then " (all):" else " (active):"))
-        (map prt entries))
-  end;
-
-end;
-\<close>
-
 section \<open>MCP tool registry\<close>
-
-ML \<open>
-signature MCP_CODEC =
-sig
-  datatype schema =
-    String | Bool | Integer | Array of schema |
-    Object of {name: string, schema: schema, description: string, required: bool} list
-  datatype value =
-    V_Null | V_String of string | V_Bool of bool | V_Integer of int |
-    V_Array of value list | V_Object of (string * value) list
-  type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a}
-  val string: string T
-  val bool: bool T
-  val integer: int T
-  val unit: unit T
-  val list: 'a T -> 'a list T
-  val field: string -> 'a T -> string -> bool ->
-    {name: string, schema: schema, description: string, required: bool}
-  val object: {name: string, schema: schema, description: string, required: bool} list ->
-    (Proof.context -> string list -> (string * value) list -> 'a) -> 'a T
-  val required: 'a T -> Proof.context -> string list -> (string * value) list -> string -> 'a
-  val decode: 'a T -> Proof.context -> value -> 'a
-  type entry = {schema: schema, ml_name: string}
-  val declare: binding -> string -> 'a T -> local_theory -> string * local_theory
-  val declare_global: binding -> string -> 'a T -> theory -> string * theory
-  val check: Proof.context -> xstring * Position.T -> string
-  val get: Context.generic -> string -> entry
-end;
-
-structure MCP_Codec: MCP_CODEC =
-struct
-datatype schema =
-  String | Bool | Integer | Array of schema |
-  Object of {name: string, schema: schema, description: string, required: bool} list;
-datatype value =
-  V_Null | V_String of string | V_Bool of bool | V_Integer of int |
-  V_Array of value list | V_Object of (string * value) list;
-type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a};
-
-fun path [] = "argument"
-  | path xs = "argument " ^ quote (space_implode "." (rev xs));
-val string = {schema = String, decode = fn _ => fn _ => fn V_String x => x};
-val bool = {schema = Bool, decode = fn _ => fn _ => fn V_Bool x => x};
-val integer =
-  {schema = Integer,
-   decode = fn _ => fn _ => fn V_Integer x => x};
-val unit =
-  {schema = Object [],
-   decode = fn _ => fn _ => fn V_Object _ => ()};
-fun list (codec: 'a T) : 'a list T =
-  {schema = Array (#schema codec),
-   decode = fn ctxt => fn p => fn V_Array xs =>
-      map_index (fn (i, x) => #decode codec ctxt (string_of_int i :: p) x) xs};
-fun field name (codec: 'a T) description required =
-  {name = name, schema = #schema codec, description = description, required = required};
-fun object fields decode : 'a T =
-  let
-    val names = map #name fields;
-    val duplicate_fields = duplicates (op =) names;
-    val _ =
-      if null duplicate_fields then ()
-      else error ("Duplicate MCP codec field " ^ quote (hd duplicate_fields));
-  in
-    {schema = Object fields,
-     decode = fn ctxt => fn p => fn V_Object entries => decode ctxt p entries}
-  end;
-fun required (codec: 'a T) ctxt p entries name =
-  (case AList.lookup (op =) entries name of
-    SOME value => #decode codec ctxt (name :: p) value
-  | NONE => error (path (name :: p) ^ " is required"));
-fun decode (codec: 'a T) ctxt value = #decode codec ctxt [] value;
-
-type entry = {schema: schema, ml_name: string};
-structure Registry =
-  MCP_Registry(val kind = "mcp_codec" val changed = "MCP.tools_changed" type value = entry);
-fun declare binding ml_name (codec: 'a T) lthy =
-  Registry.declare binding {schema = #schema codec, ml_name = ml_name} lthy;
-fun declare_global binding ml_name (codec: 'a T) thy =
-  Registry.declare_global binding {schema = #schema codec, ml_name = ml_name} thy;
-val check = Registry.check;
-val get = Registry.get;
-end;
-\<close>
-
-setup \<open>fn thy =>
-  thy |> Named_Target.theory_map (fn lthy =>
-    lthy
-    |> MCP_Codec.declare \<^binding>\<open>string\<close> "MCP_Codec.string" MCP_Codec.string |> #2
-    |> MCP_Codec.declare \<^binding>\<open>bool\<close> "MCP_Codec.bool" MCP_Codec.bool |> #2
-    |> MCP_Codec.declare \<^binding>\<open>int\<close> "MCP_Codec.integer" MCP_Codec.integer |> #2
-    |> MCP_Codec.declare \<^binding>\<open>unit\<close> "MCP_Codec.unit" MCP_Codec.unit |> #2)\<close>
 
 ML \<open>
 signature MCP_TOOL =
@@ -1110,26 +886,6 @@ rather than a silent default.
 ML \<open>
 local
 
-fun codec_cmd ((name, range), source) thy =
-  let
-    val ml_name = name;
-    val tail =
-      ") in Theory.setup_result (fn thy => let val (_, thy') = MCP_Codec.declare_global " ^
-      ML_Syntax.atomic (ML_Syntax.make_binding (name, #1 range)) ^ " " ^
-      ML_Syntax.print_string ml_name ^ " codec thy in (codec, thy') end) end";
-  in
-    ML_Context.expression (Input.pos_of source)
-      (ML_Lex.read "val " @ ML_Lex.read_range range name @
-       ML_Lex.read " = let val codec = (" @ ML_Lex.read_source source @ ML_Lex.read tail)
-    |> Context.theory_map
-    |> (fn f => f thy)
-  end;
-
-val _ =
-  Outer_Syntax.command \<^command_keyword>\<open>mcp_codec\<close>
-    "declare a named monomorphic MCP JSON codec"
-    (Parse.name_range -- (Parse.$$$ "=" |-- Parse.ML_source) >> (Toplevel.theory o codec_cmd));
-
 (* clauses: parenthesized keyword blocks, any order, at most once *)
 
 datatype clause =
@@ -1409,50 +1165,15 @@ val _ =
       val fields =
         Scan.optional (Parse.$$$ "for" |--
           Parse.and_list1 (Parse.short_ident -- Parse.embedded)) [];
-      val type_signature = Parse.$$$ "::" |-- Parse.typ;
+      val type_signature = Parse.$$$ "::" |-- Parse.embedded_input;
       datatype typed_form = Typed_Run of Input.source | Typed_Capture of Input.source;
       val implementation = Parse.$$$ "=" |--
         (Parse.$$$ "run" |-- Parse.ML_source >> Typed_Run ||
          Parse.$$$ "capture" |-- Parse.ML_source >> Typed_Capture);
 
-      fun trim syms =
-        syms |> drop_prefix Symbol.is_blank |> rev |> drop_prefix Symbol.is_blank |> rev;
-      fun split_arrow text =
-        let
-          fun finish piece pieces = String.concat (trim (rev piece)) :: pieces;
-          fun scan _ piece pieces [] = rev (finish piece pieces)
-            | scan depth piece pieces (s :: ss) =
-                if s = "(" then scan (depth + 1) (s :: piece) pieces ss
-                else if s = ")" then scan (depth - 1) (s :: piece) pieces ss
-                else if depth = 0 andalso (s = "\<Rightarrow>" orelse s = "=>")
-                then scan depth [] (finish piece pieces) ss
-                else scan depth (s :: piece) pieces ss;
-        in scan 0 [] [] (Symbol.explode text) end;
-
-      fun codec_source ctxt text =
-        let
-          val text = String.concat (filter_out Symbol.is_control (trim (Symbol.explode text)));
-          fun atom name =
-            (case Long_Name.base_name name of
-              "string" => "MCP_Codec.string"
-            | "bool" => "MCP_Codec.bool"
-            | "int" => "MCP_Codec.integer"
-            | "unit" => "MCP_Codec.unit"
-            | base =>
-                let
-                  val full = MCP_Codec.check ctxt (base, Position.none);
-                  val {ml_name, ...} = MCP_Codec.get (Context.Proof ctxt) full;
-                in ml_name end);
-        in
-          if String.isSuffix " list" text then
-            "(MCP_Codec.list " ^
-              codec_source ctxt (String.substring (text, 0, size text - 5)) ^ ")"
-          else atom text
-        end;
-
       fun record_codec ctxt fields types =
         if null fields then
-          if types = ["unit"]
+          if (case types of [MCP_Codec.Name ("unit", _)] => true | _ => false)
           then "MCP_Codec.unit"
           else error "A parameterless mcp_tool signature must be unit"
         else if length fields <> length types then
@@ -1461,7 +1182,7 @@ val _ =
         else
           let
             val rows = map2 (fn (name, description) => fn typ =>
-              (name, description, codec_source ctxt typ)) fields types;
+              (name, description, MCP_Codec.source ctxt typ)) fields types;
             val schemas = rows |> map (fn (name, description, codec) =>
               "MCP_Codec.field " ^ ML_Syntax.print_string name ^ " " ^ codec ^ " " ^
                 ML_Syntax.print_string description ^ " true");
@@ -1475,9 +1196,8 @@ val _ =
 
       fun typed_tool_cmd (((((name, pos), descr), fields), typ_text), (form, annot)) lthy =
         let
-          val plain_type = Input.text_of (Syntax.read_input typ_text)
-            |> String.translate (fn c => if Char.ord c = 127 then "" else String.str c);
-          val codec = record_codec lthy fields (split_arrow plain_type);
+          val codec = record_codec lthy fields
+            (MCP_Codec.argument_types (MCP_Codec.parse_signature lthy typ_text));
           val annotations =
             (case (form, annot) of
               (Typed_Capture _, NONE) =>
