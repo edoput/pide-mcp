@@ -42,7 +42,7 @@ class Fake_Backend extends MCP_Backend {
      into the mvp {input :: string} schema */
   def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
     val rows = MCP_Session.Tool_Row(
-      "MCP_Tools.shout", "uppercase the input", "string_fun",
+      "MCP_Tools.shout", "uppercase the input", "run",
       MCP_Session.Schema_Object(List(
         MCP_Session.Schema_Field("input", MCP_Session.Schema_String, "tool input", true))),
       MCP_Session.Tool_Annotations.default) :: extra_ml_tools

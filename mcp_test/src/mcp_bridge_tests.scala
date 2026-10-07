@@ -211,7 +211,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
     val shout = tools.find(_.name == "MCP_Tools.shout")
       .getOrElse(fail("MCP_Tools.shout not in " + tools.toString))
     assertEquals(shout.description, "uppercase the input")
-    assertEquals(shout.form, "string_fun")
+    assertEquals(shout.form, "run")
     assertEquals(shout.schema, MCP_Session.Schema_Object(List(
       MCP_Session.Schema_Field("input", MCP_Session.Schema_String, "tool input", true),
       MCP_Session.Schema_Field("context", MCP_Session.Schema_String,
@@ -273,16 +273,8 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
     finally session.set_changed_handler(_ => ())
   }
 
-  /* A5 (plans/param_schema_v2): the discriminating tag-order check.
-     XML.Encode.variant/XML.Decode.variant key on POSITIONAL INDEX, and
-     every nullary ptyp scalar encodes to identical bytes -- a
-     mis-ordered scala decoder list would silently read e.g. Nat as Int,
-     with no exception and no way for a scala-unit test to catch it
-     (Fake rows never cross the real encoder). Only a live bridge read
-     of a REAL encoded row, asserted constructor-by-constructor, can.
-     Also A10: the fixture's own (annotations destructive) clause
-     (MCP_Tools.thy) proves a declared bucket other than the default
-     arrives over the same live encoder. */
+  /* The live bridge reads a real recursively encoded schema and the
+     fixture's non-default annotations from MCP_Tools.thy. */
   test("bridge: structured edit schema crosses the live encoder recursively") {
     val tools = session.ml_tools(Tool_Context.detached).rows
     val fixture = tools.find(_.name == "MCP_Tools.edit_summary")
@@ -684,14 +676,15 @@ class MCP_Run_Tool_Async_Tests
       File.write(dir + Path.basic(theory + ".thy"),
         "theory " + theory + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
         "ML \\<open>val lifecycle = Synchronized.var \"deadline lifecycle\" \"idle\";\\<close>\n" +
-        "mcp_tool slow = run \\<open>fn _ => fn _ => let " +
+        "mcp_tool slow (description \\<open>slow fixture\\<close>) :: \\<open>unit\\<close> = run \\<open>fn _ => fn () => let " +
         "val _ = Synchronized.change lifecycle (K \"started\"); " +
         "val result = Exn.capture_body (fn () => (OS.Process.sleep (Time.fromReal 5.0); \"done\")); " +
         "val _ = Thread_Attributes.uninterruptible_body (fn _ => Synchronized.change lifecycle " +
         "(K (if (case result of Exn.Exn exn => Exn.is_interrupt exn | Exn.Res _ => false) then \"interrupted\" else \"finished\"))); " +
-        "in Exn.release result end\\<close> (description \\<open>slow fixture\\<close>) (annotations mutating)\n" +
-        "mcp_tool state = run \\<open>fn _ => fn _ => Synchronized.value lifecycle\\<close> " +
-        "(description \\<open>lifecycle fixture\\<close>) (annotations read_only)\nend\n")
+        "in Exn.release result end\\<close> (annotations mutating)\n" +
+        "mcp_tool state (description \\<open>lifecycle fixture\\<close>) :: \\<open>unit\\<close> " +
+        "= run \\<open>fn _ => fn () => Synchronized.value lifecycle\\<close> " +
+        "(annotations read_only)\nend\n")
       val timed = MCP_Session.start(MCP_Test_Config.options + "mcp_request_timeout=1.0",
         sessionName, MCP_Test_Config.session_dirs :+ dir, theory, McpBridgeProfile.base,
         MCP_Test_Config.progress)

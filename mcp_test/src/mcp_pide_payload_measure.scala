@@ -108,7 +108,7 @@ object MCP_Pide_Payload_Measure {
       MCP_Session.Tool_Row(
         "Fixture.tool_" + f"$index%02d",
         "Deterministic tool-catalog fixture row " + index + ": " + ("description " * 12),
-        "string_fun", MCP_Session.Schema_Object(Nil), MCP_Session.Tool_Annotations.default))
+        "run", MCP_Session.Schema_Object(Nil), MCP_Session.Tool_Annotations.default))
     XML.Encode.pair(XML.Encode.list(encode_tool_row),
       XML.Encode.list(XML.Encode.pair(XML.Encode.string, XML.Encode.bool)))(
         (rows, List("list_sessions" -> true, "check_theory" -> false)))

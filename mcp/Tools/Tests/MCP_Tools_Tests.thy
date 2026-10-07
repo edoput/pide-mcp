@@ -214,10 +214,7 @@ ML \<open>
   recursive schemas and annotations; active, non-builtin only) and a builtins section (base name,
   active) for every registered Builtin-form mirror
   (plans/builtin_activation).*)
-(*mirrors MCP_Tools.thy's encode_annotations -- a plain 4-tuple of
-  (option bool), no variant/tag hazard (every field independently
-  present or absent, so there is no positional ambiguity to get wrong
-  the way ptyp's nullary constructors have).*)
+(*Mirrors MCP_Tools.thy's annotation tuple.*)
 fun decode_annotations body =
   let open XML.Decode in
     pair (option bool) (pair (option bool) (pair (option bool) (option bool))) body
@@ -264,7 +261,7 @@ val (_, (_, (_, (shout_schema, shout_annot)))) =
     description = "Optional target context URL; defaults to the startup root", required = false}]);
 \<^assert> (shout_annot = (NONE, (NONE, (NONE, SOME false))));
 
-(*A10: ptyp_fixture's explicit (annotations destructive) clause crosses
+(*The fixture's explicit (annotations destructive) clause crosses
   the SAME live encoder the A5 bridge test reads -- destructiveHint set,
   the other two bool hints false, openWorldHint false.*)
 val (_, (_, (_, (_, edit_summary_annot)))) =

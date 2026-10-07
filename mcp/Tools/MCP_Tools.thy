@@ -1,6 +1,6 @@
 theory MCP_Tools
   imports MCP_Codecs MCP_Cancellation
-  keywords "mcp_tool" "mcp_test" :: thy_decl
+  keywords "mcp_tool" :: thy_decl
     and "print_mcp_tools" :: diag
     and "description" "run" "capture"
 begin
@@ -11,10 +11,6 @@ ML_file "mcp_context_locator.ML"
 
 setup \<open>MCP_Context_Locator.register \<^binding>\<open>theory\<close>
   MCP_Context_Locator.theory_resolver\<close>
-
-text \<open>The header reserves \<^verbatim>\<open>mcp_test\<close> now so it never changes again;
-the command itself arrives with its own phase-3 wave (see
-plans/mcp_tool_command).\<close>
 
 section \<open>MCP tool registry\<close>
 
@@ -213,11 +209,6 @@ val _ =
       >> command
     end);
 
-val _ =
-  Outer_Syntax.command \<^command_keyword>\<open>mcp_test\<close>
-    "reserved for MCP tool tests"
-    (Scan.succeed (Toplevel.theory (fn _ => error "mcp_test is not implemented yet")));
-
 in end;
 \<close>
 
@@ -408,18 +399,8 @@ mcp_tool shout (description \<open>uppercase the input\<close>)
   for input \<open>tool input\<close> :: "string"
   = run \<open>fn _ => fn {input} => String.map Char.toUpper input\<close>
 
-text \<open>A5 fixture (plans/param_schema_v2): one param per ptyp SCALAR
-constructor, declared here rather than in Tests/MCP_Tools_Tests.thy
-because MCP_Bridge_Tests (mcp_bridge_tests.scala) is
-MCP_Session_Suite("MCP-Tools", "MCP_Tools") -- it serves THIS theory,
-not the Tests session -- and the tag-order hazard (a mis-ordered scala
-decoder list silently reads e.g. Nat as Int) can only be caught by a
-live bridge case reading a REAL encoded row. Enum/List_Of join this
-fixture once steps 3/4 give them isar syntax. The (annotations
-destructive) clause doubles this fixture as the A10 bridge case (step
-5): a declared bucket other than the default arrives with the right
-hints set, over the same live encoder that would silently corrupt a
-mis-ordered wire shape.\<close>
+text \<open>The production fixtures exercise scalar and nested list-of-record
+inputs through the recursive schema encoder used by the live bridge.\<close>
 ML \<open>type edit = {old_text: string, new_text: string}\<close>
 
 mcp_codec edit = \<open>

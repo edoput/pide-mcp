@@ -558,7 +558,7 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/list: a colliding ML tool does not shadow the list_sessions builtin") {
     val backend = new Fake_Backend
     backend.extra_ml_tools =
-      List(MCP_Session.Tool_Row("list_sessions", "some unrelated ml tool", "string_fun", MCP_Session.Schema_Object(Nil),
+      List(MCP_Session.Tool_Row("list_sessions", "some unrelated ml tool", "run", MCP_Session.Schema_Object(Nil),
         MCP_Session.Tool_Annotations.default))
     val tools = get_list(rpc("tools/list", backend = backend), "result", "tools")
     val matches = tools.filter(t => get_string(t, "name") == "list_sessions")
@@ -637,7 +637,7 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/call resolves an exposed qualified name to the internal row") {
     val backend = new Fake_Backend
     backend.extra_ml_tools =
-      List(MCP_Session.Tool_Row("Thy_A.shout", "clashes with the demo tool", "string_fun", MCP_Session.Schema_Object(Nil),
+      List(MCP_Session.Tool_Row("Thy_A.shout", "clashes with the demo tool", "run", MCP_Session.Schema_Object(Nil),
         MCP_Session.Tool_Annotations.default))
     /* base name "shout" now ambiguous: both rows serve qualified */
     val tools = get_list(rpc("tools/list", backend = backend), "result", "tools")
@@ -649,8 +649,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     assertEquals(result_text(reply), "HI")
   }
 
-  /* schema expansion: declared params -> JSON schema (spec phase 3
-     "schema over the bridge") */
+  /* Advertised schemas include the optional execution-context locator. */
 
   spec_test("ML tools advertise optional context while Scala builtins retain their own schemas",
       covers = List("context_locator#T4")) {
@@ -682,12 +681,11 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/list renders a recursive typed object schema") {
     val backend = new Fake_Backend
     backend.extra_ml_tools = List(
-      MCP_Session.Tool_Row("Thy_A.finder", "searches", "diag_wrap", MCP_Session.Schema_Object(List(
+      MCP_Session.Tool_Row("Thy_A.finder", "searches", "run", MCP_Session.Schema_Object(List(
         MCP_Session.Schema_Field("criteria", MCP_Session.Schema_String, "search criteria", true),
         MCP_Session.Schema_Field("limit", MCP_Session.Schema_Integer, "max results", false),
         MCP_Session.Schema_Field("goal", MCP_Session.Schema_String, "a term goal", true))),
-        /* mirrors MCP_Tool.read_only (MCP_Combinators.diag always uses
-           diag_annotations, plans/param_schema_v2 step 5) */
+        /* mirrors MCP_Tool.read_only for a read-only registered tool */
         MCP_Session.Tool_Annotations(Some(true), Some(true), None, Some(false))))
     val row = tool_row("finder", backend)
     assertEquals(property_type(row, "criteria"), "string")
@@ -704,7 +702,7 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/list renders optional scalar fields without pseudo-type metadata") {
     val backend = new Fake_Backend
     backend.extra_ml_tools = List(
-      MCP_Session.Tool_Row("Thy_A.finder", "searches", "string_fun", MCP_Session.Schema_Object(List(
+      MCP_Session.Tool_Row("Thy_A.finder", "searches", "run", MCP_Session.Schema_Object(List(
         MCP_Session.Schema_Field("kind", MCP_Session.Schema_String, "what to look for", false))),
         MCP_Session.Tool_Annotations.default))
     val row = tool_row("finder", backend)
@@ -716,7 +714,7 @@ class MCP_Tools_Tests extends MCP_Suite {
       "(plans/param_schema_v2 A8/A9)") {
     val backend = new Fake_Backend
     backend.extra_ml_tools = List(
-      MCP_Session.Tool_Row("Thy_A.finder", "searches", "string_fun", MCP_Session.Schema_Object(List(
+      MCP_Session.Tool_Row("Thy_A.finder", "searches", "run", MCP_Session.Schema_Object(List(
         MCP_Session.Schema_Field("names", MCP_Session.Schema_Array(MCP_Session.Schema_String),
           "names to search", true))),
         MCP_Session.Tool_Annotations.default))
@@ -730,7 +728,7 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/list gives a zero-param ML tool only the optional framework context") {
     val backend = new Fake_Backend
     backend.extra_ml_tools =
-      List(MCP_Session.Tool_Row("Thy_A.no_args", "takes nothing", "string_fun", MCP_Session.Schema_Object(Nil),
+      List(MCP_Session.Tool_Row("Thy_A.no_args", "takes nothing", "run", MCP_Session.Schema_Object(Nil),
         MCP_Session.Tool_Annotations.default))
     val row = tool_row("no_args", backend)
     assertEquals(property_type(row, "context"), "string")
@@ -746,9 +744,9 @@ class MCP_Tools_Tests extends MCP_Suite {
       "(plans/param_schema_v2 A10)") {
     val backend = new Fake_Backend
     backend.extra_ml_tools = List(
-      MCP_Session.Tool_Row("Thy_A.destroyer", "wipes something", "string_fun", MCP_Session.Schema_Object(Nil),
+      MCP_Session.Tool_Row("Thy_A.destroyer", "wipes something", "run", MCP_Session.Schema_Object(Nil),
         MCP_Session.Tool_Annotations(Some(false), Some(false), Some(true), Some(false))),
-      MCP_Session.Tool_Row("Thy_A.mystery", "no hints at all", "string_fun", MCP_Session.Schema_Object(Nil),
+      MCP_Session.Tool_Row("Thy_A.mystery", "no hints at all", "run", MCP_Session.Schema_Object(Nil),
         MCP_Session.Tool_Annotations(None, None, None, None)))
     val destroyer = tool_row("destroyer", backend)
     assertEquals(annotation(destroyer, "readOnlyHint"), false)
