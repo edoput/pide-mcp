@@ -1,3 +1,13 @@
+2026-10-07 — typed tool validation boundary (branch-local)
+==========================================================
+
+Typed MCP tool schemas remain the advertised request contract, while Isabelle/ML
+now trusts incoming request shapes and performs only decoding, defaults, and
+contextual execution. The former ML request prevalidation and its rejection tests
+are removed. Scala-side JSON Schema validation is explicitly deferred and is not
+implemented by this branch yet; malformed requests reaching ML may therefore fail
+with ordinary decoding or handler exceptions.
+
 2026-10-07 — unified project launcher
 =====================================
 

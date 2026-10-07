@@ -191,21 +191,18 @@ type 'a T = {schema: schema, decode: Proof.context -> string list -> value -> 'a
 
 fun path [] = "argument"
   | path xs = "argument " ^ quote (space_implode "." (rev xs));
-fun expected what p = error (path p ^ " must be " ^ what);
-val string = {schema = String, decode = fn _ => fn p => fn V_String x => x | _ => expected "a string" p};
-val bool = {schema = Bool, decode = fn _ => fn p => fn V_Bool x => x | _ => expected "a boolean" p};
+val string = {schema = String, decode = fn _ => fn _ => fn V_String x => x};
+val bool = {schema = Bool, decode = fn _ => fn _ => fn V_Bool x => x};
 val integer =
   {schema = Integer,
-   decode = fn _ => fn p => fn V_Integer x => x | _ => expected "an integer" p};
+   decode = fn _ => fn _ => fn V_Integer x => x};
 val unit =
   {schema = Object [],
-   decode = fn _ => fn p => fn V_Object [] => ()
-     | _ => expected "an empty object" p};
+   decode = fn _ => fn _ => fn V_Object _ => ()};
 fun list (codec: 'a T) : 'a list T =
   {schema = Array (#schema codec),
    decode = fn ctxt => fn p => fn V_Array xs =>
-      map_index (fn (i, x) => #decode codec ctxt (string_of_int i :: p) x) xs
-    | _ => expected "an array" p};
+      map_index (fn (i, x) => #decode codec ctxt (string_of_int i :: p) x) xs};
 fun field name (codec: 'a T) description required =
   {name = name, schema = #schema codec, description = description, required = required};
 fun object fields decode : 'a T =
@@ -215,22 +212,9 @@ fun object fields decode : 'a T =
     val _ =
       if null duplicate_fields then ()
       else error ("Duplicate MCP codec field " ^ quote (hd duplicate_fields));
-    fun decode_object ctxt p entries =
-      let
-        val entry_names = map #1 entries;
-        val duplicate_entries = duplicates (op =) entry_names;
-        val unknown = subtract (op =) names entry_names;
-        val _ =
-          if null duplicate_entries then ()
-          else error (path (hd duplicate_entries :: p) ^ " occurs more than once");
-        val _ =
-          if null unknown then ()
-          else error (path (hd unknown :: p) ^ " is not declared");
-      in decode ctxt p entries end;
   in
     {schema = Object fields,
-     decode = fn ctxt => fn p => fn V_Object entries => decode_object ctxt p entries
-       | _ => expected "an object" p}
+     decode = fn ctxt => fn p => fn V_Object entries => decode ctxt p entries}
   end;
 fun required (codec: 'a T) ctxt p entries name =
   (case AList.lookup (op =) entries name of
@@ -321,9 +305,8 @@ datatype ptyp =
 | Enum of string list
 | List_Of of ptyp;
 
-(*for error messages (Invalid value for argument ... (type ...)) --
-  distinct from print_ptyp below, which emits ML SOURCE for the run
-  form's declaration round-trip, not prose.*)
+(*Human-readable names for diagnostics and metadata; distinct from
+  print_ptyp below, which emits ML source.*)
 fun string_of_ptyp String = "string"
   | string_of_ptyp Source = "source"
   | string_of_ptyp Args = "args"
@@ -397,13 +380,9 @@ val destructive : annotations =
   never an explicit (annotations ...) clause (see tool_cmd below).*)
 val diag_annotations = read_only;
 
-(*a cross-param constraint: Exactly_One names DECLARED, non-required,
-  non-defaulted params (registration-time gate, MCP_Combinators.
-  check_constraint) of which exactly one must be present in a call's
-  RAW arguments (runtime gate, MCP_Combinators.validate). Constraints
-  do NOT cross the wire -- they drive a runtime check and a generated
-  sentence appended to the tool's description at construction time, so
-  the description that DOES cross the wire already carries the rule.*)
+(*A cross-param constraint remains a declaration invariant and contributes
+  documentation. Its future JSON-Schema representation and Scala validation
+  are deferred; ML does not validate requests against it.*)
 datatype constraint = Exactly_One of string list;
 
 type tool =
@@ -606,7 +585,7 @@ is string (single-line, inner-string quoted+escaped), source (verbatim
 payload, cartouche-quoted; multiline payloads are framed \<open>\<open>\<newline>...\<close>\<close>
 and reported line numbers shift back accordingly), args (verbatim
 splice into a command's argument position — the default input of a
-bare diag wrap), nat/int/bool (validated literals), term/typ
+bare diag wrap), nat/int/bool (literal syntax), term/typ
 (elaborated against the run context, cartouche-quoted), fact (resolved
 against the run context, substituted bare). Assembled text is parsed
 at \<^verbatim>\<open>Position.line 1\<close> — NOT
@@ -620,8 +599,6 @@ sig
     description: string} -> MCP_Tool.param
   val quote_string: string -> string
   val quote_cartouche: string -> string
-  val validate: Proof.context -> MCP_Tool.param list -> MCP_Tool.constraint list ->
-    (string * string) list -> (string * string) list
   val check_format: MCP_Tool.param list -> string -> unit
   val assemble: MCP_Tool.param list -> string -> (string * string) list -> string * int
   val exec_text: theory -> int -> string -> string
@@ -770,114 +747,28 @@ fun quote_framed s =
   else (quote_cartouche s, 0);
 
 
-(* validation: typed errors naming the argument *)
-
-(*a param record with everything but its ptyp carried over -- the
-  shape List_Of's element-wise recursion needs at more than one call
-  site (check_value, validate); SML has no {p with typ = t} update
-  syntax.*)
-fun with_typ (p: MCP_Tool.param) t : MCP_Tool.param =
-  {name = #name p, typ = t, required = #required p,
-   default = #default p, description = #description p};
-
-fun invalid (p: MCP_Tool.param) msg =
-  error ("Invalid value for argument " ^ quote (#name p) ^
-    " (type " ^ MCP_Tool.string_of_ptyp (#typ p) ^ "): " ^ msg);
-
-(*exhaustive match over MCP_Tool.ptyp -- the two old fallbacks (this
-  function's "| t => error (Unknown parameter type ...)" and param's
-  membership test) are UNREACHABLE now and deleted; the compiler is the
-  new gate (plans/param_schema_v2 A3). Enum/List_Of are not reachable
-  from isar until steps 3/4 land their parsers, but the match must
-  already cover them -- written with their real semantics now rather
-  than a placeholder, so those steps do not have to revisit this
-  function. List_Of t recurses treating v as ONE element of type t; the
-  repeated-key collection that calls this once per element is validate's
-  job (step 4), not check_value's.*)
-fun check_value ctxt (p: MCP_Tool.param) v =
-  (case #typ p of
-    MCP_Tool.String =>
-      if multiline v
-      then invalid p "newline in a string argument (declare it as type source)"
-      else ()
-  | MCP_Tool.Source =>
-      if balanced_cartouche v then ()
-      else invalid p "unbalanced cartouche delimiters"
-  | MCP_Tool.Args =>
-      if balanced_cartouche v then ()
-      else invalid p "unbalanced cartouche delimiters"
-  | MCP_Tool.Nat => ignore (\<^try>\<open>Value.parse_nat v catch _ => invalid p v\<close>)
-  | MCP_Tool.Int => ignore (\<^try>\<open>Value.parse_int v catch _ => invalid p v\<close>)
-  | MCP_Tool.Bool => ignore (\<^try>\<open>Value.parse_bool v catch _ => invalid p v\<close>)
-  | MCP_Tool.Term =>
-      (if balanced_cartouche v then () else invalid p "unbalanced cartouche delimiters";
-       ignore (\<^try>\<open>Syntax.read_term ctxt v catch ERROR msg => invalid p msg\<close>))
-  | MCP_Tool.Typ =>
-      (if balanced_cartouche v then () else invalid p "unbalanced cartouche delimiters";
-       ignore (\<^try>\<open>Syntax.read_typ ctxt v catch ERROR msg => invalid p msg\<close>))
-  | MCP_Tool.Fact =>
-      ignore (\<^try>\<open>Proof_Context.get_fact ctxt (Facts.named v)
-        catch ERROR msg => invalid p msg\<close>)
-  | MCP_Tool.Enum items =>
-      if member (op =) items v then ()
-      else invalid p (quote v ^ " is not one of " ^ commas_quote items)
-  | MCP_Tool.List_Of t => check_value ctxt (with_typ p t) v);
-
-(*named args -> validated pairs in declaration order, defaults filled in;
-  unknown keys, missing required args and ill-typed values are errors.
-  A List_Of param is the one case that can legitimately produce MORE
-  THAN ONE output pair per param: list arguments arrive as REPEATED
-  KEYS on the wire (json_args: a json array becomes repeated (key,
-  element) pairs in array order, mcp_server.scala; documented
-  mcp_session.scala), so AList.lookup's first-occurrence semantics
-  would silently drop every element but the first -- collect every
-  occurrence instead, in array order, and type-check each one against
-  the element type. Absent = zero occurrences (List_Of carries no
-  default, per param's own registration-time check, so there is no
-  fallback value to fill in here).*)
-fun validate ctxt params constraints args =
+(*Schema-valid legacy arguments are reordered into declaration order and
+  declaration-time defaults are filled in. Request validation belongs to the
+  Scala frontend; malformed trusted input may fail in the handler below.*)
+fun prepare_args params args =
   let
-    val _ =
-      List.app (fn (k, _) =>
-        if exists (fn p => #name p = k) params then ()
-        else error ("Unknown argument " ^ quote k ^ " (declared: " ^
-          commas_quote (map #name params) ^ ")")) args;
-    (*Exactly_One counts DISTINCT member names present as a key in the
-      RAW args, BEFORE defaults are filled in (value_of below) -- a
-      defaulted member would read as permanently present, which is
-      exactly why check_constraint rejects one at registration.*)
-    val _ =
-      List.app (fn MCP_Tool.Exactly_One members =>
-        let val present = filter (fn m => exists (fn (k, _) => k = m) args) members in
-          if length present = 1 then ()
-          else
-            error ("Exactly one of " ^ commas members ^ " is required" ^
-              (if null present then "" else " (got: " ^ commas_quote present ^ ")"))
-        end)
-        constraints;
     fun value_of (p: MCP_Tool.param) =
       (case AList.lookup (op =) args (#name p) of
         SOME v => SOME v
       | NONE =>
           (case #default p of
             SOME d => SOME d
-          | NONE =>
-              if #required p
-              then error ("Missing required argument: " ^ #name p)
-              else NONE));
+          | NONE => NONE));
   in
     params |> maps (fn p =>
       (case #typ p of
         MCP_Tool.List_Of t =>
           let val vs = map snd (filter (fn (k, _) => k = #name p) args) in
-            if null vs then
-              (if #required p then error ("Missing required argument: " ^ #name p) else [])
-            else
-              (List.app (check_value ctxt (with_typ p t)) vs; map (pair (#name p)) vs)
+            map (pair (#name p)) vs
           end
       | _ =>
           (case value_of p of
-            SOME v => (check_value ctxt p v; [(#name p, v)])
+            SOME v => [(#name p, v)]
           | NONE => [])))
   end;
 
@@ -929,8 +820,8 @@ fun assemble params fmt args =
         (*exhaustive over MCP_Tool.ptyp; Enum splices VERBATIM like args/
           fact (spec refinement: enum items name command keywords, e.g.
           "find_definition kind: const", which quoting would break --
-          membership is already checked by validate, so the splice is
-          safe). List_Of t's own branch recurses treating v as ONE
+          schema-valid input is trusted here). List_Of t's own branch
+          recurses treating v as ONE
           element of type t -- the repeated-key collection and space-
           join live in quoted below, not here, so this stays a total
           per-VALUE quoter reusable from both places.*)
@@ -940,7 +831,7 @@ fun assemble params fmt args =
           | quote_typ MCP_Tool.Typ v = quote_framed v
           | quote_typ MCP_Tool.Args v = (v, 0)  (*verbatim splice: the command's own syntax*)
           | quote_typ MCP_Tool.Fact v = (v, 0)
-          | quote_typ MCP_Tool.Nat v = (v, 0)  (*validated literal*)
+          | quote_typ MCP_Tool.Nat v = (v, 0)
           | quote_typ MCP_Tool.Int v = (v, 0)
           | quote_typ MCP_Tool.Bool v = (v, 0)
           | quote_typ (MCP_Tool.Enum _) v = (v, 0)
@@ -948,17 +839,15 @@ fun assemble params fmt args =
       in
         (case #typ p of
           MCP_Tool.List_Of t =>
-            (*same repeated-key collection as validate (MCP_Tools.thy,
-              "the SAME AList.lookup first-occurrence bug", plans/
-              param_schema_v2 step 4) -- AList.lookup would see only the
+            (*Repeated-key collection avoids AList.lookup's
+              first-occurrence behavior: it would see only the
               first element. Each element is quoted per t and the
               pieces joined with a SINGLE SPACE (spec refinement: the
               join spec is deferred, one join rule ships); the shift is
               the max across elements, matching fold_map's own rule for
               several multiline payloads in one format.*)
             let val vs = map snd (filter (fn (k, _) => k = name) args) in
-              if null vs then
-                if #required p then error ("Missing argument " ^ quote name) else ("", 0)
+              if null vs then ("", 0)
               else
                 let val results = map (quote_typ t) vs
                 in (space_implode " " (map #1 results), fold (Integer.max o #2) results 0) end
@@ -966,14 +855,14 @@ fun assemble params fmt args =
         | _ =>
             (case AList.lookup (op =) args name of
               NONE =>
-                (*validate already ran: a defaulted param is filled in by
-                  the time assemble sees it, so an absent value here can
-                  only be an (optional) param the caller left out.
-                  Substitute the empty segment DIRECTLY, bypassing
+                (*A defaulted param is filled before assembly. Any other
+                  absent value becomes an empty segment; trusted callers
+                  are trusted here; Scala schema validation is deferred.
+                  Bypass
                   type-directed quoting -- routing "" through
                   quote_string would splice the two characters "" (a
                   quoted empty string), not an empty segment.*)
-                if #required p then error ("Missing argument " ^ quote name) else ("", 0)
+                ("", 0)
             | SOME v => quote_typ (#typ p) v))
       end;
     val (pieces, shift) =
@@ -1067,13 +956,9 @@ fun legacy_args value =
       | scalar name (MCP_Codec.V_Bool b) = [(name, Bool.toString b)]
       | scalar name (MCP_Codec.V_Integer i) = [(name, string_of_int i)]
       | scalar name (MCP_Codec.V_Array xs) = maps (scalar name) xs
-      | scalar name MCP_Codec.V_Null = error ("Null is not allowed for argument " ^ quote name)
-      | scalar name (MCP_Codec.V_Object _) =
-          error ("Structured object reached a legacy tool argument " ^ quote name)
   in
     (case value of
-      MCP_Codec.V_Object entries => maps (fn (name, x) => scalar name x) entries
-    | _ => error "MCP tool arguments must be an object")
+      MCP_Codec.V_Object entries => maps (fn (name, x) => scalar name x) entries)
   end;
 
 (*string_fun: the mvp shape, schema {input :: string}; the value is
@@ -1093,11 +978,11 @@ fun func description f : MCP_Tool.tool =
    form = MCP_Tool.String_Fun,
    annotations = MCP_Tool.default_annotations,
    run = fn _ => fn value =>
-    (case AList.lookup (op =) (legacy_args value) "input" of
-      SOME input => f input
-    | NONE => error "Missing required argument: input")};
+    f (the (AList.lookup (op =) (legacy_args value) "input"))};
 
-(*full-power hatch: declared params, validated before f sees them*)
+(*Full-power legacy hatch: request arguments are trusted, reordered, and
+  completed with declaration-time defaults before f sees them. Scala schema
+  validation is deferred.*)
 fun ml_run description params annotations constraints f : MCP_Tool.tool =
   let
     val params = map param params;
@@ -1106,12 +991,12 @@ fun ml_run description params annotations constraints f : MCP_Tool.tool =
     {description = describe_constraints description constraints,
      schema = schema_of_params params, params = params,
      constraints = constraints, form = MCP_Tool.String_Fun, annotations = annotations,
-     run = fn ctxt => fn value => f ctxt (validate ctxt params constraints (legacy_args value))}
+     run = fn ctxt => fn value => f ctxt (prepare_args params (legacy_args value))}
   end;
 
 (*wrap a diagnostic command: registration-time checks here (position
   report -> ctrl+click on the command; keyword-class restriction), the
-  run function validates + assembles + executes against the RUN
+  run function assembles + executes against the RUN
   context's theory (the resolved context locator decides, not the registration site)*)
 fun diag ctxt (cmd, pos) {description, params, format = fmt, constraints} : MCP_Tool.tool =
   let
@@ -1134,7 +1019,7 @@ fun diag ctxt (cmd, pos) {description, params, format = fmt, constraints} : MCP_
      run = fn run_ctxt => fn value =>
       let
         val args = legacy_args value;
-        val (text, shift) = assemble params fmt (validate run_ctxt params constraints args);
+        val (text, shift) = assemble params fmt (prepare_args params args);
       in exec_text (Proof_Context.theory_of run_ctxt) shift text end}
   end;
 
@@ -1153,7 +1038,7 @@ fun capture description params annotations constraints f : MCP_Tool.tool =
      run = fn ctxt => fn value =>
       (case MCP_Output.captured (fn () =>
           Print_Mode.with_modes []
-            (fn () => f ctxt (validate ctxt params constraints (legacy_args value))) ()) of
+            (fn () => f ctxt (prepare_args params (legacy_args value))) ()) of
         (Exn.Res (), output) => plain output
       | (Exn.Exn exn, output) =>
           if Exn.is_interrupt exn then Exn.reraise exn
@@ -1180,17 +1065,8 @@ fun typed_run description (codec: 'a MCP_Codec.T) annotations f : MCP_Tool.tool 
    form = MCP_Tool.String_Fun, annotations = annotations,
    run = fn ctxt => fn value => f ctxt (MCP_Codec.decode codec ctxt value)};
 
-(*total accessors for a capture tool's own function: validate already
-  guarantees every DECLARED parameter is present (required args checked,
-  defaults filled in), so a lookup of a declared name never fails here.
-  An absent key means the tool asked for a name it never put in its own
-  params clause -- a tool bug, not a client error, so it reads as one.*)
-fun arg args name =
-  (case AList.lookup (op =) args name of
-    SOME v => v
-  | NONE =>
-      error ("mcp_tool capture: undeclared parameter " ^ quote name ^
-        " (not in this tool's own params clause)"));
+(*Accessors trust the request and declaration; Scala validation is deferred.*)
+fun arg args name = the (AList.lookup (op =) args name);
 
 fun arg_int args name = Value.parse_int (arg args name);
 

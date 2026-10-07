@@ -315,7 +315,7 @@ end;
 \<close>
 
 mcp_tool target_probe
-  (description \<open>Report execution theory; framework context must be stripped before validation\<close>)
+  (description \<open>Report execution theory; framework context is stripped before execution\<close>)
   :: "unit" = run \<open>fn ctxt => fn () =>
     Context.theory_long_name (Proof_Context.theory_of ctxt)\<close>
 
@@ -405,11 +405,6 @@ val closed_codec = MCP_Codec.object
        [MCP_Codec.V_Object
          [("old_text", MCP_Codec.V_String "old"),
           ("new_text", MCP_Codec.V_String "new")]])]) = ("ok", "Demo.thy:1"));
-\<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
-  MCP_Codec.decode closed_codec \<^context>
-    (MCP_Codec.V_Object
-      [("known", MCP_Codec.V_String "ok"), ("extra", MCP_Codec.V_String "no")]))));
-
 (*Listing ignores target input: the root determines the catalogue even when
   the target string is malformed. Target resolution remains a run-time concern.*)
 val root = \<^theory>;
@@ -538,7 +533,7 @@ fun is_err f = Exn.is_exn (Exn.capture_body f);
 \<^assert> (is_err (fn () => MCP_Combinators.quote_cartouche ("evil" ^ Symbol.close ^ " escape")));
 \<close>
 
-section \<open>Combinators: validation\<close>
+section \<open>Combinators: declaration helpers\<close>
 
 ML \<open>
 fun mk_param (name, typ) required default : MCP_Tool.param =
@@ -546,35 +541,10 @@ fun mk_param (name, typ) required default : MCP_Tool.param =
     {name = name, typ = typ, required = required, default = default,
      description = "test param"};
 
-val ps =
-  [mk_param ("crit", MCP_Tool.String) true NONE,
-   mk_param ("limit", MCP_Tool.Nat) false (SOME "40")];
-
-(*defaults filled in declaration order*)
-\<^assert> (MCP_Combinators.validate \<^context> ps [] [("crit", "x")] =
-  [("crit", "x"), ("limit", "40")]);
-
-(*explicit values win*)
-\<^assert> (MCP_Combinators.validate \<^context> ps [] [("limit", "7"), ("crit", "x")] =
-  [("crit", "x"), ("limit", "7")]);
-
-(*typed errors name the argument*)
 fun err_mentions f sub =
   (case Exn.capture_body f of
     Exn.Exn exn => String.isSubstring sub (Runtime.exn_message exn)
   | Exn.Res _ => false);
-
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> ps [] []) "crit");
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> ps [] [("crit", "x"), ("limit", "many")]) "limit");
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> ps [] [("crit", "x"), ("bogus", "y")]) "bogus");
-
-(*term params elaborate against the context*)
-val tp = [mk_param ("t", MCP_Tool.Term) true NONE];
-\<^assert> (MCP_Combinators.validate \<^context> tp [] [("t", "PROP A \<Longrightarrow> PROP A")] =
-  [("t", "PROP A \<Longrightarrow> PROP A")]);
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> tp [] [("t", "\<Longrightarrow>")]) "t");
 
 (*A3 (plans/param_schema_v2): "unknown parameter types are rejected at
   param construction" no longer type-checks -- MCP_Tool.ptyp is a closed
@@ -588,20 +558,13 @@ section \<open>Combinators: the (optional) modifier (plans/param_schema_v2 A1)\<
 text \<open>required=false/default=NONE was always representable in the data
 model (MCP_Combinators.param takes required and default independently)
 but unreachable from isar until now -- param_entry always derived
-required from is_none default. validate itself needed no change: its
-value_of already returns NONE for an absent required=false/default=NONE
-param, which map_filter already drops.\<close>
+required from is_none default. Runtime request validation is deferred to
+the Scala frontend; ML retains declaration-time defaults for execution.\<close>
 
 ML \<open>
 val opt_ps =
   [mk_param ("crit", MCP_Tool.String) true NONE,
    mk_param ("label", MCP_Tool.String) false NONE];
-
-(*absent optional is dropped, not an error and not a spurious empty pair*)
-\<^assert> (MCP_Combinators.validate \<^context> opt_ps [] [("crit", "x")] = [("crit", "x")]);
-(*supplied optional is kept, in declaration order*)
-\<^assert> (MCP_Combinators.validate \<^context> opt_ps [] [("crit", "x"), ("label", "T")] =
-  [("crit", "x"), ("label", "T")]);
 
 (*assemble: an absent optional referenced in the format substitutes the
   empty string rather than erroring "Missing argument"*)
@@ -636,24 +599,12 @@ ML \<open>
 
 section \<open>Combinators: enum (plans/param_schema_v2 A7)\<close>
 
-text \<open>check_value's membership check and assemble's verbatim splice were
-both already written exhaustively in step 2 (ptyp is a closed variant
-from that step on); this step adds the isar surface (enum (a | b | c))
-and param's registration-time gate (nonempty, distinct, token-safe
-items; a default among them).\<close>
+text \<open>The enum declaration keeps its registration-time gate (nonempty,
+distinct, token-safe items; a default among them). Runtime membership
+validation belongs to the deferred Scala JSON-Schema frontend.\<close>
 
 ML \<open>
 val kind_ps = [mk_param ("kind", MCP_Tool.Enum ["const", "thm", "type"]) true NONE];
-
-(*the spec's pre-written "enum rejects junk" case: a value outside the
-  declared items is a typed error naming the param AND listing the
-  admissible items*)
-\<^assert> (MCP_Combinators.validate \<^context> kind_ps [] [("kind", "const")] = [("kind", "const")]);
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> kind_ps [] [("kind", "junk")]) "kind");
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> kind_ps [] [("kind", "junk")]) "const");
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> kind_ps [] [("kind", "junk")]) "thm");
 
 (*verbatim splice: unlike string, an enum value is NOT quoted*)
 \<^assert> (MCP_Combinators.assemble kind_ps "find_definition $kind" [("kind", "const")] =
@@ -703,28 +654,14 @@ ML \<open>
 
 section \<open>Combinators: list of \<open><scalar>\<close> (plans/param_schema_v2 A8)\<close>
 
-text \<open>list arguments arrive as REPEATED KEYS (the json_args convention,
-mcp_server.scala) -- AList.lookup would see only the first occurrence,
-so validate and assemble's quoted both collect every occurrence for a
-List_Of param instead. Absent = zero occurrences.\<close>
+text \<open>Legacy list arguments arrive as repeated keys. Assembly preserves
+their order; runtime request validation belongs to the deferred Scala
+JSON-Schema frontend.\<close>
 
 ML \<open>
 val names_ps = [mk_param ("names", MCP_Tool.List_Of MCP_Tool.String) true NONE];
 
-(*A8: repeated keys survive validate in array order, each element
-  type-checked*)
-\<^assert> (MCP_Combinators.validate \<^context> names_ps []
-    [("names", "a"), ("names", "b"), ("names", "c")] =
-  [("names", "a"), ("names", "b"), ("names", "c")]);
-(*a bad element is rejected naming the param, same as any scalar*)
-val bad_ps = [mk_param ("ns", MCP_Tool.List_Of MCP_Tool.Nat) true NONE];
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> bad_ps [] [("ns", "1"), ("ns", "bogus")]) "ns");
-(*a required list with zero occurrences still errors*)
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> names_ps [] []) "names");
-(*an OPTIONAL list with zero occurrences is simply absent, not an error*)
 val opt_names_ps = [mk_param ("names", MCP_Tool.List_Of MCP_Tool.String) false NONE];
-\<^assert> (MCP_Combinators.validate \<^context> opt_names_ps [] [] = []);
 
 (*assemble: each element quoted per its type, joined with a single space*)
 \<^assert> (MCP_Combinators.assemble names_ps "load_theories $names"
@@ -758,6 +695,9 @@ val list_probe = MCP_Tool.get (Context.Proof \<^context>) "MCP_Tools_Tests.list_
 section \<open>Combinators: format assembly\<close>
 
 ML \<open>
+val ps =
+  [mk_param ("crit", MCP_Tool.String) true NONE,
+   mk_param ("limit", MCP_Tool.Nat) false (SOME "40")];
 (*type-directed quoting: string -> inner string, nat -> literal*)
 \<^assert> (MCP_Combinators.assemble ps "fixture_command (limit $limit) $crit"
     [("crit", "conj"), ("limit", "40")] =
@@ -858,9 +798,6 @@ mcp_tool snippet (description \<open>emit n lines of tick\<close>)
 
 ML \<open>
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.snippet" [("n", "2")] = "tick\ntick");
-(*validation guards the run form too*)
-\<^assert> (err_mentions
-  (fn () => MCP_Tool.run \<^context> "MCP_Tools_Tests.snippet" [("n", "no")]) "n");
 \<close>
 
 section \<open>The mcp_tool command: capture form\<close>
@@ -1070,11 +1007,10 @@ ML \<open>
 
 section \<open>Combinators: exactly_one constraint (plans/param_schema_v2 A12)\<close>
 
-text \<open>DEPENDS ON STEP 1: a member must be optional-without-default, which
-(optional) makes reachable from isar. Constraints do NOT cross the wire
--- Exactly_One drives a runtime check in validate and a generated
-sentence appended to the description at tool-construction time, so the
-description that DOES cross already carries the rule.\<close>
+text \<open>A member must be optional-without-default, which (optional) makes
+reachable from isar. Exactly_One remains declaration metadata and contributes
+a generated sentence to the description. Its JSON-Schema representation and
+Scala request validation are deferred; ML does not enforce it at runtime.\<close>
 
 ML \<open>
 (*registration-time gate (MCP_Combinators.check_constraint): every
@@ -1101,23 +1037,11 @@ val abcd_ps =
 \<close>
 
 ML \<open>
-(*runtime check (MCP_Combinators.validate): zero members present errors
-  naming all three; two present errors too (and names which were seen);
-  exactly one is accepted -- counted over the RAW args, before defaults
-  (none of these members has one, per the registration gate above)*)
 val eo_ps =
   [mk_param ("offset", MCP_Tool.Nat) false NONE,
    mk_param ("pattern", MCP_Tool.String) false NONE,
    mk_param ("index", MCP_Tool.Int) false NONE];
 val eo_c = [MCP_Tool.Exactly_One ["offset", "pattern", "index"]];
-
-\<^assert> (MCP_Combinators.validate \<^context> eo_ps eo_c [("offset", "3")] = [("offset", "3")]);
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> eo_ps eo_c []) "offset");
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> eo_ps eo_c []) "pattern");
-\<^assert> (err_mentions (fn () => MCP_Combinators.validate \<^context> eo_ps eo_c []) "index");
-\<^assert> (err_mentions
-  (fn () => MCP_Combinators.validate \<^context> eo_ps eo_c [("offset", "3"), ("pattern", "x")])
-  "offset");
 \<close>
 
 ML \<open>
@@ -1131,9 +1055,9 @@ val eo_tool =
 \<^assert> (#constraints eo_tool = eo_c);
 \<close>
 
-text \<open>End to end: the run form's isar (exactly_one m1 m2 ...) clause,
-including the runtime check and the description sentence through the
-full command -> ml_declaration -> ML_Context.expression path.\<close>
+text \<open>End to end: the declaration and description sentence survive the
+full command -> ml_declaration -> ML_Context.expression path. Runtime
+JSON-Schema validation in Scala is deferred.\<close>
 
 mcp_tool exactly_one_probe (description \<open>typed offset probe\<close>)
   for offset \<open>an offset\<close> :: "int"
@@ -1144,8 +1068,8 @@ val context = Context.Proof \<^context>;
 \<^assert> (MCP_Tool.run \<^context> "MCP_Tools_Tests.exactly_one_probe" [("offset", "3")] = "3");
 \<close>
 
-text \<open>The capture form validates its declared params exactly like the
-run form, so it accepts the exactly_one clause too; (annotations ...)
+text \<open>The capture form retains the same declaration metadata as the
+run form; (annotations ...)
 is MANDATORY here (D2), so this fixture carries one alongside it.\<close>
 
 mcp_tool capture_exactly_one_probe (description \<open>typed capture probe\<close>)
