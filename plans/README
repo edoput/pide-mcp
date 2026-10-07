@@ -12,7 +12,7 @@ ASSUMPTIONS is generated from current files with:
     tools/planning-gate registry generate
 
 Test metadata links retained claims to meaningful checks. Static coverage only
-states intended coverage; tools/planning-gate done supplies executed acceptance
+states intended coverage; tools/isabelle -- planning-gate done supplies executed acceptance
 at a stable revision. A historical status or inherited baseline is not evidence
 that this carve-out passed. Preserve required runtime layers and report genuine
 environment blockers separately.

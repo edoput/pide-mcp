@@ -151,11 +151,11 @@ def check_static_closure(root: Path) -> StaticReport:
         document.id
         for document in documents
         if document.format is PlanFormat.V1
-        and document.done_command != ("tools/planning-gate", "done")
+        and document.done_command != ("tools/isabelle", "--", "planning-gate", "done")
     ]
     if wrong_done_commands:
         raise DoneError(
-            "canonical plans do not use tools/planning-gate done: "
+            "canonical plans do not use tools/isabelle -- planning-gate done: "
             + ", ".join(wrong_done_commands)
         )
 

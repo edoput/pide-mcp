@@ -106,6 +106,22 @@ base operation set is tools, run_tool and check_context. Hello validates that
 set before readiness. Shutdown completes after drain acknowledgement or proven
 session termination; only the composition root owns forced stop.
 
+Project execution
+-----------------
+id: S-project-execution
+`tools/isabelle` is the single project launcher. A required `--` separates its
+`--config`, `--profile` and `--project` options from the forwarded command.
+`isabelle_settings.py` supplies named `desktop`, `native` and `codex` profiles;
+profiles select an installation route and optional `mcp_server` defaults but never contain a
+checkout-specific source or private-state path. The launcher discovers or
+accepts the checkout, derives private state there, and forwards one serialized
+project context to planning-gate and e2e descendants. Flatpak routes add
+USER_HOME, ISABELLE_IDENTIFIER and payload-artifact settings dynamically after
+state selection. A profile server target binds session and theory as a pair;
+explicit target overrides must supply both `-s` and `-T`. Version/getenv and
+`--inspect` are nonmutating; project state
+cleanup is explicit.
+
 Verification and deferred work
 ------------------------------
 id: S-verification-and-deferred-work
@@ -113,7 +129,7 @@ Keep transport race/output tests, root-versus-target conflicting-tool fixtures,
 ancestor reprocessing, resolver extensions, imported/sibling isolation, HOL
 registration, declaration notifications and the eight builtin workflows. Remove
 obsolete contracts and their tests instead of preserving compatibility. Static
-metadata is not runtime evidence; tools/planning-gate done is the acceptance
+metadata is not runtime evidence; `tools/isabelle -- planning-gate done` is the acceptance
 command and must run at a stable revision with the selected installation.
 
 Replacement proof-search tools, Query_Operation/with_overlay, richer target

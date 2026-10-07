@@ -39,8 +39,10 @@ Exit code 0 iff both hold: the regression test is GREEN. A nonzero exit means
 either the fail-fast behavior regressed (REPRO case) or valid multi-root
 configs stopped working (CONTROL case) -- either way, something to fix.
 
+Launcher selection comes from the inherited tools/isabelle project context or
+the checkout's default profile in isabelle_settings.py.
+
 Environment:
-  ISABELLE   shell-quoted command prefix; defaults to isabelle on PATH.
   MCP_SESSION  -s SESSION to use (default: MCP-Tools, the cheap Pure-based
              registry -- the failure is in ROOT parsing, which happens before
              anything is built, so the base session is irrelevant and the

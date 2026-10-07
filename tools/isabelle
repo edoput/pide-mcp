@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,37 +14,99 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from isabelle_launcher import LauncherError, resolve_launcher
 from isabelle_worktree import State, WorktreeError, checkout
 
-DIAGNOSTIC_COMMANDS = {"version", "getenv", "components"}
+DIAGNOSTIC_COMMANDS = {"version", "getenv"}
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, add_help=True)
+def parse_launcher_args(argv: list[str]):
+    """Parse launcher options before the required ``--`` command boundary."""
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--profile")
     parser.add_argument("--project", type=Path)
     parser.add_argument("--cleanup", action="store_true",
                         help="remove this checkout's private Isabelle state and exit")
-    options, arguments = parser.parse_known_args(argv)
+    parser.add_argument("--inspect", action="store_true",
+                        help="report selected project/installation without preparing state")
+    if "--" in argv:
+        boundary = argv.index("--")
+        return parser.parse_args(argv[:boundary]), argv[boundary + 1:]
+    options, remainder = parser.parse_known_args(argv)
+    if remainder:
+        parser.error("missing required '--' before the Isabelle command")
+    return options, []
+
+def main(argv=None) -> int:
+    options, arguments = parse_launcher_args(list(sys.argv[1:] if argv is None else argv))
     try:
         launcher = resolve_launcher(project=options.project, config=options.config,
                                     profile=options.profile)
         project = checkout(launcher.project)
         state = State(project, launcher)
+        if options.inspect:
+            if arguments: raise WorktreeError("--inspect does not accept an Isabelle command")
+            environment = state.environment()
+            def probe(arguments):
+                invocation = launcher.invocation(arguments, environment)
+                result = subprocess.run(invocation.argv, cwd=project,
+                                        env=invocation.environment, text=True,
+                                        capture_output=True, timeout=30)
+                if result.returncode:
+                    raise WorktreeError(
+                        f"diagnostic {' '.join(arguments)} failed (exit {result.returncode}): "
+                        f"{(result.stdout + result.stderr).strip()}")
+                return result.stdout.strip()
+            version_invocation = launcher.invocation(["version"])
+            version_result = subprocess.run(
+                version_invocation.argv, cwd=project,
+                env=version_invocation.environment, text=True,
+                capture_output=True, timeout=30)
+            if version_result.returncode:
+                raise WorktreeError(
+                    f"diagnostic version failed (exit {version_result.returncode}): "
+                    f"{(version_result.stdout + version_result.stderr).strip()}")
+            keys = ("ISABELLE_HOME", "ISABELLE_HOME_USER", "ISABELLE_HEAPS",
+                    "ISABELLE_HEAPS_SYSTEM", "ISABELLE_MCP_HOME", "ISABELLE_MCP_TEST_HOME")
+            actual = {key: probe(["getenv", "-b", key]) for key in keys}
+            expected = {"ISABELLE_HOME_USER": str(state.home),
+                        "ISABELLE_MCP_HOME": str(project / "mcp"),
+                        "ISABELLE_MCP_TEST_HOME": str(project / "mcp_test")}
+            print(json.dumps({
+                "project": str(project), "profile": launcher.profile,
+                "selection": launcher.source, "kind": launcher.kind,
+                "config": None if launcher.config is None else str(launcher.config),
+                "server": None if launcher.server is None else {
+                    "session": launcher.server.session,
+                    "theory": launcher.server.theory,
+                    "directories": list(launcher.server.directories),
+                    "options": list(launcher.server.options),
+                },
+                "version": version_result.stdout.strip(),
+                "private_state_prepared": state.selection.is_file(),
+                "expected": expected, "actual": actual,
+                "mismatches": {key: {"expected": value, "actual": actual.get(key)}
+                               for key, value in expected.items() if actual.get(key) != value},
+            }, indent=2, sort_keys=True))
+            return 0
         if options.cleanup:
             if arguments: raise WorktreeError("--cleanup does not accept an Isabelle command")
             if not state.state.exists() and not state.state.is_symlink(): return 0
-            with state.locked(): state.teardown()
+            with state.locked(wait=True): state.teardown()
             return 0
         if not arguments: raise WorktreeError("missing Isabelle command")
+        if arguments[0] == "planning-gate":
+            environment = launcher.child_environment()
+            return subprocess.run(
+                [str(project / "tools/planning-gate"), *arguments[1:]],
+                cwd=project, env=environment).returncode
         diagnostic = arguments[0] in DIAGNOSTIC_COMMANDS
         if diagnostic:
             invocation = launcher.invocation(arguments)
             return subprocess.run(invocation.argv, cwd=project,
                                   env=invocation.environment).returncode
-        with state.locked():
+        with state.locked(wait=True):
             state.setup()
-            invocation = launcher.invocation(arguments, state.environment())
-            return subprocess.run(invocation.argv, cwd=project,
-                                  env=invocation.environment).returncode
+        invocation = launcher.invocation(arguments, state.environment())
+        return subprocess.run(invocation.argv, cwd=project,
+                              env=invocation.environment).returncode
     except (LauncherError, OSError, WorktreeError, subprocess.TimeoutExpired) as ex:
         print(f"isabelle launcher: {ex}", file=sys.stderr)
         return 2

@@ -1,3 +1,11 @@
+2026-10-07 — unified project launcher
+=====================================
+
+Unified project execution behind `tools/isabelle`. Named Python profiles now
+select native, desktop Flatpak, or Codex host-spawn installations; checkout
+discovery, private state preparation, Flatpak environment forwarding, and
+descendant test/gate invocation share one implementation.
+
 2026-09-12 — verification verdict, prover bounds, one tool encoding
 ==================================================================
 

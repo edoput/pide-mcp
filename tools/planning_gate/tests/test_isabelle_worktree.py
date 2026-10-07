@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 import json
 from pathlib import Path
 import shlex
@@ -7,7 +6,6 @@ import subprocess
 
 import pytest
 
-from tools import isabelle_worktree
 from tools.isabelle_launcher import Launcher
 from tools.isabelle_worktree import State, WorktreeError
 
@@ -182,10 +180,3 @@ def test_changed_installation_invalidates_saved_root(environment):
         (user / 'fail-check').touch()
         state.setup()
         assert json.loads(state.selection.read_text())['root'] == str(base.parent)
-
-
-def test_main_discovers_checkout_from_current_directory(environment, monkeypatch):
-    worktree, launcher, _, _, _ = environment
-    monkeypatch.chdir(worktree / 'mcp')
-    monkeypatch.setattr(isabelle_worktree, 'resolve_launcher', lambda **_: launcher)
-    assert isabelle_worktree.main(['setup']) == 0

@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
-"""Prepare private Isabelle state for an explicit checkout, using its launcher."""
+"""Internal checkout-private Isabelle state used by :mod:`tools.isabelle`."""
 from __future__ import annotations
 
-import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -18,7 +16,7 @@ import tempfile
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.isabelle_launcher import Launcher, LauncherError, resolve_launcher
+from tools.isabelle_launcher import Launcher
 
 
 class WorktreeError(RuntimeError):
@@ -97,7 +95,7 @@ class State:
             raise WorktreeError(f"refusing mismatched state: {self.state}")
 
     @contextmanager
-    def locked(self):
+    def locked(self, *, wait: bool = False):
         if not self.state.exists() and not self.state.is_symlink():
             self.state.mkdir(mode=0o700)
             atomic_text(self.state / "owner.json", json.dumps(self.owner) + "\n")
@@ -106,7 +104,8 @@ class State:
         fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                flags = fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
+                fcntl.flock(fd, flags)
             except BlockingIOError as ex:
                 raise WorktreeError(f"private state is in use: {self.state}") from ex
             yield
@@ -200,53 +199,3 @@ class State:
     def teardown(self) -> None:
         self.check_owner()
         shutil.rmtree(self.state)
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--worktree", type=Path,
-                        help="Git checkout root (defaults to the checkout containing the current directory)")
-    parser.add_argument("--component", action="append", type=Path, default=[])
-    parser.add_argument("--root", action="append", type=Path, default=[])
-    parser.add_argument("--base-heaps", help="optional base heap input root, as visible to Isabelle")
-    parser.add_argument("action", choices=("setup", "build", "clean", "scala", "test", "teardown"))
-    parser.add_argument("arguments", nargs=argparse.REMAINDER)
-    args = parser.parse_args(argv)
-    try:
-        selected_worktree = args.worktree
-        if selected_worktree is None:
-            discovered = subprocess.run(
-                ["git", "rev-parse", "--show-toplevel"], text=True, capture_output=True, check=False,
-            )
-            if discovered.returncode:
-                raise WorktreeError("current directory is not inside a Git checkout; pass --worktree")
-            selected_worktree = Path(discovered.stdout.strip())
-        selected_worktree = checkout(selected_worktree)
-        state = State(selected_worktree, resolve_launcher(project=selected_worktree),
-                      args.component, args.root, args.base_heaps)
-        if args.arguments and args.action != "test":
-            raise WorktreeError("extra arguments are only supported for test")
-        if args.action == "teardown" and not state.state.exists() and not state.state.is_symlink():
-            return 0
-        with state.locked():
-            if args.action == "teardown":
-                state.teardown()
-                return 0
-            state.setup()
-            commands = {
-                "build": ["build", "-v", "MCP-Tools", "MCP-Tools-Tests", "MCP-HOL", "MCP-HOL-Tests"],
-                "clean": ["build", "-c", "-v", "MCP-HOL-Tests"],
-                "scala": ["scala_build"], "test": ["mcp_test", *args.arguments],
-            }
-            if args.action == "setup":
-                return 0
-            invocation = state.launcher.invocation(commands[args.action], state.environment())
-            return subprocess.run(invocation.argv, cwd=state.worktree,
-                                  env=invocation.environment).returncode
-    except (LauncherError, OSError, WorktreeError, json.JSONDecodeError, subprocess.TimeoutExpired) as ex:
-        print(f"isabelle worktree: {ex}", file=sys.stderr)
-        return 2
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

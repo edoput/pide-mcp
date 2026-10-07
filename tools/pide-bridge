@@ -16,7 +16,7 @@ case "${1:-}" in
     esac
     [ "$#" -eq 0 ] || { echo "usage: tools/pide-bridge measure [--check]" >&2; exit 2; }
     exec env ISABELLE_MCP_PAYLOAD_ARTIFACT="$artifact" \
-      "$launcher_dir/isabelle" mcp_pide_measure "${tool_args[@]}"
+      "$launcher_dir/isabelle" -- mcp_pide_measure "${tool_args[@]}"
     ;;
   *) echo "usage: tools/pide-bridge measure [--check]" >&2; exit 2 ;;
 esac

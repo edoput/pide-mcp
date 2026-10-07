@@ -271,7 +271,9 @@ spec_refinements:
   - S-out-scope
   - D-2026-07-13-mcp-tools
 done_command:
-- tools/planning-gate
+- tools/isabelle
+- --
+- planning-gate
 - done
 ---
 
@@ -485,7 +487,7 @@ implementation sequence and checkpoints
    reply that completes before the deadline.
 9. Add procedural e2e cases for lifecycle, cancellation, saturation, batching,
    backend readiness, and EOF drain using the registered Python infrastructure.
-10. Run `tools/planning-gate done`.  Do not change this plan to done while any
+10. Run `tools/isabelle -- planning-gate done`. Do not change this plan to done while any
     claim lacks all named test links, any refinement remains open, or any
     functional layer is red.
 

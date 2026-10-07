@@ -8,7 +8,7 @@ Prepared 2026-09-10. Integration target: local `master`.
 
 ## Verification environment and local acceptance
 
-The complete `tools/planning-gate done` passed with stock Isabelle2025-2 selected
+The complete planning gate (now invoked as `tools/isabelle -- planning-gate done`) passed with stock Isabelle2025-2 selected
 through `/tmp/carve-isabelle`, private `USER_HOME` under this worktree's
 `.isabelle-worktree/user`, and `ISABELLE_IDENTIFIER=mcp-wt-23e7799e182a6067`.
 The adapter invokes the existing host Flatpak installation and forwards private
@@ -276,8 +276,8 @@ The resulting acceptance evidence should cover:
   different import positions, so removal of REPL does not erase the foundation
   regression.
 
-Run the adjusted `tools/planning-gate static`, relevant scala-unit, ml-unit,
-heap/bridge/e2e layers and finally `tools/planning-gate done` using the selected
+Run the adjusted `tools/isabelle -- planning-gate static`, relevant scala-unit, ml-unit,
+heap/bridge/e2e layers and finally `tools/isabelle -- planning-gate done` using the selected
 installation. Record exact revision, command and result. Metadata success is
 not runtime acceptance; environment failures are reported separately. No gate
 against the pre-carve-out obligations is a requirement to preserve those

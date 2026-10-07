@@ -1,18 +1,61 @@
 An extensible Model Context Protocol server for Isabelle
 =======================================================
 
-isabelle mcp_server serves JSON-RPC over stdin/stdout and keeps one prover session
+`tools/isabelle -- mcp_server` serves JSON-RPC over stdin/stdout and keeps one prover session
 for theory checking and user-declared ML tools. Progress goes to stderr.
 
 Requirements and installation
 -----------------------------
-Use Isabelle2025-2 and register this repository's mcp component:
+Use Isabelle2025-2. The project launcher discovers the current checkout,
+registers its components in checkout-private state, verifies compatible base
+heaps, and then runs the requested Isabelle command:
 
-    isabelle components -u /absolute/path/to/isabelle-mcp/mcp
-    isabelle build -b MCP-HOL
-    isabelle mcp_server -s MCP-HOL -T MCP
+    tools/isabelle --profile desktop -- build -b MCP-HOL
+    tools/isabelle --profile desktop -- mcp_server
 
-Supply -T THEORY to select the theory whose tools the server exposes. The server
+`isabelle_settings.py` defines three named routes. `desktop` uses the ordinary
+Flatpak command from a user terminal, `native` uses `isabelle` on PATH, and
+`codex` uses the explicit host-spawn route available inside Codex. Select a
+different settings file, profile, or checkout with `--config`, `--profile`, and
+`--project`. Each profile may also define one `server` block with a paired
+`session` and `theory`, plus component `directories` and additional `options`.
+These defaults apply only to `mcp_server`; an explicit target must provide both
+`-s` and `-T` together and replaces the profile target. Profiles contain
+installation and server defaults only;
+the launcher always derives source and private-state paths from the selected
+checkout. An explicit `ISABELLE` command prefix remains a useful one-off native
+installation override when no config/profile override is supplied.
+The `--` separator is required before every forwarded Isabelle or project
+command, so all later options belong to that command without ambiguity.
+
+A settings file is ordinary Python data. For example:
+
+    DEFAULT_PROFILE = "native"
+    PROFILES = {
+        "native": {
+            "installation": ["/opt/Isabelle2025-2/bin/isabelle"],
+            "server": {
+                "session": "MCP-HOL",
+                "theory": "MCP-HOL.MCP",
+                "directories": ["mcp/Tools"],
+                "options": ["-v"],
+            },
+        },
+    }
+
+Pass it with `--config /absolute/settings.py`, optionally selecting another
+named profile from that file with `--profile`.
+
+`version` and `getenv` are nonmutating inspection commands. `components` is a
+project command because Isabelle supports write operations such as `-u`.
+`tools/isabelle --profile PROFILE --inspect` reports the selected installation,
+expected checkout paths, actual Isabelle settings, and mismatches without
+creating state.
+Other project commands prepare private state automatically. Remove that state
+only with `tools/isabelle --project CHECKOUT --cleanup`.
+
+Supply `-s SESSION -T THEORY` together to override the profile target and select
+the theory whose tools the server exposes. The server
 always creates a private temporary wrapper theory importing exactly that selected
 theory through PIDE, whether the selected theory is in the image or in source.
 The wrapper's context supplies the catalogue and default execution context.
@@ -27,7 +70,7 @@ Startup diagnostics
 -------------------
 Run with -v to include Isabelle-resolved heap inputs on stderr:
 
-    isabelle mcp_server -v -s MCP-HOL -T MCP-HOL.MCP
+    tools/isabelle --profile PROFILE -- mcp_server -v -s MCP-HOL -T MCP-HOL.MCP
 
 "reused" means Isabelle's no-build check accepted the saved session image and
 its dependencies. "build required" means that check did not succeed; the normal
@@ -90,13 +133,13 @@ own context parameter. The eight Scala builtins do not receive this parameter.
 
 Testing
 -------
-Register mcp_test as another component to use isabelle mcp_test. Test layers are
+The private project setup registers mcp_test automatically. Test layers are
 scala-unit, heap and bridge; -L all selects all three. ML theory tests and the
 Python e2e runner cover the other retained layers. Consult
 .agents/skills/isabelle-execution/SKILL.md for installation selection and private
 worktree state. The repository acceptance command is:
 
-    tools/planning-gate done
+    tools/isabelle --profile PROFILE -- planning-gate done
 
 Static metadata or a focused test run does not establish full acceptance.
 See SERVER_CARVE_OUT_PLAN.md for the approved cut and plans/ for surviving

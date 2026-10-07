@@ -64,7 +64,7 @@ layer, and links without evaluating the test body.
 After adding or changing links:
 
 1. Rebuild `mcp_test/lib/mcp_test.jar` according to `scala-rebuild.md`.
-2. Run the relevant tests. `isabelle mcp_test -t 'example_feature#'` selects by
+2. Run the relevant tests. `tools/isabelle -- mcp_test -t 'example_feature#'` selects by
    metadata ID; its emitted manifest still contains every registered suite.
 3. Run `python3 tools/spec_gate.py --test-manifest
    mcp_test/lib/munit-spec.json --theory-manifest

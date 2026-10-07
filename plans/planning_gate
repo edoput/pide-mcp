@@ -22,6 +22,8 @@ invariants:
     statement: The completion command executes every registered blocking layer without filters and propagates every failure.
   - id: INV3
     statement: Completion is invalidated if repository identity or the producer catalog changes during its invocation.
+  - id: INV4
+    statement: Every Isabelle step and procedural descendant inherits one resolved project context containing the selected checkout, installation profile, command defaults, and dynamic environment forwarding policy.
 claims:
   - id: A1
     kind: assumption
@@ -89,8 +91,10 @@ claims:
     layers: [tooling-unit]
 spec_refinements: []
 done_command:
-  - tools/planning-gate
-  - done
+- tools/isabelle
+- --
+- planning-gate
+- done
 ---
 
 planning_gate — implementation plan
@@ -106,7 +110,7 @@ goal
 
 Provide one host-side command:
 
-    tools/planning-gate done
+    tools/isabelle -- planning-gate done
 
 A plan may be accepted as done only when its normalized static relationships
 are complete, no closure blocker remains, and every required build and test
@@ -208,6 +212,9 @@ implementation sequence
    reply at EOF must make `done` red until the drain is repaired.
 8. Split the documentation TOC functional assertion from its performance budget
    before treating either result as a stable completion signal.
+9. Invoke Isabelle layers through the project `tools/isabelle` entrypoint so
+   named installation profiles, the selected checkout, and its private state
+   remain identical in the gate and descendant e2e workers.
 
 non-goals
 ---------

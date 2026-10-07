@@ -27,7 +27,7 @@ invariants: []
 claims:
 {claims}
 spec_refinements: []
-done_command: [tools/planning-gate, done]
+done_command: [tools/isabelle, --, planning-gate, done]
 ---
 
 Fixture body.

@@ -25,10 +25,10 @@ Isabelle has two implementation languages with distinct roles:
   Reference: `isabelle doc system`, chapter "Isabelle/Scala systems
   programming" (source: `src/Doc/System/Scala.thy`).
 
-Run Isabelle commands through `tools/isabelle`; configure `ISABELLE` or an
-`isabelle` executable on PATH. On this machine that executable should use the
-host Flatpak. Do not switch installations after a failure. Use the explicit
-worktree helper for private heaps and session databases. See
+Run Isabelle commands through `tools/isabelle` with the appropriate named
+profile from `isabelle_settings.py` (`desktop`, `native`, or `codex`). The
+launcher derives and prepares private checkout state automatically; do not call
+a separate worktree helper or assemble Flatpak environment arguments. See
 `.agents/skills/isabelle-execution/SKILL.md` for installation and state setup.
 
 The flatpak is also where the **sources** live:

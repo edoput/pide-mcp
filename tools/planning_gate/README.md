@@ -28,7 +28,7 @@ tools/planning-gate test-layer heap
 tools/planning-gate test-layer bridge
 tools/planning-gate test-layer ml-unit
 tools/planning-gate test-layer e2e
-tools/planning-gate done
+tools/isabelle -- planning-gate done
 .venv/bin/python -m pytest -q tools/planning_gate/tests
 ```
 
@@ -67,7 +67,7 @@ reviewed `plans/legacy_unlinked.csv` ratchet.  The one-time baseline command is
 `tools/planning-gate matrix legacy generate`; it refuses to run while any
 producer is absent or after the CSV exists.
 
-The final public command is `tools/planning-gate done`.  The checked-in launcher
+The final public command is `tools/isabelle -- planning-gate done`. The checked-in launcher
 resolves the repository root, selects `.venv/bin/python`, checks its required
 imports, and then invokes the importable module.  It does not depend on the
 caller's working directory or an activated environment, and it never installs

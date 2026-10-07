@@ -32,7 +32,7 @@ def valid_plan(ident: str = "example", **replacements: str) -> str:
         "id": ident,
         "depends_on": "[]",
         "allowed_modules": "[tools/planning_gate]",
-        "done_command": "[tools/planning-gate, done]",
+        "done_command": "[tools/isabelle, --, planning-gate, done]",
         "extra": "",
         "body": "Narrative body without canonical claim declarations.\n",
     }

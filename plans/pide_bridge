@@ -206,7 +206,9 @@ claims:
   - bridge
 spec_refinements: []
 done_command:
-- tools/planning-gate
+- tools/isabelle
+- --
+- planning-gate
 - done
 ---
 
