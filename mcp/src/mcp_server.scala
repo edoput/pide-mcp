@@ -128,16 +128,6 @@ object MCP_Server {
       tools.FindTheories.find_theories_tool,
       tools.DocList.doc_list_tool, tools.DocRead.doc_read_tool)
 
-  /* Compatibility aliases for callers that use the historical composition
-     root names.  Implementations live in isabelle.mcp.tools. */
-  val unload_theory_tool: Builtin_Tool = tools.UnloadTheory.unload_theory_tool
-  val check_theory_tool: Builtin_Tool = tools.CheckTheory.check_theory_tool
-  val list_sessions_tool: Builtin_Tool = tools.ListSessions.list_sessions_tool
-  val list_theories_tool: Builtin_Tool = tools.ListTheories.list_theories_tool
-  val search_sources_tool: Builtin_Tool = tools.SearchSources.search_sources_tool
-  val find_theories_tool: Builtin_Tool = tools.FindTheories.find_theories_tool
-  val doc_list_tool: Builtin_Tool = tools.DocList.doc_list_tool
-  val doc_read_tool: Builtin_Tool = tools.DocRead.doc_read_tool
   val all_builtin_names: List[String] = builtins.map(_.name)
 
   /* JSON arrays become repeated named arguments in array order. */
