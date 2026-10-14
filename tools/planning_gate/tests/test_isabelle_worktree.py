@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from tools.isabelle_launcher import Launcher
-from tools.isabelle_worktree import State, WorktreeError
+from tools.isabelle_worktree import GENERATED_HEADER, GENERATED_NOTICE, State, WorktreeError
 
 
 @pytest.fixture
@@ -70,10 +70,11 @@ def test_setup_registers_external_library_and_checkout_components_without_copyin
     before = {p: p.read_bytes() for p in base.rglob('*') if p.is_file()}
     with state.locked():
         state.setup()
-        assert (state.home / 'etc/components').read_text().splitlines() == [
+        assert (state.home / 'etc/components').read_text().removeprefix(GENERATED_HEADER).splitlines() == [
             str(worktree.parent / 'external library'), str(worktree / 'mcp'), str(worktree / 'mcp_test')]
         assert list((state.home / 'heaps').iterdir()) == []
-        assert (state.home / 'etc/preferences').read_text() == 'system_heaps = false\n'
+        assert (state.home / 'etc/preferences').read_text() == (
+            '(* ' + GENERATED_NOTICE.rstrip() + ' *)\nsystem_heaps = false\n')
     assert all(p.read_bytes() == content for p, content in before.items())
 
 
@@ -126,7 +127,7 @@ def test_explicit_base_root_is_quoted_as_data(environment):
     state = State(worktree, launcher, base_heaps=base_root)
     with state.locked():
         state.setup()
-        settings = (state.home / 'etc/settings').read_text().splitlines()
+        settings = (state.home / 'etc/settings').read_text().removeprefix(GENERATED_HEADER).splitlines()
         assert shlex.split(settings[0]) == ['ISABELLE_HEAPS_SYSTEM=' + base_root]
         assert settings[1].endswith('-XX:+PerfDisableSharedMem"')
 
@@ -271,6 +272,47 @@ def test_changed_registration_refreshes_private_catalog(environment):
     fake.write_text(fake.read_text().replace(str(first.library), str(replacement)))
     second = State(worktree, launcher)
     with second.prepared_lock():
-        registered = (second.home / 'etc/components').read_text().splitlines()
+        registered = (second.home / 'etc/components').read_text().removeprefix(GENERATED_HEADER).splitlines()
         assert registered[0] == str(replacement)
         assert str(first.library) not in registered
+
+
+def test_generated_notices_migrate_old_state_and_do_not_repeat_setup(environment, monkeypatch):
+    worktree, launcher, *_ = environment
+    state = State(worktree, launcher, roots=[worktree / 'mcp'])
+    with state.prepared_lock(): pass
+    # Reproduce state produced before notices were introduced.
+    for name in ('etc/components', 'ROOTS', 'etc/settings'):
+        path = state.home / name
+        path.write_text(path.read_text().removeprefix(GENERATED_HEADER))
+    for path in (state.state / 'owner.json', state.selection):
+        saved = json.loads(path.read_text())
+        saved.pop('_generated')
+        path.write_text(json.dumps(saved))
+    assert not state.prepared()
+    with state.prepared_lock():
+        assert state.prepared()
+        for name in ('etc/components', 'ROOTS', 'etc/settings'):
+            assert (state.home / name).read_text().startswith(GENERATED_HEADER)
+        assert (state.home / 'etc/preferences').read_text().startswith(
+            '(* ' + GENERATED_NOTICE.rstrip() + ' *)\n')
+        for path in (state.state / 'owner.json', state.selection):
+            assert json.loads(path.read_text())['_generated'] == GENERATED_NOTICE.strip()
+        assert (state.home / 'ROOTS').read_text().removeprefix(GENERATED_HEADER) == str(worktree / 'mcp') + '\n'
+    def unexpected_setup():
+        pytest.fail('prepared notices must not trigger another setup')
+    monkeypatch.setattr(state, 'setup', unexpected_setup)
+    with state.prepared_lock(): pass
+
+
+def test_manual_catalog_changes_are_regenerated_with_notice(environment):
+    worktree, launcher, *_ = environment
+    state = State(worktree, launcher)
+    with state.prepared_lock(): pass
+    components = state.home / 'etc/components'
+    expected = components.read_text()
+    components.write_text(expected + '/manually/registered/component\n')
+    assert not state.prepared()
+    with state.prepared_lock():
+        assert components.read_text() == expected
+        assert state.prepared()
