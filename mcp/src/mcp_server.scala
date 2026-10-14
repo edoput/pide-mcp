@@ -363,6 +363,54 @@ object MCP_Server {
       policy = policy)
 
 
+  /* Startup publication and callback installation share the shutdown lock.
+     Send catalogue invalidation only after publication, outside that lock. */
+  private[mcp] final class Startup_Readiness(message: String) {
+    private case class State(readiness: Readiness,
+      sender: Option[String => Unit] = None, shutting_down: Boolean = false)
+    private val cell = Synchronized(State(Not_Ready(message)))
+    def readiness: Readiness = cell.value.readiness
+    def update(value: Readiness): Unit =
+      cell.change(s => if (s.shutting_down) s else s.copy(readiness = value))
+
+    def publish_ready(backend: MCP_Backend): Boolean = {
+      val (accepted, sender) = cell.change_result { s =>
+        if (s.shutting_down) ((false, Option.empty[String => Unit]), s)
+        else {
+          s.sender.foreach(backend.set_changed_handler)
+          ((true, s.sender), s.copy(readiness = Ready(backend)))
+        }
+      }
+      if (accepted) sender.foreach(_("tools")) else backend.stop()
+      accepted
+    }
+
+    def install_changed_sender(sender: String => Unit): Unit = {
+      val ready = cell.change_result { s =>
+        if (s.shutting_down) (false, s)
+        else {
+          val ready = s.readiness match {
+            case Ready(backend) => backend.set_changed_handler(sender); true
+            case _ => false
+          }
+          (ready, s.copy(sender = Some(sender)))
+        }
+      }
+      if (ready) sender("tools")
+    }
+
+    def shutdown(): Unit = {
+      val backend = cell.change_result { s =>
+        val backend = if (s.shutting_down) None else s.readiness match {
+          case Ready(backend) => Some(backend)
+          case _ => None
+        }
+        (backend, s.copy(shutting_down = true))
+      }
+      backend.foreach(_.stop())
+    }
+  }
+
   /* stdio server on a headless PIDE session (plans/readiness, spec
      "server startup and readiness"): serve() starts reading stdin
      immediately; MCP_Session.build/boot run on a background thread,
@@ -394,17 +442,7 @@ object MCP_Server {
     if (config_issues.nonEmpty) error(MCP_Config.render(config_issues))
     val policy = validatedConnectionPolicy(options)
 
-    /* changed_sender: the list_changed notifier serve() installs on
-       entry (3a) -- there is no backend yet to register it on until the
-       Ready transition below picks it up. shutting_down: the latch 3b
-       needs so a session that finishes booting AFTER stdin has already
-       closed gets stopped instead of stored/served (see the race
-       analysis at each change_result call below). */
-    case class State(
-      readiness: Readiness,
-      changed_sender: Option[String => Unit],
-      shutting_down: Boolean)
-    val cell = Synchronized(State(Not_Ready("checking session image " + session_name), None, false))
+    val startup = new Startup_Readiness("checking session image " + session_name)
 
     /* fire-and-forget: Command_Line.tool (the isabelle launcher) calls
        sys.exit once run() returns, which happens as soon as serve() sees
@@ -416,48 +454,25 @@ object MCP_Server {
     Future.fork {
       Exn.capture {
         MCP_Session.build(options, session_name, session_dirs, progress)
-        cell.change(s => s.copy(readiness = Not_Ready("starting session " + session_name)))
+        startup.update(Not_Ready("starting session " + session_name))
         /* Verify the retained base bridge before publishing prover readiness. */
         MCP_Session.boot(options, session_name, session_dirs, theory,
           McpBridgeProfile.base, progress)
       } match {
         case Exn.Res(session) =>
-          /* publish Ready and wire list_changed under the SAME lock
-             on_shutdown uses below: if stdin already closed and
-             shutting_down is set, stop the session just booted instead
-             of storing it -- the two change_results serialize through
-             Synchronized, so exactly one of "store it" / "stop it
-             instead" happens, never both and never neither. */
-          val abandoned =
-            cell.change_result { s =>
-              if (s.shutting_down) (true, s)
-              else {
-                s.changed_sender.foreach(session.set_changed_handler)
-                (false, s.copy(readiness = Ready(session)))
-              }
-            }
-          if (abandoned) session.stop() else progress.echo("MCP server ready")
+          if (startup.publish_ready(session)) progress.echo("MCP server ready")
         case Exn.Exn(exn) =>
-          cell.change(s => s.copy(readiness = Failed(plain_message(exn))))
+          startup.update(Failed(plain_message(exn)))
       }
     }
 
     progress.echo(
       "Serving stdin; session " + quote(session_name) + " checking session image in the background ...")
     ConnectionRuntime.stdio(
-      () => cell.value.readiness, progress,
+      () => startup.readiness, progress,
       sessionName = session_name, sessionDirs = session_dirs, theory = theory,
-      installChangedSender = sender => cell.change(s => s.copy(changed_sender = Some(sender))),
-      onShutdown = () => {
-        val to_stop =
-          cell.change_result { s =>
-            s.readiness match {
-              case Ready(backend) => (Some(backend), s.copy(shutting_down = true))
-              case _ => (None, s.copy(shutting_down = true))
-            }
-          }
-        to_stop.foreach(_.stop())
-      }, policy = policy,
+      installChangedSender = startup.install_changed_sender,
+      onShutdown = () => startup.shutdown(), policy = policy,
       serverInfo = ConnectionKernel.ServerInfo(server_name, server_version)).serve()
   }
 }

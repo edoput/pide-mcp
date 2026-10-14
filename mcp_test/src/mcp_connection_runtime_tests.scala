@@ -159,4 +159,76 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
 
     assert(connection.drainAndClose().drained)
   }
+  test("startup catalogue invalidation follows publication for either sender ordering") {
+    for (backendFirst <- List(false, true)) {
+      val startup = new MCP_Server.Startup_Readiness("building")
+      val backend = new Fake_Backend
+      var changes = List.empty[String]
+      val sender: String => Unit = what => {
+        assertEquals(startup.readiness, McpApplication.Ready(backend))
+        changes = changes :+ what
+      }
+      if (backendFirst) assert(startup.publish_ready(backend))
+      startup.install_changed_sender(sender)
+      if (!backendFirst) assert(startup.publish_ready(backend))
+      assertEquals(changes, List("tools"))
+      backend.changed_handler("tools")
+      assertEquals(changes, List("tools", "tools"))
+      startup.shutdown()
+      assert(backend.stopped)
+    }
+  }
+
+  test("shutdown before startup completion stops the late backend without notification") {
+    val startup = new MCP_Server.Startup_Readiness("building")
+    var changes = 0
+    startup.install_changed_sender(_ => changes += 1)
+    startup.shutdown()
+    val backend = new Fake_Backend
+    assert(!startup.publish_ready(backend))
+    assert(backend.stopped)
+    assertEquals(changes, 0)
+  }
+
+  test("startup refresh exposes root tools without checking a theory in either readiness order") {
+    for (backendFirst <- List(false, true)) {
+      val startup = new MCP_Server.Startup_Readiness("building")
+      val backend = new Fake_Backend
+      val plane = new ScriptedDataPlane(Nil)
+      if (backendFirst) assert(startup.publish_ready(backend))
+      val runtime = ConnectionRuntime.compose(
+        policy = policy(), dataPlane = plane,
+        revisionRules = new Mcp2025RevisionRules,
+        scheduler = new DeterministicSequentialScheduler(1),
+        deadlineScheduler = new ManualDeadlineScheduler,
+        application = McpApplication.isabelle(() => startup.readiness, "MCP-HOL", Nil, "MCP"),
+        invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
+        progress = new Progress, installChangedSender = startup.install_changed_sender,
+        onShutdown = () => startup.shutdown(), serverInfo = serverInfo)
+      val connection = runtime.connection
+      assertEquals(plane.written.size, 0, "no notifications before initialization")
+      connection.handle(RevisionRules.Initialize(RequestId.string("init"),
+        ProtocolRevision.V2025_03_26.value))
+      connection.handle(RevisionRules.Initialized)
+      def names(id: String): List[String] = {
+        connection.handle(RevisionRules.Application(
+          McpApplication.Operation.ToolsList, RequestId.string(id)))
+        val reply = JSON.Format.unapply(plane.written.last).get
+        get_list(reply, "result", "tools").map(tool => get_string(tool, "name"))
+      }
+      val initial = names("initial")
+      if (!backendFirst) {
+        assertEquals(initial.size, 8)
+        assert(!initial.contains("shout"))
+        assert(startup.publish_ready(backend))
+        val notification = JSON.Format.unapply(plane.written.last).get
+        assertEquals(get_string(notification, "method"), "notifications/tools/list_changed")
+      }
+      assert(names("refresh").contains("shout"))
+      assertEquals(backend.loaded_theories, Set("Loaded"))
+      assert(connection.drainAndClose().drained)
+      startup.shutdown()
+    }
+  }
+
 }
