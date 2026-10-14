@@ -95,13 +95,15 @@ object MCP_Session {
           "\nbegin\nend\n")
         val master = File.standard_path(directory)
         val node = session.resources.import_name(Sessions.DRAFT, session.master_directory(master), name)
-        new RootDocument(session, node, master, Some(directory))
+        new RootDocument(session, node, master, Some(directory), imported.theory)
       }
       catch {
         case exn: Throwable =>
           try Isabelle_System.rm_tree(directory)
           catch { case cleanup: Throwable => exn.addSuppressed(cleanup) }
-          throw exn
+          throw MCP_Server.Startup_Error("root creation", exn,
+            "Cannot create live tool-root wrapper in " + directory.implode +
+            " for " + quote(imported.theory))
       }
     }
   }
@@ -114,7 +116,8 @@ object MCP_Session {
     val session: Headless.Session,
     val node: Document.Node.Name,
     val masterDirectory: String,
-    private val ownedDirectory: Option[Path] = None
+    private val ownedDirectory: Option[Path] = None,
+    private val requestedTheory: String = ""
   ) {
     private val owner = UUID.random()
     private var released = false
@@ -149,7 +152,34 @@ object MCP_Session {
         unicode_symbols = false, progress = progress)
       val result = session.use_theories(List(File.standard_path(node.path.drop_ext)),
         master_dir = masterDirectory, progress = progress)
-      if (!result.ok) error("Failed to load MCP root theory " + quote(node.theory))
+      val nodes = (result.nodes ::: result.nodes_committed).distinctBy(_._1)
+      val failed = nodes.filterNot(_._2.ok)
+      val incomplete = nodes.filterNot(_._2.consolidated)
+      val missingRoot = !nodes.exists(_._1 == node)
+      if (failed.nonEmpty || incomplete.nonEmpty || missingRoot) {
+        val verdict = if (failed.nonEmpty) "Root theory processing failed"
+          else "Root theory processing did not complete"
+        // Capture the original PIDE result, including markup and positions;
+        // extract text only when the startup error crosses a reporting boundary.
+        throw MCP_Server.Startup_Error("root processing", ERROR(verdict),
+          "Requested root " + quote(requestedTheory) + " in session " + quote(session.toString) +
+            "; live tool-root wrapper " + node.node, () => {
+            val nodeMessages = nodes.filter { case (_, status) => !status.ok || !status.consolidated }.map {
+              case (name, status) =>
+                val messages = result.snapshot(name).messages.map { case (tree, pos) =>
+                  val file = Position.File.get(pos)
+                  val line = Position.Line.get(pos)
+                  val location = (if (file.nonEmpty) file else name.node) +
+                    (if (line > 0) ":" + line else "")
+                  location + ": " + XML.content(List(tree))
+                }
+                name.theory + (if (!status.ok) ": error" else ": incomplete") +
+                  (if (messages.isEmpty) "" else "\n" + messages.mkString("\n"))
+            }
+            (nodeMessages ::: (if (missingRoot) List("No processing status for the live tool root")
+              else Nil)).mkString("\n")
+          })
+      }
       available = true
     }
 
@@ -230,8 +260,16 @@ object MCP_Session {
         progress = progress, build_heap = true, dirs = session_dirs)
       if (!built.ok) {
         progress.echo("Session image " + session_name + ": build failed")
-        error("Failed to build session " + quote(session_name) + ": " +
-          Process_Result.RC.print(built.rc))
+        throw MCP_Server.Startup_Error("image preparation/build",
+          ERROR("Isabelle build returned " + Process_Result.RC.print(built.rc)),
+          "Could not build image for session " + quote(session_name), () => {
+            val diagnostics = built.unfinished.flatMap { name =>
+              val result = built(name)
+              List(result.out, result.err).filter(_.nonEmpty).map(name + ":\n" + _)
+            }
+            val summary = "Unsuccessful sessions: " + built.unfinished.map(quote).mkString(", ")
+            (summary :: diagnostics).mkString("\n")
+          })
       }
       progress.echo("Session image " + session_name + ": build completed")
     }
@@ -254,41 +292,14 @@ object MCP_Session {
     }
   }
 
-  /* the boot half (plans/readiness): assumes build() already produced a
-     current heap. Validate derived configuration before starting the prover;
-     after start_session returns, every failure path below owns exactly one
-     raw-session or MCP_Session teardown. */
-  def boot(
-    options: Options,
-    session_name: String,
-    session_dirs: List[Path],
-    theory: String,
-    bridgeProfile: McpBridgeProfile,
-    progress: Progress = new Progress
-  ): MCP_Session = {
-    val resources =
-      Headless.Resources.make(options, session_name, session_dirs = session_dirs,
-        progress = progress)
-
-    /* Keep the session structure available, but defer full-library dependency
-       analysis until a tool needs it. The constructor accepts it by name. */
-    val structure = Sessions.load_structure(options, dirs = session_dirs)
-    val store = Store(options)
-
-    val bridgePolicy =
-      PideBridgePolicy.checked(
-        maxPending = options.int("mcp_max_in_flight"),
-        callTimeoutSeconds = options.real("mcp_request_timeout"),
-        drainTimeoutSeconds = options.real("mcp_shutdown_drain"),
-        maxReplyBytes = options.int("mcp_bridge_max_reply_bytes").toLong)
-        .fold(errors => error(errors.mkString("; ")), identity)
-
-    report_heap_inputs(resources, progress)
-    val session = resources.start_session(progress = progress)
-    var ownedSession: Option[MCP_Session] = None
-    var ownedRoot: Option[RootDocument] = None
-    Exn.capture {
-      val master = session_dirs.headOption.map(File.standard_path).getOrElse("")
+  /* Shared preflight/boot resolver: image membership is an optimization,
+     not an admission restriction. Source reading checks existence/readability;
+     root processing and bridge verification still require the prover. */
+  private[mcp] def resolve_root(resources: Headless.Resources,
+    session_name: String, master: String, theory: String): Document.Node.Name = {
+    MCP_Server.startup_step("root resolution", "Cannot resolve or read requested root " +
+      quote(theory) + " for session " + quote(session_name) +
+      "; effective master directory " + quote(master)) {
       val exactImage =
         if (resources.loaded_theory(theory)) Some(theory)
         else if (!Long_Name.is_qualified(theory)) {
@@ -302,18 +313,80 @@ object MCP_Session {
         else None
       val imported = exactImage match {
         case Some(name) => Document.Node.Name.loaded_theory(name)
-        case None => resources.import_name(Sessions.DRAFT, session.master_directory(master), theory)
+        case None => resources.import_name(Sessions.DRAFT, master, theory)
       }
+      if (!resources.loaded_theory(imported)) resources.with_thy_reader(imported, _ => ())
+      imported
+    }
+  }
+
+  /* the boot half (plans/readiness): assumes build() already produced a
+     current heap. Validate derived configuration before starting the prover;
+     after start_session returns, every failure path below owns exactly one
+     raw-session or MCP_Session teardown. */
+  def boot(
+    options: Options,
+    session_name: String,
+    session_dirs: List[Path],
+    theory: String,
+    bridgeProfile: McpBridgeProfile,
+    progress: Progress = new Progress,
+    on_stage: String => Unit = _ => ()
+  ): MCP_Session = {
+    on_stage("session source dependencies")
+    val resources = MCP_Server.startup_step("session source dependencies",
+      "Cannot prepare resources for session " + quote(session_name)) {
+      Headless.Resources.make(options, session_name, session_dirs = session_dirs, progress = progress)
+    }
+
+    /* Keep the session structure available, but defer full-library dependency
+       analysis until a tool needs it. The constructor accepts it by name. */
+    on_stage("session structure")
+    val structure = MCP_Server.startup_step("session structure",
+      "Cannot construct Isabelle session structure for " + quote(session_name)) {
+      Sessions.load_structure(options, dirs = session_dirs)
+    }
+    val store = Store(options)
+
+    val bridgePolicy =
+      PideBridgePolicy.checked(
+        maxPending = options.int("mcp_max_in_flight"),
+        callTimeoutSeconds = options.real("mcp_request_timeout"),
+        drainTimeoutSeconds = options.real("mcp_shutdown_drain"),
+        maxReplyBytes = options.int("mcp_bridge_max_reply_bytes").toLong)
+        .fold(errors => error(errors.mkString("; ")), identity)
+
+    on_stage("prover startup")
+    val session = MCP_Server.startup_step("prover startup",
+      "Isabelle prover for session " + quote(session_name) + " did not start") {
+      report_heap_inputs(resources, progress)
+      resources.start_session(progress = progress)
+    }
+    var ownedSession: Option[MCP_Session] = None
+    var ownedRoot: Option[RootDocument] = None
+    Exn.capture {
+      val master = session_dirs.headOption.map(File.standard_path).getOrElse("")
+      val imported = resolve_root(resources, session_name, session.master_directory(master), theory)
+      on_stage("root creation")
       progress.echo("Registry theory: " + imported.theory, verbose = true)
-      val root = RootDocument.create(session, imported)
+      val root = MCP_Server.startup_step("root creation",
+        "Cannot create live tool-root wrapper for " + quote(theory) +
+        " in session " + quote(session_name)) {
+        RootDocument.create(session, imported)
+      }
       ownedRoot = Some(root)
-      root.load(progress)
+      on_stage("root processing")
+      MCP_Server.startup_step("root processing", "Requested root " + quote(theory) +
+        " in session " + quote(session_name) + "; wrapper " + root.node.node) {
+        root.load(progress)
+      }
 
       val mcpSession = new MCP_Session(session, session_name, session_dirs, theory,
         structure, Sessions.deps(structure, progress = progress), store,
         bridgePolicy, bridgeProfile, root)
       ownedSession = Some(mcpSession)
 
+      on_stage("bridge verification")
       mcpSession.await_bridge_ready(bridgePolicy.timing.callTimeout) match {
         case Right(()) => ()
         case Left(failure) =>
@@ -333,6 +406,7 @@ object MCP_Session {
         stopped match {
           case Exn.Res(_) => ()
           case Exn.Exn(stopExn) =>
+            exn.addSuppressed(stopExn)
             Output.warning("Failed to stop abandoned Isabelle session: " + Exn.message(stopExn))
         }
         throw exn

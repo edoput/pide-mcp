@@ -231,4 +231,28 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     }
   }
 
+  test("startup stage diagnostic is shared by immediate reporting and later tool errors") {
+    for (stage <- List("image preparation/build", "prover startup", "root processing", "bridge verification")) {
+      val startup = new MCP_Server.Startup_Readiness("configuration")
+      var logged = ""
+      val progress = new Progress {
+        override def output(messages: Progress.Output): Unit = {
+          logged = messages.map(_.message.text).mkString("\n")
+        }
+      }
+      startup.enter(stage)
+      val problem = startup.report_failure(ERROR("original Isabelle diagnostic"), progress)
+      assertEquals(problem.stage, stage)
+      assertEquals(problem.diagnostic, "original Isabelle diagnostic")
+      assertEquals(logged, problem.render)
+      assertEquals(startup.readiness, McpApplication.Failed(problem))
+      val handler = new MCP_Server.Handler(() => startup.readiness)
+      val reply = handler.handle(request(Some(999), "tools/call", Some(JSON.Object(
+        "name" -> "list_sessions", "arguments" -> JSON.Object())))).get
+      val text = assert_is_error(reply)
+      assert(text.contains(problem.render))
+      assert(!text.contains("fixing the build"))
+    }
+  }
+
 }

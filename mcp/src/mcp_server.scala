@@ -363,13 +363,50 @@ object MCP_Server {
       policy = policy)
 
 
+  private[mcp] case class Startup_Error(
+    stage: String,
+    cause: Throwable,
+    context: String = "",
+    diagnostics: () => String = () => ""
+  ) extends RuntimeException("Startup failed during " + stage, cause) {
+    def diagnostic: String = plain_message(cause)
+    def render: String =
+      List(getMessage, context, diagnostic, diagnostics()).filter(_.nonEmpty).mkString("\n")
+  }
+
+  private[mcp] def startup_step[A](stage: String, context: String)(body: => A): A =
+    try body
+    catch {
+      case problem: Startup_Error => throw problem
+      case exn: Throwable => throw Startup_Error(stage, exn, context)
+    }
+
   /* Startup publication and callback installation share the shutdown lock.
      Send catalogue invalidation only after publication, outside that lock. */
-  private[mcp] final class Startup_Readiness(message: String) {
+  private[mcp] final class Startup_Readiness(message: String, context: String = "") {
     private case class State(readiness: Readiness,
       sender: Option[String => Unit] = None, shutting_down: Boolean = false)
     private val cell = Synchronized(State(Not_Ready(message)))
+    private var stage = message
     def readiness: Readiness = cell.value.readiness
+    def enter(next: String): Unit = {
+      stage = next
+      update(Not_Ready(next))
+    }
+    def step[A](next: String)(body: => A): A = {
+      enter(next)
+      startup_step(next, context)(body)
+    }
+    def failure(exn: Throwable): Startup_Error = exn match {
+      case problem: Startup_Error => problem
+      case _ => Startup_Error(stage, exn, context)
+    }
+    def report_failure(exn: Throwable, progress: Progress): Startup_Error = {
+      val problem = failure(exn)
+      update(Failed(problem))
+      progress.echo_error_message(problem.render)
+      problem
+    }
     def update(value: Readiness): Unit =
       cell.change(s => if (s.shutting_down) s else s.copy(readiness = value))
 
@@ -411,13 +448,41 @@ object MCP_Server {
     }
   }
 
-  /* stdio server on a headless PIDE session (plans/readiness, spec
-     "server startup and readiness"): serve() starts reading stdin
-     immediately; MCP_Session.build/boot run on a background thread,
-     publishing into `cell` as they progress. The prover genuinely
-     cannot start without a built heap, so this does not make the build
-     itself any faster -- it only stops the json-rpc loop, and so
-     `initialize`, from being gated on it. */
+  private[mcp] def validate_target(options: Options, session_name: String,
+    session_dirs: List[Path], theory: String, startup: Startup_Readiness,
+    progress: Progress): Unit = {
+    val target = "Session " + quote(session_name) + ", requested root " + quote(theory)
+    val structure = startup.step("session structure") {
+      startup_step("session structure", "Cannot construct Isabelle session structure") {
+        Sessions.load_structure(options, dirs = session_dirs)
+      }
+    }
+    startup.step("session selection") {
+      startup_step("session selection", "Selected session " + quote(session_name) +
+        " must exist in the configured session directories") {
+        structure.check_sessions(List(session_name))
+      }
+    }
+    val resources = startup.step("session source dependencies") {
+      startup_step("session source dependencies", "Cannot prepare source dependencies. " + target) {
+        Headless.Resources.make(options, session_name, session_dirs = session_dirs, progress = progress)
+      }
+    }
+    startup.step("root resolution") {
+      session_dirs.headOption match {
+        case Some(dir) =>
+          MCP_Session.resolve_root(resources, session_name, File.standard_path(dir), theory)
+        case None =>
+          // Match Headless's fresh temporary master when -d is absent.
+          startup_step("root resolution", target) {
+            Isabelle_System.with_tmp_dir("mcp_root_resolution") { dir =>
+              MCP_Session.resolve_root(resources, session_name, dir.implode, theory)
+            }
+          }
+      }
+    }
+  }
+
   def run(
     options: Options,
     session_name: String,
@@ -425,44 +490,49 @@ object MCP_Server {
     theory: String,
     progress: Progress = new Progress
   ): Unit = {
-    /* config pre-flight (plans/session_dirs_errors, decided 2026-08-07):
-       a bad -d set is a CONFIGURATION error, knowable before any prover
-       work and unambiguously the user's to fix -- so it is checked here,
-       synchronously, as the very first thing, before the Future.fork
-       below and before serve() ever reads a byte of stdin. Nothing is
-       served on a bad config. error() is caught by Command_Line.tool
-       (the isabelle launcher), which prints each line of the message
-       prefixed with "***" to STDERR and exits the process nonzero, with
-       no Scala stack trace -- never write this to stdout, which is the
-       JSON-RPC channel. Build/boot failures (a broken heap, a theory
-       that won't compile) are a different class of problem -- reachable
-       only after this check passes -- and keep going through the
-       existing Failed readiness path below, unchanged. */
-    val config_issues = MCP_Config.check(session_dirs)
-    if (config_issues.nonEmpty) error(MCP_Config.render(config_issues))
-    val policy = validatedConnectionPolicy(options)
+    /* Startup validates the target before serving stdin, then prepares the
+       backend in the background. Preflight failures terminate startup; later
+       failures retain their cause for stderr and tool-call rendering. EOF owns
+       cleanup, including a backend that finishes starting after closure.
+       1. Configuration: check session directories and existing connection policy.
+       2. Session structure: construct Isabelle's session graph.
+       3. Session selection: establish that the selected session exists.
+       4. Source dependencies: check the selected session's native resource background.
+       5. Root resolution: find an image theory or readable source, without processing it.
+       6. Image preparation: reuse a valid heap or run the normal session build.
+       7. Prover startup: prepare resources and start the Isabelle process.
+       8. Root creation: write a fresh live tool-root wrapper.
+       9. Root processing: load and pin its dependencies; require successful consolidation.
+       10. Bridge verification: require the existing startup handshake to succeed.
+       11. Readiness: publish the backend, then invalidate the catalogue outside the lock.
+    */
+    val startup = new Startup_Readiness("configuration",
+      "Session " + quote(session_name) + ", requested root " + quote(theory))
+    val policy = Exn.capture {
+      startup.step("configuration") {
+        val issues = MCP_Config.check(session_dirs)
+        if (issues.nonEmpty) throw MCP_Config.failure(issues)
+        validatedConnectionPolicy(options)
+      }
+    } match {
+      case Exn.Res(value) => value
+      case Exn.Exn(exn) => error(startup.failure(exn).render)
+    }
+    try validate_target(options, session_name, session_dirs, theory, startup, progress)
+    catch { case problem: Startup_Error => error(problem.render) }
 
-    val startup = new Startup_Readiness("checking session image " + session_name)
-
-    /* fire-and-forget: Command_Line.tool (the isabelle launcher) calls
-       sys.exit once run() returns, which happens as soon as serve() sees
-       EOF -- independent of this thread. That forcibly ends the process
-       (and any ML process this thread may have spawned) even if the
-       build is still in flight, so there is deliberately no interrupt
-       handling here: an interrupted Build.build can leave a partial
-       heap, and the process is exiting anyway (plan step 3b). */
     Future.fork {
       Exn.capture {
-        MCP_Session.build(options, session_name, session_dirs, progress)
-        startup.update(Not_Ready("starting session " + session_name))
-        /* Verify the retained base bridge before publishing prover readiness. */
+        startup.step("image preparation/build") {
+          MCP_Session.build(options, session_name, session_dirs, progress)
+        }
+        startup.enter("prover startup")
         MCP_Session.boot(options, session_name, session_dirs, theory,
-          McpBridgeProfile.base, progress)
+          McpBridgeProfile.base, progress, on_stage = startup.enter)
       } match {
         case Exn.Res(session) =>
           if (startup.publish_ready(session)) progress.echo("MCP server ready")
-        case Exn.Exn(exn) =>
-          startup.update(Failed(plain_message(exn)))
+        case Exn.Exn(exn) => startup.report_failure(exn, progress)
       }
     }
 

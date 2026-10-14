@@ -43,7 +43,7 @@ object MCP_Config {
       "    " + detail
   }
 
-  case class Root_Error(root: Path, detail: String) extends Issue {
+  case class Root_Error(root: Path, detail: String, cause: Option[Throwable] = None) extends Issue {
     def message: String =
       "error reading session root " + root.implode + ":\n" +
       "    " + detail
@@ -107,7 +107,7 @@ object MCP_Config {
   private def entry_sites(
     roots: List[Sessions.Root_File],
     provenance: Sessions.Root_File => Provenance,
-    on_error: (Path, String) => Unit
+    on_error: (Path, Throwable) => Unit
   ): List[(String, Site)] =
     roots.flatMap { rf =>
       Exn.capture(rf.entries) match {
@@ -116,7 +116,7 @@ object MCP_Config {
             case e: Sessions.Session_Entry => e.name -> Site(rf.path, e.pos, provenance(rf))
           }
         case Exn.Exn(exn) =>
-          on_error(rf.path, MCP_Server.decode_message(Exn.message(exn)))
+          on_error(rf.path, exn)
           Nil
       }
     }
@@ -145,13 +145,13 @@ object MCP_Config {
         case ((errs, sites), dir) =>
           Exn.capture(Sessions.load_root_files(dirs = List(dir))) match {
             case Exn.Exn(exn) =>
-              (errs :+ Root_Error(dir, MCP_Server.decode_message(Exn.message(exn))), sites)
+              (errs :+ Root_Error(dir, MCP_Server.plain_message(exn), Some(exn)), sites)
             case Exn.Res(roots) =>
               val contributed = roots.filterNot(rf => baseline_keys.contains(rf.key))
               var dir_errs: List[Issue] = Nil
               val new_sites =
                 entry_sites(contributed, _ => From_Dir(dir),
-                  (root, detail) => dir_errs = dir_errs :+ Root_Error(root, detail))
+                  (root, exn) => dir_errs = dir_errs :+ Root_Error(root, MCP_Server.plain_message(exn), Some(exn)))
               (errs ::: dir_errs, sites ::: new_sites)
           }
       }
@@ -171,6 +171,14 @@ object MCP_Config {
       }.sortBy(_.name)  // stable message order across runs
 
     bad_issues ::: root_errors ::: collisions
+  }
+
+  def failure(issues: List[Issue]): Throwable = {
+    val problem = ERROR(render(issues))
+    val causes = issues.collect { case issue: Root_Error => issue.cause }.flatten
+    causes.headOption.foreach(problem.initCause)
+    causes.drop(1).foreach(problem.addSuppressed)
+    problem
   }
 
   def render(issues: List[Issue]): String =

@@ -1371,6 +1371,34 @@ class MCP_Doc_Read_Tests extends MCP_Suite {
    so they stay unlabelled until the plan and the suite are reconciled. */
 
 class MCP_Config_Tests extends MCP_Suite {
+  test("target preflight distinguishes missing session and unresolved root before building") {
+    val options = MCP_Test_Config.options
+    def problem(session: String, theory: String): MCP_Server.Startup_Error =
+      intercept[MCP_Server.Startup_Error] {
+        MCP_Server.validate_target(options, session, Nil, theory,
+          new MCP_Server.Startup_Readiness("configuration"), new Progress)
+      }
+    val missingSession = problem("MCP_No_Such_Session", "Main")
+    assertEquals(missingSession.stage, "session selection")
+    assert(missingSession.diagnostic.contains("MCP_No_Such_Session"))
+    val missingRoot = problem("HOL", "MCP_No_Such_Theory")
+    assertEquals(missingRoot.stage, "root resolution")
+    assert(missingRoot.diagnostic.contains("MCP_No_Such_Theory"))
+    MCP_Server.validate_target(options, "HOL", Nil, "Main",
+      new MCP_Server.Startup_Readiness("configuration"), new Progress)
+  }
+
+  test("root preflight permits readable sources outside the image without processing them") {
+    Isabelle_System.with_tmp_dir("mcp_root_preflight") { dir =>
+      File.write(dir + Path.basic("Outside.thy"),
+        "theory Outside imports Main begin\nthis_is_not_a_valid_command\nend\n")
+      val resources = Headless.Resources.make(MCP_Test_Config.options, "HOL")
+      val imported = MCP_Session.resolve_root(resources, "HOL", dir.implode, "Outside")
+      assert(!resources.loaded_theory(imported))
+      assertEquals(imported.path, dir + Path.basic("Outside.thy"))
+    }
+  }
+
   private def root(dir: Path, sessions: (String, String)*): Unit = {
     val text =
       sessions.map { case (name, theory) =>

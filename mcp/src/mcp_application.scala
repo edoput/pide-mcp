@@ -17,7 +17,11 @@ object McpApplication {
   sealed abstract class Readiness
   final case class Not_Ready(progress: String) extends Readiness
   final case class Ready(backend: MCP_Backend) extends Readiness
-  final case class Failed(message: String) extends Readiness
+  final case class Failed(problem: Throwable) extends Readiness
+  object Failed {
+    // Preserve source compatibility for callers that already have only text.
+    def apply(message: String): Failed = new Failed(ERROR(message))
+  }
 
   sealed trait Operation
 
@@ -81,8 +85,8 @@ private[application] final class IsabelleMcpApplication(
     "the prover; retry shortly."
 
   private def failed_text(message: String): String =
-    "session " + session_name + " failed to start: " + message + ". The server " +
-    "cannot serve prover-backed tools; restart it after fixing the build."
+    "session " + session_name + " failed to start: " + message + "\n" +
+    "The server cannot serve prover-backed tools; correct the reported cause and restart."
 
   private def text_outcome(result: MCP_Session.Result): Outcome =
     result match {
@@ -135,7 +139,11 @@ private[application] final class IsabelleMcpApplication(
     readiness() match {
       case McpApplication.Not_Ready(progress) =>
         Outcome.Result(MCP_Server.text_result(not_ready_text(progress), is_error = true))
-      case McpApplication.Failed(message) =>
+      case McpApplication.Failed(problem) =>
+        val message = problem match {
+          case startup: MCP_Server.Startup_Error => startup.render
+          case _ => MCP_Server.plain_message(problem)
+        }
         Outcome.Result(MCP_Server.text_result(failed_text(message), is_error = true))
       case McpApplication.Ready(backend) =>
         MCP_Server.builtins.find(_.name == name) match {
