@@ -58,3 +58,10 @@ holds its supplied Progress followed by unchanged verification.
 The native dependency scanner converts thrown interrupts into header diagnostics;
 registration and refresh therefore recheck Progress immediately after discovery
 before interpreting errors or adopting new text.
+
+Review of a5d96c9 accepted the stopped-successful-snapshot race: a deadline can
+capture consolidated statuses while cancelling their native document. One shared
+ready_for_recovery predicate now requires a nonempty successful consolidated
+closure AND a non-stopped result for recovery flag clearing, bootstrap root availability and root
+recovery admission. The regression supplies identical successful statuses with and without
+the stopped flag, plus failed/incomplete/empty cases.

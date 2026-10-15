@@ -116,6 +116,21 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
   }
 
 
+  test("a stopped successful snapshot cannot complete recovery or admit the root") {
+    val good = Document_Status.Node_Status(
+      theory_status = Document_Status.Theory_Status.CONSOLIDATED)
+    assert(good.ok && good.consolidated)
+    def ready(stopped: Boolean, statuses: List[Document_Status.Node_Status]): Boolean =
+      isabelle.document.MCP_Document_Models.recovery_ready(stopped, statuses)
+    assert(ready(false, List(good)))
+    // The deadline callback may capture precisely the same successful statuses,
+    // but its stopped result also cancels/removes those native command texts.
+    assert(!ready(true, List(good)))
+    assert(!ready(false, List(good.copy(failed = 1))))
+    assert(!ready(false, List(Document_Status.Node_Status())))
+    assert(!ready(false, Nil))
+  }
+
   /* Cancellation is checked at every bind, so a composed tool stops between
      steps without each step having to ask. */
 

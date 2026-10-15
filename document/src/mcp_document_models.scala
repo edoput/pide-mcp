@@ -25,6 +25,10 @@ import isabelle._
 
 
 object MCP_Document_Models {
+  private[isabelle] def recovery_ready(stopped: Boolean,
+      statuses: List[Document_Status.Node_Status]): Boolean =
+    !stopped && statuses.nonEmpty && statuses.forall(status => status.ok && status.consolidated)
+
   /** A node's status once the wait has stopped, per node in the closure. */
   final class Await_Result private[MCP_Document_Models](
     val state: Document.State,
@@ -33,6 +37,7 @@ object MCP_Document_Models {
     val stopped: Boolean
   ) {
     def snapshot(name: Document.Node.Name): Document.Snapshot = state.snapshot(name)
+    def ready_for_recovery: Boolean = recovery_ready(stopped, nodes.map(_._2))
   }
 
   /** Done for the purpose of answering: either the node consolidated, or every
@@ -451,8 +456,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     // Retain recovery ownership after a failed/incomplete closure. In particular
     // root admission must keep reconciling and checking until its whole closure
     // succeeds, rather than accepting a failed but consolidated dependency.
-    if (result.nodes.forall { case (_, status) => status.ok && status.consolidated })
-      recovery.change(_ -- result.nodes.map(_._1))
+    if (result.ready_for_recovery) recovery.change(_ -- result.nodes.map(_._1))
     if (result.stopped) cancel_evaluation(name)
     result
   }

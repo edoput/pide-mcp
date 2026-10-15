@@ -184,7 +184,7 @@ object MCP_Session {
       val failed = nodes.filterNot(_._2.ok)
       val incomplete = nodes.filterNot(_._2.consolidated)
       val missingRoot = !nodes.exists(_._1 == node)
-      if (failed.nonEmpty || incomplete.nonEmpty || missingRoot) {
+      if (!result.ready_for_recovery || missingRoot) {
         val verdict = if (failed.nonEmpty) "Root theory processing failed"
           else "Root theory processing did not complete"
         // Capture the original PIDE result, including markup and positions;
@@ -754,8 +754,7 @@ class MCP_Session private(
           txn.flush()
         }
         val result = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
-        if (!result.nodes.forall { case (_, status) => status.ok && status.consolidated })
-          error("MCP root recovery is incomplete or failed")
+        if (!result.ready_for_recovery) error("MCP root recovery is incomplete or failed")
       }
     }
     bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
