@@ -1,0 +1,38 @@
+Production cancellation checkpoint
+==================================
+
+All eleven Scala system tool descriptors construct lazy Tool[Result] programs:
+list_sessions, list_theories, find_theories, search_sources, doc_list, doc_read,
+read_theory, write_theory, edit_theory, verify, unload_theory. Builtin_Tool.handler
+executes the program within the backend's request-owned interruption scope.
+tools/list sequences root context, ML catalogue and rendering through Tool binds.
+ML invocation retains correlated bridge cancellation under the same direct scope.
+
+Metadata initialization uses the active request Progress, interruptible cache
+locks and success-only caching. Search and documentation traversal check Progress
+at their file/line/entry boundaries. ClosedByInterruptException is interruption,
+not an ordinary unreadable source. Document mutation holds the ordered document
+transaction; cancellation before mutation preserves text, and cancellation after
+a committed write/edit preserves that committed revision.
+
+Native document cancellation stops affected executions and submits removal edits
+for owned source imports and modelled dependants. Source text remains pending for
+reinsertion. Unchanged verification therefore creates fresh command executions,
+also after cancellation of an earlier recovery. Root context resolves recovery
+before ML catalogue/invocation. The document component imports neither server nor
+extracted-library code; it owns PIDE document mechanics only.
+
+Evidence is in MCP_System_Cancellation_Tests (production descriptors, metadata
+lock waiter, readonly/mutation inventory, committed changes, twice-cancelled native
+import evaluation and unchanged recovery), MCP_Source_Search_Tests (scan loop and
+interruptible IO), MCP_Boot_Failure_Tests (cancelled cold catalogue retry),
+MCP_Tools_Tests (all descriptors lazy/pre-cancelled and tools/list bind boundary),
+and MCP_Tool_Context_Tests (remaining budget and Reader semantics). The authoritative
+acceptance command is tools/isabelle --profile codex -- planning-gate done.
+
+Limits: native cancellation is cooperative, not forced termination of arbitrary
+uninterruptible ML/IO. A cancelled result does not imply rollback of committed disk
+changes. The harness owns ordering against external file writers; the final
+compare/write race remains best effort. There is no new wire format, rollback
+protocol, task queue or second effect language. The earlier ignored audit is
+historical evidence against checkpoint 6c5a073; these changes repair that baseline.

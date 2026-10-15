@@ -49,6 +49,7 @@ object MCP_Test {
   val pide_suites: List[Class[? <: munit.Suite]] =
     List(
       classOf[MCP_Boot_Failure_Tests],
+      classOf[MCP_System_Cancellation_Tests],
       classOf[MCP_Root_Ownership_Tests],
       classOf[MCP_Root_Selector_Tests],
       classOf[MCP_Bridge_Tests],

@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object DocList {
   val doc_list_tool: MCP_Server.Builtin_Tool =
@@ -20,6 +20,7 @@ object DocList {
           "properties" -> JSON.Object("pattern" -> JSON.Object("type" -> "string")),
           "required" -> List()),
       annotations = MCP_Server.read_only_annotations,
-      handler_fn = (backend, _, args) => backend.doc_list(MCP_Server.pass_arg(args, "pattern")))
+      handler_fn = (backend, args) => Tool.capture { ctx => backend.doc_list(MCP_Server.pass_arg(args, "pattern"), ctx.progress)
+      })
 
 }

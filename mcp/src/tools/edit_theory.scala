@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object EditTheory {
   val edit_theory_tool: MCP_Server.Builtin_Tool =
@@ -40,10 +40,11 @@ object EditTheory {
               "replace_all" -> JSON.Object("type" -> "boolean")),
           "required" -> List("file_path", "old_string", "new_string", "expected_revision")),
       annotations = MCP_Server.mutating_annotations,
-      handler_fn = (backend, ctx, args) =>
+      handler_fn = (backend, args) => Tool.capture { ctx =>
         backend.edit_theory(ctx, MCP_Server.pass_arg(args, "file_path"),
           MCP_Server.pass_arg(args, "old_string"),
           MCP_Server.pass_arg(args, "new_string"),
           MCP_Server.pass_flag(args, "replace_all"),
-          MCP_Server.pass_arg(args, "expected_revision")))
+          MCP_Server.pass_arg(args, "expected_revision"))
+      })
 }

@@ -51,6 +51,9 @@ final class Tool_Context(
   val cancellation: McpApplication.Cancellation,
   val deadline: Time
 ) {
+  private val started = Time.now()
+  def remaining: Time =
+    if (deadline <= Time.zero) Time.zero else (deadline - (Time.now() - started)) max Time.zero
   /** Lazy so that a tool which never touches PIDE registers no callback. */
   lazy val progress: Progress = new Bridge_Progress(cancellation)
 
@@ -70,7 +73,7 @@ final class Tool_Context(
   def check_limit(check_delay: Time): Int =
     if (deadline <= Time.zero || check_delay <= Time.zero) 0
     else {
-      val budget = deadline.seconds * Tool_Context.deadline_margin
+      val budget = remaining.seconds * Tool_Context.deadline_margin
       math.max(1, math.floor(budget / check_delay.seconds).toInt)
     }
 }
@@ -100,18 +103,19 @@ object Tool {
   /** Lift Scala-side prover work: it receives the derived Progress, which is
     * what PIDE entry points take. */
   def pide[A](body: Progress => A): Tool[A] =
-    ctx => capture_all(body(ctx.progress))
+    capture(ctx => body(ctx.progress))
 
   /** Lift work that needs the whole environment (e.g. to derive check_limit). */
   def capture[A](body: Tool_Context => A): Tool[A] =
-    ctx => capture_all(body(ctx))
+    ctx => capture_all { ctx.progress.expose_interrupt(); body(ctx) }
 
   extension [A](tool: Tool[A]) {
-    def run(ctx: Tool_Context): Exn.Result[A] = tool(ctx)
+    def run(ctx: Tool_Context): Exn.Result[A] =
+      capture_all { ctx.progress.expose_interrupt(); Exn.release(tool(ctx)) }
 
     /** Run, turning a cancelled or failed operation into a tool reply. */
     def result(ctx: Tool_Context)(render: A => MCP_Session.Result): MCP_Session.Result =
-      tool(ctx) match {
+      tool.run(ctx) match {
         case Exn.Res(a) => render(a)
         case Exn.Exn(exn) =>
           if (Exn.is_interrupt(exn)) MCP_Session.Error("Cancelled")
@@ -120,7 +124,7 @@ object Tool {
 
     def map[B](f: A => B): Tool[B] =
       ctx =>
-        tool(ctx) match {
+        tool.run(ctx) match {
           case Exn.Res(a) =>
             if (ctx.stopped) Exn.Exn[B](Exn.Interrupt()) else capture_all(f(a))
           case Exn.Exn(exn) => Exn.Exn[B](exn)
@@ -128,9 +132,9 @@ object Tool {
 
     def flatMap[B](f: A => Tool[B]): Tool[B] =
       ctx =>
-        tool(ctx) match {
+        tool.run(ctx) match {
           case Exn.Res(a) =>
-            if (ctx.stopped) Exn.Exn[B](Exn.Interrupt()) else f(a)(ctx)
+            if (ctx.stopped) Exn.Exn[B](Exn.Interrupt()) else f(a).run(ctx)
           case Exn.Exn(exn) => Exn.Exn[B](exn)
         }
   }

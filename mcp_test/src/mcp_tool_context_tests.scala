@@ -91,7 +91,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
       covers = List("verify#T12")) {
     val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(60))
     val limit = ctx.check_limit(Time.seconds(0.5))
-    assertEquals(limit, 96)  // 60s * 0.8 margin / 0.5s
+    assert(limit >= 95 && limit <= 96)  // Allow elapsed time before sampling the budget.
     assert(limit * 0.5 < 60.0, "derived bound must stay inside the request deadline")
   }
 
@@ -104,6 +104,13 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
   test("a deadline shorter than one poll still allows one poll") {
     val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.1))
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 1)
+  }
+
+  test("a later prover wait uses the remaining request budget") {
+    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(2))
+    val before = ctx.check_limit(Time.seconds(0.01))
+    Thread.sleep(100)
+    assert(ctx.check_limit(Time.seconds(0.01)) < before)
   }
 
 
@@ -149,8 +156,11 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
   test("the tool receives the context's derived Progress, not a fresh one") {
     val cancellation = new Test_Cancellation
     val ctx = new Tool_Context(cancellation, Time.seconds(60))
-    cancellation.cancel()
-    val seen = Tool.pide(progress => progress.stopped).run(ctx)
+    val seen = Tool.pide { progress =>
+      assert(progress eq ctx.progress)
+      cancellation.cancel()
+      progress.stopped
+    }.run(ctx)
     assertEquals(seen, Exn.Res(true))
   }
 }

@@ -151,4 +151,36 @@ class MCP_Source_Search_Tests extends MCP_Suite {
       { p => if (p.base.implode == "Nat.thy") error("unreadable") else read(p) })
     assert(out.contains("HOL.List"), "one bad path hid the remaining matches")
   }
+
+  test("source search stops before reading another file after interruption") {
+    var reads = 0
+    try {
+      val result =
+        try Exn.capture {
+          Source_Search.search_sources(catalogue, "absent", _ => {
+            reads += 1
+            Thread.currentThread().interrupt()
+            "no matching text"
+          })
+        }
+        catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[String](exn) }
+      assert(Exn.is_interrupt_exn(result))
+      assertEquals(reads, 1)
+    }
+    finally { Thread.interrupted() }
+  }
+
+  test("source search propagates interrupted file IO instead of skipping it") {
+    var reads = 0
+    val result =
+      try Exn.capture {
+        Source_Search.search_sources(catalogue, "absent", _ => {
+          reads += 1
+          throw new java.nio.channels.ClosedByInterruptException
+        })
+      }
+      catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[String](exn) }
+    assert(Exn.is_interrupt_exn(result))
+    assertEquals(reads, 1)
+  }
 }

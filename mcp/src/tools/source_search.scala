@@ -23,10 +23,11 @@ object Source_Search {
   val match_limit: Int = 200
 
   /* find: locate theories by NAME substring. */
-  def find_theories(catalogue: Catalogue, pattern: String): String = {
+  def find_theories(catalogue: Catalogue, pattern: String, progress: Progress = new Progress): String = {
+    progress.expose_interrupt()
     val matches =
       if (pattern.isEmpty) Nil
-      else catalogue.keys.filter(_.contains(pattern)).toList.sorted
+      else catalogue.keys.filter(name => { progress.expose_interrupt(); name.contains(pattern) }).toList.sorted
     val header = "   matching theories"
     if (matches.isEmpty) header + " (no matches)"
     else header + "\n" + matches.map("   " + _).mkString("\n")
@@ -48,19 +49,25 @@ object Source_Search {
   def search_sources(
     catalogue: Catalogue,
     pattern: String,
-    read: Path => String = path => File.read(path)
+    read: Path => String = path => File.read(path),
+    progress: Progress = new Progress
   ): String = {
+    progress.expose_interrupt()
     val encoded = Symbol.encode(pattern)
     val hits =
       if (encoded.isEmpty) Nil
       else {
         catalogue.toList.sortBy(_._1).iterator.flatMap({ case (theory, (_, path)) =>
+          progress.expose_interrupt()
           val lines =
             try split_lines(read(path))
-            catch { case NonFatal(_) => Nil }
+            catch {
+              case _: java.nio.channels.ClosedByInterruptException => throw Exn.Interrupt()
+              case NonFatal(_) => Nil
+            }
           for {
             (line, i) <- lines.iterator.zipWithIndex
-            if line.contains(encoded)
+            if { progress.expose_interrupt(); line.contains(encoded) }
           } yield theory + ":" + (i + 1) + ": " + line.trim
         }).take(match_limit + 1).toList
       }

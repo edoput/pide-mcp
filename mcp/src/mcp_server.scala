@@ -22,8 +22,10 @@ object MCP_Server {
   val server_version = "0.1.0"
   val default_protocol_version = ProtocolRevision.V2025_03_26.value
 
-  def ml_tool_schema(schema: MCP_Session.Tool_Schema): JSON.Object.T = {
-    def render(value: MCP_Session.Tool_Schema): JSON.Object.T = value match {
+  def ml_tool_schema(schema: MCP_Session.Tool_Schema, progress: Progress = new Progress): JSON.Object.T = {
+    def render(value: MCP_Session.Tool_Schema): JSON.Object.T = {
+      progress.expose_interrupt()
+      value match {
       case MCP_Session.Schema_String => JSON.Object("type" -> "string")
       case MCP_Session.Schema_Bool => JSON.Object("type" -> "boolean")
       case MCP_Session.Schema_Integer => JSON.Object("type" -> "integer")
@@ -36,6 +38,7 @@ object MCP_Server {
             field.name -> (render(field.schema) ++ JSON.Object("description" -> field.description)))*),
           "required" -> fields.filter(_.required).map(_.name),
           "additionalProperties" -> false)
+    }
     }
     render(schema)
   }
@@ -103,11 +106,12 @@ object MCP_Server {
     description: String,
     input_schema: JSON.Object.T,
     annotations: JSON.Object.T,
-    handler_fn: (MCP_Backend, Tool_Context,
-      List[(String, String)]) => MCP_Session.Result) {
+    handler_fn: (MCP_Backend, List[(String, String)]) => Tool[MCP_Session.Result]) {
     def handler(backend: MCP_Backend, ctx: Tool_Context,
       args: List[(String, String)]): MCP_Session.Result =
-      backend.direct_cancellable(ctx.cancellation) { handler_fn(backend, ctx, args) }
+      backend.direct_cancellable(ctx.cancellation) {
+        handler_fn(backend, args).result(ctx)(identity)
+      }
   }
 
   val read_only_annotations: JSON.Object.T =

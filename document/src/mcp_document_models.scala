@@ -29,7 +29,8 @@ object MCP_Document_Models {
   final class Await_Result private[MCP_Document_Models](
     val state: Document.State,
     val version: Document.Version,
-    val nodes: List[(Document.Node.Name, Document_Status.Node_Status)]
+    val nodes: List[(Document.Node.Name, Document_Status.Node_Status)],
+    val stopped: Boolean
   ) {
     def snapshot(name: Document.Node.Name): Document.Snapshot = state.snapshot(name)
   }
@@ -99,7 +100,7 @@ object MCP_Document_Models {
         val settled =
           statuses.forall({ case (name, st) => node_settled(version.nodes(name), st) })
         if (stopped || settled) {
-          copy(result = Some(Exn.Res(new Await_Result(state, version, statuses))))
+          copy(result = Some(Exn.Res(new Await_Result(state, version, statuses, stopped))))
         }
         else this
       }
@@ -111,6 +112,57 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   private val resources: MCP_Pide_Resources = pide_session.resources
 
   private val state = Synchronized(Map.empty[Document.Node.Name, MCP_Document_Model])
+  private val recovery = Synchronized(Set.empty[Document.Node.Name])
+
+  def needs_recovery(name: Document.Node.Name): Boolean = recovery.value(name)
+
+  /** Stop the submitted source closure and its modelled dependants. Removal
+    * gives PIDE its normal invalidation/cancellation operation. Retain text as
+    * pending inserts so a subsequent operation recreates native executions,
+    * including for unchanged files, rather than reusing interrupted lazies.
+    * The caller holds the document transaction; callbacks never take it. */
+  def cancel_evaluation(name: Document.Node.Name): Unit = {
+    val models = state.value
+    def parents(todo: List[Document.Node.Name], seen: Set[Document.Node.Name])
+        : Set[Document.Node.Name] = todo match {
+      case Nil => seen
+      case n :: rest if seen(n) || !models.contains(n) => parents(rest, seen)
+      case n :: rest => parents(models(n).node_header.imports ::: rest, seen + n)
+    }
+    val ancestors = parents(List(name), Set.empty)
+    def dependants(affected: Set[Document.Node.Name]): Set[Document.Node.Name] = {
+      val more = models.valuesIterator.filter(m =>
+        m.node_header.imports.exists(affected)).map(_.node_name).toSet
+      val next = affected ++ more
+      if (next == affected) affected else dependants(next)
+    }
+    val affected = dependants(ancestors).filter(n =>
+      !recovery.value(n) || models(n).last_perspective != Document.Node.Perspective_Text.empty)
+    if (affected.nonEmpty) {
+      val interrupted = Thread.interrupted()
+      try {
+        val doc = pide_session.get_state()
+        for {
+          version <- doc.stable_tip_version
+          node <- affected
+          command <- version.nodes(node).commands.iterator
+          exec <- doc.the_assignment(version).check_finished.command_execs
+            .getOrElse(command.id, Nil)
+        } pide_session.cancel_exec(exec)
+        val edits = affected.toList.flatMap(n => models(n).cancellation_edits)
+        // Keep the queue operation and the mirror transition together. An
+        // interrupted acknowledgement does not retract the queued update.
+        try pide_session.update(Document.Blobs.empty, edits)
+        finally {
+          state.change(ms => affected.foldLeft(ms) { (acc, n) =>
+            acc.updated(n, MCP_Document_Model.init(pide_session, n, models(n).text))
+          })
+          recovery.change(_ ++ affected)
+        }
+      }
+      finally { if (interrupted) Thread.currentThread().interrupt() }
+    }
+  }
 
 
   /* transactions */
@@ -147,6 +199,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       MCP_Document_Models.this.set_text(name, text)
     def remove(name: Document.Node.Name): Boolean =
       MCP_Document_Models.this.remove(name)
+    def flush(): Unit = { MCP_Document_Models.this.flush(); () }
   }
 
   private lazy val txn = new Txn()
@@ -242,14 +295,17 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     */
   private def register(
     name: Document.Node.Name, progress: Progress = new Progress): Unit = {
+    progress.expose_interrupt()
     val closure =
       resources.dependencies(List(name -> Position.none), progress = progress)
         .check_errors.theories.filterNot(resources.loaded_theory)
     state.change { models =>
       val fresh = closure.filterNot(models.isDefinedAt)
       val loaded =
-        for (node <- fresh)
-          yield node -> MCP_Document_Model.init(pide_session, node, read_file(node))
+        for (node <- fresh) yield {
+          progress.expose_interrupt()
+          node -> MCP_Document_Model.init(pide_session, node, read_file(node))
+        }
       models ++ loaded
     }
     flush()
@@ -375,7 +431,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     }
     finally { pide_session.commands_changed -= consumer }
 
-    Exn.release(await_state.guarded_access(_.join))
+    val result =
+      try Exn.release(await_state.guarded_access(_.join))
+      catch { case exn: Throwable => cancel_evaluation(name); throw exn }
+    val settled = result.nodes.collect { case (node, status)
+      if MCP_Document_Models.node_settled(result.version.nodes(node), status) => node }.toSet
+    recovery.change(_ -- settled)
+    if (result.stopped) cancel_evaluation(name)
+    result
   }
 
 

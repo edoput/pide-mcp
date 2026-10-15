@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object UnloadTheory {
   val unload_theory_tool: MCP_Server.Builtin_Tool =
@@ -21,6 +21,7 @@ object UnloadTheory {
           "properties" -> JSON.Object("file_path" -> JSON.Object("type" -> "string")),
           "required" -> List("file_path")),
       annotations = MCP_Server.mutating_annotations,
-      handler_fn = (backend, _, args) =>
-        backend.unload_theory(MCP_Server.pass_arg(args, "file_path")))
+      handler_fn = (backend, args) => Tool.capture { ctx =>
+        backend.unload_theory(MCP_Server.pass_arg(args, "file_path"), ctx.progress)
+      })
 }

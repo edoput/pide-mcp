@@ -42,7 +42,7 @@ trait MCP_Backend {
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result
   /* Declaration events trigger tools/list_changed notifications. */
   def set_changed_handler(handler: String => Unit): Unit = ()
-  def unload_theory(file_path: String): MCP_Session.Result
+  def unload_theory(file_path: String, progress: Progress = new Progress): MCP_Session.Result
   /* The theory-editing surface, taking the arguments of the agent's own
      Read/Edit/Write with one difference: they address the theory as the prover
      holds it, not the file. The two need not agree on line endings or on how a
@@ -61,22 +61,22 @@ trait MCP_Backend {
   /* One question -- is this theory, as it now stands on disk, verified? --
      so one tool. load_theory was a second name for this same body. */
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String = ""): MCP_Session.Result
-  def list_sessions_info(): MCP_Session.Result
-  def list_theories_info(session: String): MCP_Session.Result
+  def list_sessions_info(progress: Progress = new Progress): MCP_Session.Result
+  def list_theories_info(session: String, progress: Progress = new Progress): MCP_Session.Result
   /* grep: substring match over theory source text. */
-  def search_sources(pattern: String): MCP_Session.Result
+  def search_sources(pattern: String, progress: Progress = new Progress): MCP_Session.Result
   /* find: locate theories by name pattern. */
-  def find_theories(pattern: String): MCP_Session.Result
+  def find_theories(pattern: String, progress: Progress = new Progress): MCP_Session.Result
   /* doc_list (plans/doc_list, wave 5, spec "documentation for the agent"):
      the Doc.contents() catalog joined to doc sessions, computed once at
      startup (Doc_Catalog.make). */
-  def doc_list(pattern: String): MCP_Session.Result
+  def doc_list(pattern: String, progress: Progress = new Progress): MCP_Session.Result
   /* doc_read (plans/doc_read, wave 5): resolves `name` through the same
      Doc_Catalog doc_list serves. section addresses manuals (toc without
      it, that section's source text with it); lines addresses plain
      entries (NEWS, examples); the two are mutually exclusive, enforced
      by the handler before any catalog lookup. */
-  def doc_read(name: String, section: String, lines: String): MCP_Session.Result
+  def doc_read(name: String, section: String, lines: String, progress: Progress = new Progress): MCP_Session.Result
   def stop(): Unit
 }
 
@@ -216,8 +216,8 @@ object MCP_Session {
       * so it follows the root's imports as they change.
       *
       * unload_theory consults this and refuses rather than removing. */
-    def owns(candidate: Document.Node.Name): Boolean =
-      session.resources.dependencies(List(node -> Position.none)).check_errors.theories.contains(candidate)
+    def owns(candidate: Document.Node.Name, progress: Progress = new Progress): Boolean =
+      session.resources.dependencies(List(node -> Position.none), progress = progress).check_errors.theories.contains(candidate)
 
     def release(): Unit = models.transaction { _ =>
       if (!released) {
@@ -265,10 +265,11 @@ object MCP_Session {
     * character on, not past the match, so the caller is told a target is
     * ambiguous in exactly the cases where applying it would be a guess.  An
     * empty target has no offsets rather than every offset. */
-  private[mcp] def match_offsets(text: String, target: String): List[Text.Offset] =
+  private[mcp] def match_offsets(text: String, target: String, progress: Progress = new Progress): List[Text.Offset] =
     if (target.isEmpty) Nil
     else {
       def go(from: Int, acc: List[Int]): List[Int] = {
+        progress.expose_interrupt()
         val i = text.indexOf(target, from)
         if (i < 0) acc.reverse else go(i + 1, i :: acc)
       }
@@ -474,7 +475,9 @@ object MCP_Session {
       }
 
       val mcpSession = new MCP_Session(session, models, session_name, session_dirs, theory,
-        structure, Sessions.deps(structure, progress = progress), store,
+        // This expression is retried if lazy dependency discovery is interrupted.
+        // Never latch a request's interrupt into the shared startup Progress.
+        structure, progress => Sessions.deps(structure, progress = progress), store,
         bridgePolicy, bridgeProfile, root)
       ownedSession = Some(mcpSession)
 
@@ -525,15 +528,33 @@ class MCP_Session private(
   val session_dirs: List[Path],
   val theory: String,
   val structure: Sessions.Structure,
-  deps_init: => Sessions.Deps,
+  deps_init: Progress => Sessions.Deps,
   val store: Store,
   bridgePolicy: PideBridgePolicy,
   bridgeProfile: McpBridgeProfile,
   private val rootDocument: MCP_Session.MCP_Root_Document
 ) extends MCP_Backend {
-  /* Successful initialization is shared by concurrent callers. A failed or
-     interrupted initializer may be retried on the next access (Scala lazy val). */
-  lazy val deps: Sessions.Deps = deps_init
+  /* Interrupted initializations are not cached. Waiters can be interrupted
+     while another request computes a value, and each attempt owns its Progress. */
+  private final class Metadata[A](init: Progress => A) {
+    private val lock = new java.util.concurrent.locks.ReentrantLock(true)
+    private var value: Option[A] = None
+    def get(progress: Progress): A = {
+      lock.lockInterruptibly()
+      try {
+        progress.expose_interrupt()
+        value.getOrElse {
+          val result = init(progress)
+          progress.expose_interrupt()
+          value = Some(result)
+          result
+        }
+      }
+      finally lock.unlock()
+    }
+  }
+  private val deps_cache = new Metadata[Sessions.Deps](deps_init)
+  def deps: Sessions.Deps = deps_cache.get(new Progress)
 
   private final class DirectOperation {
     val id: String = UUID.random().toString
@@ -594,72 +615,70 @@ class MCP_Session private(
   private[mcp] def set_theory_mutation_probe(probe: () => Unit): Unit =
     theory_mutation_probe.change(_ => probe)
 
-  private def serialized_theory_mutation[A](body: => A): A =
-    models.transaction { _ => theory_mutation_probe.value(); body }
+  private def serialized_theory_mutation[A](progress: Progress, address: String)(
+      body: Document.Node.Name => A): A =
+    models.transaction { _ =>
+      theory_mutation_probe.value()
+      progress.expose_interrupt()
+      val node = theory_node(address, progress)
+      try body(node)
+      finally { if (progress.stopped) models.cancel_evaluation(node) }
+    }
 
   private val verification_session = java.util.UUID.randomUUID().toString
 
   private def revision_line(text: String): String =
     "revision: " + MCP_Document_Model.revision(text) + "\n"
 
-  /* Derived maps must also be lazy: eager construction would force full-library
-     dependency discovery during startup. Each map is retained after success. */
-  private lazy val sessions_map: Map[String, (String, String, List[String])] = {
+  private val sessions_cache = new Metadata[Map[String, (String, String, List[String])]](progress =>
     structure.imports_graph.keys.foldLeft(Map.empty[String, (String, String, List[String])]) {
       case (acc, name) =>
+        progress.expose_interrupt()
         val info = structure(name)
-        val theories = deps.get(name) match {
-          case Some(base) =>
-            base.known_theories.keys.map(Long_Name.base_name).toList.distinct.sorted
-          case None => Nil
-        }
+        val theories = deps_cache.get(progress).get(name).toList.flatMap(
+          _.known_theories.keys.map(Long_Name.base_name)).distinct.sorted
         acc + (name -> (info.chapter, info.description, theories))
-    }
-  }
+    })
 
-  private lazy val theory_map: Map[String, (String, Path)] = {
+  private val theory_cache = new Metadata[Map[String, (String, Path)]](progress =>
     structure.imports_graph.keys.foldLeft(Map.empty[String, (String, Path)]) {
       case (acc, sess_name) =>
-        deps.get(sess_name) match {
-          case Some(base) =>
-            base.known_theories.foldLeft(acc) { case (acc2, (thy_long_name, entry)) =>
-              acc2 + (thy_long_name -> (sess_name, entry.name.path))
-            }
+        progress.expose_interrupt()
+        deps_cache.get(progress).get(sess_name) match {
+          case Some(base) => base.known_theories.foldLeft(acc) { case (acc2, (name, entry)) =>
+            progress.expose_interrupt()
+            acc2 + (name -> (sess_name, entry.name.path))
+          }
           case None => acc
         }
+    })
+
+  private val base_cache = new Metadata[Map[String, List[String]]](progress => {
+    val grouped = theory_cache.get(progress).keys.groupBy { name =>
+      progress.expose_interrupt(); Long_Name.base_name(name)
     }
+    grouped.view.mapValues(_.toList.sorted).toMap
+  })
+  private val doc_cache = new Metadata[List[Doc_Catalog.Section]](progress =>
+    Doc_Catalog.make(structure, progress))
+  private val doc_toc_lock = new java.util.concurrent.locks.ReentrantLock(true)
+  private var doc_toc_cache = Map.empty[String, List[Doc_Catalog.Heading]]
+
+  private def manual_toc(session_name: String, progress: Progress): List[Doc_Catalog.Heading] = {
+    doc_toc_lock.lockInterruptibly()
+    try {
+      progress.expose_interrupt()
+      doc_toc_cache.getOrElse(session_name, {
+        val files = deps_cache.get(progress).get(session_name).toList.flatMap(
+          _.proper_session_theories.map(_.path))
+        val toc = Doc_Catalog.toc(files, progress)
+        progress.expose_interrupt()
+        doc_toc_cache += session_name -> toc
+        toc
+      })
+    }
+    finally doc_toc_lock.unlock()
   }
-
-  private lazy val base_names: Map[String, List[String]] = {
-    theory_map.keys.groupBy(Long_Name.base_name).view.mapValues(_.toList.sorted).toMap
-  }
-
-  /* Independent of dependency analysis: documentation discovery pays for this
-     catalog on first use; reading a manual may additionally require deps. */
-  private lazy val doc_catalog: List[Doc_Catalog.Section] = Doc_Catalog.make(structure)
-
-  /* wave 5 (plans/doc_read): a manual's chapter toc, memoized per source
-     session -- the sources are read-only distribution files, so scanning
-     is done lazily (only manuals doc_read is actually asked about pay the
-     cost) and cached forever once computed. */
-  private val doc_toc_cache: Synchronized[Map[String, List[Doc_Catalog.Heading]]] =
-    Synchronized(Map.empty)
-
-  private def manual_files(session_name: String): List[Path] =
-    deps.get(session_name) match {
-      case Some(base) => base.proper_session_theories.map(_.path)
-      case None => Nil
-    }
-
-  private def manual_toc(session_name: String): List[Doc_Catalog.Heading] =
-    doc_toc_cache.change_result { cache =>
-      cache.get(session_name) match {
-        case Some(toc) => (toc, cache)
-        case None =>
-          val toc = Doc_Catalog.toc(manual_files(session_name))
-          (toc, cache + (session_name -> toc))
-      }
-    }
 
   private val changed_handler: Synchronized[String => Unit] =
     Synchronized(_ => ())
@@ -721,8 +740,20 @@ class MCP_Session private(
      the client-edge recoding step. Operation codecs therefore manipulate XML
      values and never recode an already assembled YXML string. */
 
-  def root_context(ctx: Tool_Context): MCP_Session.Result =
+  def root_context(ctx: Tool_Context): MCP_Session.Result = {
+    if (models.needs_recovery(rootDocument.node)) {
+      serialized_theory_mutation(ctx.progress, rootDocument.node.node) { node =>
+        models.transaction { txn =>
+          txn.refresh(node)
+          txn.register(node, ctx.progress)
+          txn.flush()
+        }
+        val result = models.await(node, ctx.check_limit, ctx.progress)
+        if (!result.nodes.forall(_._2.consolidated)) error("MCP root recovery is incomplete")
+      }
+    }
     bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
+  }
 
   private def root_context_value(ctx: Tool_Context): String =
     root_context(ctx) match {
@@ -772,7 +803,7 @@ class MCP_Session private(
   private def is_theory_path(address: String): Boolean =
     address.endsWith(".thy") || address.contains('/') || address.contains('\\')
 
-  private def theory_file(address: String): JFile =
+  private def theory_file(address: String, progress: Progress): JFile =
     if (address.isEmpty) error("No theory given")
     else if (is_theory_path(address)) {
       val path = Path.explode(address)
@@ -787,9 +818,9 @@ class MCP_Session private(
          theory_map covers every session in the structure, image theories
          included -- their sources sit on disk beside the heap. */
       val found =
-        theory_map.get(address).map(_._2) orElse {
-          base_names.get(Long_Name.base_name(address)) match {
-            case Some(List(unique)) => theory_map.get(unique).map(_._2)
+        theory_cache.get(progress).get(address).map(_._2) orElse {
+          base_cache.get(progress).get(Long_Name.base_name(address)) match {
+            case Some(List(unique)) => theory_cache.get(progress).get(unique).map(_._2)
             case _ => None
           }
         }
@@ -805,8 +836,8 @@ class MCP_Session private(
   /** The node an address names.  A file inside a directory the session structure
     * knows resolves to its real session-qualified node, so diagnostics name it
     * properly; anything else becomes a draft node at that path. */
-  private def theory_node(address: String): Document.Node.Name = {
-    val file = theory_file(address)
+  private def theory_node(address: String, progress: Progress): Document.Node.Name = {
+    val file = theory_file(address, progress)
     session.resources.find_theory(file) getOrElse {
       val path = File.path(file)
       session.resources.import_name(
@@ -947,14 +978,13 @@ class MCP_Session private(
     * edit_theory normalizes old_string back, so the two agree either way. */
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
       limit: String): MCP_Session.Result =
-    serialized_theory_mutation {
-      capture_theory("read", file_path) {
-        val node = theory_node(file_path)
+    capture_theory("read", file_path) {
+      serialized_theory_mutation(ctx.progress, file_path) { node =>
         if (is_image_node(node)) {
           /* No document copy to read: the prover has this theory from the heap
              and holds no text for it. Its source is on disk, so read that and
              say which it was. */
-          val text = MCP_Document_Model.normalize(File.read(theory_file(file_path)))
+          val text = MCP_Document_Model.normalize(File.read(theory_file(file_path, ctx.progress)))
           MCP_Session.Ok(revision_line(text) + MCP_Session.window_lines(text, offset, limit))
         }
         else {
@@ -987,12 +1017,12 @@ class MCP_Session private(
     * collects a result that is already finished. */
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
       new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
-    serialized_theory_mutation {
+    capture_theory("edit", file_path) {
+      serialized_theory_mutation(ctx.progress, file_path) { node =>
       if (old_string.isEmpty) {
         MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string is empty")
       }
-      else capture_theory("edit", file_path) {
-        val node = theory_node(file_path)
+      else {
         image_refusal("edit", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
@@ -1012,7 +1042,7 @@ class MCP_Session private(
                      client edge decodes symbols on the way out, so what the
                      agent quotes back is not byte-identical to what we hold. */
                   val target = MCP_Document_Model.normalize(old_string)
-                  MCP_Session.match_offsets(model.text, target) match {
+                  MCP_Session.match_offsets(model.text, target, ctx.progress) match {
                     case Nil =>
                       MCP_Session.Error("Cannot edit " + quote(file_path) +
                         ": old_string was not found. It is matched against the text" +
@@ -1043,6 +1073,7 @@ class MCP_Session private(
         }
       }
     }
+    }
 
   /** Replace a theory's whole text, or create one that does not exist.
     *
@@ -1054,9 +1085,8 @@ class MCP_Session private(
     * intended replacement from an agent that did not know the file was there. */
   def write_theory(ctx: Tool_Context, file_path: String,
       content: String, expected_revision: String): MCP_Session.Result =
-    serialized_theory_mutation {
-      capture_theory("write", file_path) {
-        val node = theory_node(file_path)
+    capture_theory("write", file_path) {
+      serialized_theory_mutation(ctx.progress, file_path) { node =>
         image_refusal("write", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
@@ -1113,9 +1143,8 @@ class MCP_Session private(
      PIDE reuses evaluations where their command and dependency state permit.
      The result identifies the captured text and document version, not live disk. */
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
-    serialized_theory_mutation {
-      capture_theory("verify", file_path) {
-        val node = theory_node(file_path)
+    capture_theory("verify", file_path) {
+      serialized_theory_mutation(ctx.progress, file_path) { node =>
         if (is_image_node(node)) {
           /* Nothing to check: the prover has it from the heap already. Say so,
              rather than reporting an empty node set as a clean result. */
@@ -1134,14 +1163,13 @@ class MCP_Session private(
      the text the document holds, so the removal covers exactly what is there --
      the property the old purge path could not offer, since it updated its own
      bookkeeping without pushing the edits and left the two to drift. */
-  def unload_theory(file_path: String): MCP_Session.Result =
-    serialized_theory_mutation {
-      capture_theory("unload", file_path) {
-        val node = theory_node(file_path)
+  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result =
+    capture_theory("unload", file_path) {
+      serialized_theory_mutation(progress, file_path) { node =>
         image_refusal("unload", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
-            if (rootDocument.owns(node)) {
+            if (rootDocument.owns(node, progress)) {
               MCP_Session.Error("Cannot unload " + quote(node.theory) +
                 ": it is required by the MCP root")
             }
@@ -1160,9 +1188,10 @@ class MCP_Session private(
      maps and store (no prover) */
 
   /* list_sessions: return all known sessions as text report with metadata. */
-  def list_sessions_info(): MCP_Session.Result = {
-    val sessions = sessions_map
+  def list_sessions_info(progress: Progress): MCP_Session.Result = {
+    val sessions = sessions_cache.get(progress)
       .map { case (name, (chapter, description, theories)) =>
+        progress.expose_interrupt()
         val heap_present = store.get_session(name).defined
         (name, chapter, description, heap_present, name == session_name, theories.length)
       }
@@ -1170,6 +1199,7 @@ class MCP_Session private(
       .sortBy(_._1)
     val header = "   session       chapter  heap  theories"
     val rows = sessions.map { case (name, chapter, desc, heap, is_base, count) =>
+      progress.expose_interrupt()
       val heap_marker = if (heap) "✓" else " "
       val base_marker = if (is_base) " [BASE]" else ""
       "%-18s %-12s  %s      %3d%s".format(name, chapter, heap_marker, count, base_marker)
@@ -1178,14 +1208,14 @@ class MCP_Session private(
   }
 
   /* list_theories: return theories in a given session with file paths. */
-  def list_theories_info(sess: String): MCP_Session.Result = {
-    sessions_map.get(sess) match {
+  def list_theories_info(sess: String, progress: Progress): MCP_Session.Result = {
+    sessions_cache.get(progress).get(sess) match {
       case None =>
         MCP_Session.Error("Unknown session " + quote(sess) + "; use list_sessions to discover")
       case Some((_, _, theories)) =>
         val header = "   theory name"
         val rows = theories.sorted
-        MCP_Session.Ok(if (rows.isEmpty) header else header + "\n" + rows.map("   " + _).mkString("\n"))
+        MCP_Session.Ok(if (rows.isEmpty) header else header + "\n" + rows.map(name => { progress.expose_interrupt(); "   " + name }).mkString("\n"))
     }
   }
 
@@ -1193,27 +1223,27 @@ class MCP_Session private(
      catalogue so the declared scala-unit obligations are actually reachable
      without a live session. */
 
-  def find_theories(pattern: String): MCP_Session.Result =
-    MCP_Session.Ok(Source_Search.find_theories(theory_map, pattern))
+  def find_theories(pattern: String, progress: Progress): MCP_Session.Result =
+    MCP_Session.Ok(Source_Search.find_theories(theory_cache.get(progress), pattern, progress))
 
-  def search_sources(pattern: String): MCP_Session.Result =
-    MCP_Session.Ok(Source_Search.search_sources(theory_map, pattern))
+  def search_sources(pattern: String, progress: Progress): MCP_Session.Result =
+    MCP_Session.Ok(Source_Search.search_sources(theory_cache.get(progress), pattern, progress = progress))
 
   /* doc_list: the memoized catalog, glob-filtered and rendered -- see
      Doc_Catalog.render for the filtering/rendering rules. */
-  def doc_list(pattern: String): MCP_Session.Result =
-    MCP_Session.Ok(Doc_Catalog.render(doc_catalog, pattern))
+  def doc_list(pattern: String, progress: Progress): MCP_Session.Result =
+    MCP_Session.Ok(Doc_Catalog.render(doc_cache.get(progress), pattern, progress))
 
   /* doc_read (plans/doc_read): resolve `name` through the catalog
      doc_list serves, then dispatch on entry kind -- manual (source
      session), plain (direct file), pdf only (no plain-text source). */
-  def doc_read(name: String, section: String, lines: String): MCP_Session.Result = {
+  def doc_read(name: String, section: String, lines: String, progress: Progress): MCP_Session.Result = {
     if (section.nonEmpty && lines.nonEmpty)
       return MCP_Session.Error(
         "doc_read: \"section\" and \"lines\" are mutually exclusive -- section addresses " +
         "manuals, lines addresses plain-text entries")
 
-    doc_catalog.flatMap(_.entries).find(_.name == name) match {
+    doc_cache.get(progress).flatMap(_.entries).find(_.name == name) match {
       case None =>
         MCP_Session.Ok(
           "no documentation entry " + quote(name) + "; call doc_list to see the catalog")
@@ -1234,7 +1264,7 @@ class MCP_Session private(
             "doc_read: " + quote(name) + " is a plain-text entry -- it has no sections " +
             "(use \"lines\" to window it, or omit both for the first window)")
         else
-          Doc_Catalog.plain_read(entry.path, lines) match {
+          Doc_Catalog.plain_read(entry.path, lines, progress) match {
             case Right(text) => MCP_Session.Ok(text)
             case Left(msg) => MCP_Session.Error("doc_read: " + msg)
           }
@@ -1245,17 +1275,17 @@ class MCP_Session private(
             "doc_read: " + quote(name) + " is a manual -- \"lines\" addresses plain-text " +
             "entries; use \"section\" instead (omit both for the table of contents)")
         else {
-          val toc = manual_toc(entry.source)
-          if (section.isEmpty) MCP_Session.Ok(Doc_Catalog.render_toc(toc))
+          val toc = manual_toc(entry.source, progress)
+          if (section.isEmpty) MCP_Session.Ok(Doc_Catalog.render_toc(toc, progress))
           else
-            Doc_Catalog.find_section(toc, section) match {
+            Doc_Catalog.find_section(toc, section, progress) match {
               case Doc_Catalog.Unique(heading) =>
                 val headings_in_file = toc.filter(_.file == heading.file)
-                MCP_Session.Ok(Doc_Catalog.section_text(headings_in_file, heading))
+                MCP_Session.Ok(Doc_Catalog.section_text(headings_in_file, heading, progress))
               case Doc_Catalog.Ambiguous(candidates) =>
                 MCP_Session.Ok(
                   "ambiguous section " + quote(section) + ", matches:\n" +
-                  Doc_Catalog.render_toc(candidates))
+                  Doc_Catalog.render_toc(candidates, progress))
               case Doc_Catalog.No_Match =>
                 MCP_Session.Ok(
                   "no section matching " + quote(section) + " in " + quote(name) +

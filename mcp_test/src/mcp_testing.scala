@@ -73,7 +73,7 @@ class Fake_Backend extends MCP_Backend {
      point -- it stands in for the backend at the handler boundary, where the
      address is still just the string the client sent. */
   var loaded_theories: Set[String] = Set("Loaded")
-  def unload_theory(file_path: String): MCP_Session.Result =
+  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result =
     if (file_path == "Image") {
       MCP_Session.Error(
         "Cannot unload " + quote(file_path) + ": it is part of a heap image")
@@ -143,13 +143,13 @@ class Fake_Backend extends MCP_Backend {
       loaded_theories += file_path
       MCP_Session.Ok((if (created) "Created " else "Wrote ") + quote(file_path))
     }
-  def list_sessions_info(): MCP_Session.Result =
+  def list_sessions_info(progress: Progress): MCP_Session.Result =
     MCP_Session.Ok("   session       chapter  heap  theories\n   HOL           main     ✓      42\n   HOL-Library   main     ✓      18")
-  def list_theories_info(session: String): MCP_Session.Result =
+  def list_theories_info(session: String, progress: Progress): MCP_Session.Result =
     MCP_Session.Ok("   theory name\n   HOL.Main\n   HOL.Nat")
-  def search_sources(pattern: String): MCP_Session.Result =
+  def search_sources(pattern: String, progress: Progress): MCP_Session.Result =
     MCP_Session.Ok("   matching source lines\n   HOL.Main:1: theory Main")
-  def find_theories(pattern: String): MCP_Session.Result =
+  def find_theories(pattern: String, progress: Progress): MCP_Session.Result =
     MCP_Session.Ok("   matching theories\n   HOL.Main")
   private val fake_doc_catalog: List[Doc_Catalog.Section] =
     List(Doc_Catalog.Section("Isabelle Reference Manuals",
@@ -157,10 +157,10 @@ class Fake_Backend extends MCP_Backend {
         Doc_Catalog.Entry(
           "isar-ref", "The Isabelle/Isar Reference Manual", "Isar_Ref", Path.current),
         Doc_Catalog.Entry("NEWS", "NEWS", "plain", Path.current))))
-  def doc_list(pattern: String): MCP_Session.Result =
+  def doc_list(pattern: String, progress: Progress): MCP_Session.Result =
     MCP_Session.Ok(Doc_Catalog.render(fake_doc_catalog, pattern))
 
-  def doc_read(name: String, section: String, lines: String): MCP_Session.Result =
+  def doc_read(name: String, section: String, lines: String, progress: Progress): MCP_Session.Result =
     MCP_Session.Ok("doc_read is not backed by " + getClass.getSimpleName)
   def stop(): Unit = stopped = true
 }
@@ -178,7 +178,7 @@ class Throwing_Backend extends MCP_Backend {
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
-  def unload_theory(file_path: String): MCP_Session.Result = boom
+  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result = boom
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = boom
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
     limit: String): MCP_Session.Result = boom
@@ -186,12 +186,12 @@ class Throwing_Backend extends MCP_Backend {
     new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result = boom
   def write_theory(ctx: Tool_Context, file_path: String,
     content: String, expected_revision: String): MCP_Session.Result = boom
-  def list_sessions_info(): MCP_Session.Result = boom
-  def list_theories_info(session: String): MCP_Session.Result = boom
-  def search_sources(pattern: String): MCP_Session.Result = boom
-  def find_theories(pattern: String): MCP_Session.Result = boom
-  def doc_list(pattern: String): MCP_Session.Result = boom
-  def doc_read(name: String, section: String, lines: String): MCP_Session.Result = boom
+  def list_sessions_info(progress: Progress): MCP_Session.Result = boom
+  def list_theories_info(session: String, progress: Progress): MCP_Session.Result = boom
+  def search_sources(pattern: String, progress: Progress): MCP_Session.Result = boom
+  def find_theories(pattern: String, progress: Progress): MCP_Session.Result = boom
+  def doc_list(pattern: String, progress: Progress): MCP_Session.Result = boom
+  def doc_read(name: String, section: String, lines: String, progress: Progress): MCP_Session.Result = boom
   def stop(): Unit = boom
 }
 

@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object ReadTheory {
   val read_theory_tool: MCP_Server.Builtin_Tool =
@@ -31,8 +31,9 @@ object ReadTheory {
               "limit" -> JSON.Object("type" -> "number")),
           "required" -> List("file_path")),
       annotations = MCP_Server.idempotent_mutating_annotations,
-      handler_fn = (backend, ctx, args) =>
+      handler_fn = (backend, args) => Tool.capture { ctx =>
         backend.read_theory(ctx, MCP_Server.pass_arg(args, "file_path"),
           MCP_Server.pass_arg(args, "offset"),
-          MCP_Server.pass_arg(args, "limit")))
+          MCP_Server.pass_arg(args, "limit"))
+      })
 }

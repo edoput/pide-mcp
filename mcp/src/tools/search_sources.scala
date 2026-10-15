@@ -7,7 +7,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object SearchSources {
   val search_sources_tool: MCP_Server.Builtin_Tool =
@@ -25,6 +25,7 @@ object SearchSources {
           "properties" -> JSON.Object("pattern" -> JSON.Object("type" -> "string")),
           "required" -> List("pattern")),
       annotations = MCP_Server.read_only_annotations,
-      handler_fn = (backend, _, args) =>
-        backend.search_sources(MCP_Server.pass_arg(args, "pattern")))
+      handler_fn = (backend, args) => Tool.capture { ctx =>
+        backend.search_sources(MCP_Server.pass_arg(args, "pattern"), ctx.progress)
+      })
 }

@@ -1,0 +1,197 @@
+package isabelle.mcp
+
+import isabelle._
+import isabelle.mcp.application.McpApplication
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+
+/** Exercises the advertised definitions, their Reader executor, and real PIDE.
+  * Pure-loop tests complement these shared production entry/lock tests. */
+class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
+  "MCP-Tools", "MCP_Tools", McpBridgeProfile.base) {
+
+  private class Signal(trigger: () => Boolean) extends McpApplication.Cancellation {
+    private var cancelled = false
+    private var callbacks = List.empty[() => Unit]
+    def onCancel(callback: () => Unit): Unit = {
+      val now = synchronized {
+        if (cancelled) true else { callbacks ::= callback; false }
+      }
+      if (now) callback()
+    }
+    def isCancelled: Boolean = {
+      val run = synchronized {
+        if (!cancelled && trigger()) {
+          cancelled = true
+          val cs = callbacks
+          callbacks = Nil
+          cs
+        }
+        else Nil
+      }
+      run.foreach(_())
+      synchronized { cancelled }
+    }
+  }
+
+  private def call(name: String, args: List[(String, String)],
+      cancellation: McpApplication.Cancellation = McpApplication.Cancellation.Never,
+      deadline: Double = 30): MCP_Session.Result =
+    MCP_Server.builtins.find(_.name == name).get.handler(session,
+      new Tool_Context(cancellation, Time.seconds(deadline)), args)
+
+  private def revision(reply: String): String =
+    reply.linesIterator.find(_.startsWith("revision: ")).get.stripPrefix("revision: ")
+
+  test("production metadata-lock cancellation releases the waiter and later calls recover") {
+    val entered = new CountDownLatch(1)
+    val release = new CountDownLatch(1)
+    val once = new java.util.concurrent.atomic.AtomicBoolean(true)
+    val hold = new Progress {
+      override def stopped: Boolean = {
+        if (once.compareAndSet(true, false)) {
+          entered.countDown()
+          require(release.await(10, TimeUnit.SECONDS), "metadata fixture release timed out")
+        }
+        super.stopped
+      }
+    }
+    val owner = Future.fork(session.list_sessions_info(hold))
+    val cancellation = new Test_Cancellation
+    try {
+      assert(entered.await(5, TimeUnit.SECONDS))
+      val waiter = Future.fork(call("list_sessions", Nil, cancellation))
+      Thread.sleep(100)
+      cancellation.cancel()
+      eventually("cancelled metadata-lock waiter remained blocked", Time.seconds(2)) {
+        waiter.is_finished
+      }
+      assert(!waiter.join.ok)
+    }
+    finally { release.countDown(); owner.join }
+    assert(call("list_sessions", Nil).ok)
+  }
+
+  test("all production discovery and documentation programs cancel and recover") {
+    val cases = List(
+      "list_sessions" -> Nil,
+      "list_theories" -> List("session" -> "MCP-Tools"),
+      "find_theories" -> List("pattern" -> "MCP"),
+      "search_sources" -> List("pattern" -> "theory"),
+      "doc_list" -> Nil,
+      "doc_read" -> List("name" -> "NEWS"))
+    for ((name, args) <- cases) {
+      var polls = 0
+      val cancellation = new Signal(() => { polls += 1; polls >= 4 })
+      val cancelled = call(name, args, cancellation)
+      assert(cancellation.isCancelled, name)
+      assert(!cancelled.ok, name + ": " + cancelled)
+      assert(!Thread.currentThread().isInterrupted, name)
+      assert(call(name, args).ok, name + " failed after cancellation")
+    }
+  }
+
+  test("production document programs cancel before mutation without changing files or models") {
+    Isabelle_System.with_tmp_dir("system-document-entry") { dir =>
+      val file = dir + Path.basic("SystemEntry.thy")
+      val fresh = dir + Path.basic("SystemNew.thy")
+      val original = "theory SystemEntry imports \"MCP-Tools.MCP_Tools\" begin end\n"
+      File.write(file, original)
+      val args = List("file_path" -> file.implode)
+      val rev = revision(expect_ok(call("read_theory", args)))
+      val cases = List(
+        "read_theory" -> args,
+        "verify" -> args,
+        "unload_theory" -> args,
+        "edit_theory" -> (args ::: List("expected_revision" -> rev,
+          "old_string" -> "begin end", "new_string" -> "begin\nend")),
+        "write_theory" -> (args ::: List("expected_revision" -> rev, "content" -> original)),
+        "write_theory" -> List("file_path" -> fresh.implode,
+          "content" -> "theory SystemNew imports Pure begin end\n"))
+      for ((name, input) <- cases) {
+        val cancellation = new Test_Cancellation
+        session.set_theory_mutation_probe(() => cancellation.cancel())
+        try assert(!call(name, input, cancellation).ok, name)
+        finally session.set_theory_mutation_probe(() => ())
+        assertEquals(File.read(file), original, name)
+        assert(!fresh.is_file, name)
+        assertEquals(revision(expect_ok(call("read_theory", args))), rev, name)
+      }
+      assert(call("verify", args).ok)
+    }
+  }
+
+  test("production writes and edits keep committed text consistent after cancellation") {
+    Isabelle_System.with_tmp_dir("system-document-commit") { dir =>
+      val file = dir + Path.basic("SystemCommit.thy")
+      def text(mark: String): String =
+        "theory SystemCommit imports \"MCP-Tools.MCP_Tools\" begin\n" +
+          "text \\<open>" + mark + "\\<close>\nend\n"
+      File.write(file, text("before"))
+      val args = List("file_path" -> file.implode)
+      val before = revision(expect_ok(call("read_theory", args)))
+      val writeSignal = new Signal(() => File.read(file).contains("written"))
+      call("write_theory", args ::: List("expected_revision" -> before,
+        "content" -> text("written")), writeSignal)
+      assert(writeSignal.isCancelled)
+      assertEquals(File.read(file), text("written"))
+      val written = revision(expect_ok(call("read_theory", args)))
+      assert(call("verify", args).ok)
+      val editSignal = new Signal(() => File.read(file).contains("edited"))
+      call("edit_theory", args ::: List("expected_revision" -> written,
+        "old_string" -> "written", "new_string" -> "edited"), editSignal)
+      assert(editSignal.isCancelled)
+      assertEquals(File.read(file), text("edited"))
+      assert(expect_ok(call("read_theory", args)).contains("edited"))
+      assert(call("verify", args).ok)
+    }
+  }
+
+  spec_test("production verify interrupts native evaluation and recreates unchanged dependencies",
+      covers = List("verify#T11")) {
+    Isabelle_System.with_tmp_dir("system-native-cancel") { dir =>
+      val marks = dir + Path.basic("marks")
+      val base = dir + Path.basic("SystemCancelBase.thy")
+      val top = dir + Path.basic("SystemCancelTop.thy")
+      val ml =
+        "val _ = File.append (Path.explode " + quote(marks.implode) + ") \"started\\n\"; " +
+        "val res = Exn.capture (fn () => OS.Process.sleep (Time.fromSeconds 3)) (); " +
+        "val _ = Thread_Attributes.uninterruptible_body (fn _ => File.append (Path.explode " +
+        quote(marks.implode) + ") (if Exn.is_interrupt_exn res then \"interrupted\\n\" else \"completed\\n\")); " +
+        "val _ = Exn.release res"
+      File.write(base, "theory SystemCancelBase imports \"MCP-Tools.MCP_Tools\" begin\nML \\<open>" + ml + "\\<close>\nend\n")
+      File.write(top, "theory SystemCancelTop imports SystemCancelBase begin end\n")
+      val original = File.read(top)
+      val cancellation = new Test_Cancellation
+      val checking = Future.fork(call("verify", List("file_path" -> top.implode), cancellation))
+      try {
+        eventually("PIDE command did not start", Time.seconds(10)) { marks.is_file }
+        cancellation.cancel()
+        assert(!checking.join.ok)
+        eventually("cancellation stopped only the waiter", Time.seconds(2)) {
+          File.read(marks).contains("interrupted")
+        }
+        assert(!File.read(marks).contains("completed"))
+        val againCancellation = new Test_Cancellation
+        val again = Future.fork(call("verify", List("file_path" -> top.implode), againCancellation))
+        try {
+          eventually("unchanged recovery did not start fresh evaluation", Time.seconds(10)) {
+            File.read(marks).linesIterator.count(_ == "started") == 2
+          }
+          againCancellation.cancel()
+          assert(!again.join.ok)
+          eventually("cancellation of recovery left native work running", Time.seconds(2)) {
+            File.read(marks).linesIterator.count(_ == "interrupted") == 2
+          }
+        }
+        finally { againCancellation.cancel(); again.join }
+        val recovered = expect_ok(call("verify", List("file_path" -> top.implode)))
+        assert(recovered.contains("SystemCancelBase: ok"), recovered)
+        assert(recovered.contains("SystemCancelTop: ok"), recovered)
+        assertEquals(File.read(top), original)
+        assertEquals(revision(recovered), isabelle.document.MCP_Document_Model.revision(original))
+        assert(File.read(marks).contains("completed"))
+      }
+      finally checking.join
+    }
+  }
+}

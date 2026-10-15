@@ -172,4 +172,10 @@ sealed case class MCP_Document_Model(
     * from our own text, which by construction is what the document holds. */
   def removal_edits: List[Document.Edit_Text] =
     node_edits(node_header, Text.Edit.removes(0, text), Document.Node.Perspective_Text.empty)
+
+  /** Collapse pending changes and removal into one native update: cancelled
+    * work that has not been submitted must not be briefly submitted first. */
+  def cancellation_edits: List[Document.Edit_Text] =
+    node_edits(node_header, pending_edits ::: Text.Edit.removes(0, text),
+      Document.Node.Perspective_Text.empty)
 }

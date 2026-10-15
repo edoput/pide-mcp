@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object Verify {
   val verify_tool: MCP_Server.Builtin_Tool =
@@ -27,6 +27,7 @@ object Verify {
               "file_path" -> JSON.Object("type" -> "string")),
           "required" -> List("file_path")),
       annotations = MCP_Server.idempotent_mutating_annotations,
-      handler_fn = (backend, ctx, args) =>
-        backend.verify(ctx, MCP_Server.pass_arg(args, "file_path"), MCP_Server.pass_arg(args, "expected_revision")))
+      handler_fn = (backend, args) => Tool.capture { ctx =>
+        backend.verify(ctx, MCP_Server.pass_arg(args, "file_path"), MCP_Server.pass_arg(args, "expected_revision"))
+      })
 }

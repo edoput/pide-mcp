@@ -116,8 +116,23 @@ the connection cancellation signal and the remaining time budget. Paired
 "_cancellable" operations are not permitted: each plain twin supplied a never-
 cancelled signal, letting a caller opt out silently. Progress is derived from
 the cancellation signal so that PIDE entry points, which already accept a
-Progress, observe a client cancel without an adapter. Builtin tools receive the
-context as an ordinary argument.
+Progress, observe a client cancel through their operation-specific checkpoints.
+All Scala builtin descriptors construct Tool[A] programs, where Tool[A] is
+Tool_Context => Exn.Result[A]. Construction is lazy; execution checks cancellation
+before the primitive and at composition boundaries. tools/list uses the same
+encoding to sequence root resolution, ML catalogue retrieval and rendering.
+The executor owns the request thread's interruption scope. Blocking metadata
+cache acquisition is interruptible and failed initialization is not cached.
+
+Document cancellation sends native execution cancellation, removes affected
+source command text through PIDE updates, and retains source text as pending
+reinsertion. The affected set includes owned source imports and modelled
+dependants. A later unchanged verification resubmits these commands, including
+when a recovery attempt was itself cancelled. Root catalogue resolution uses
+the same recovery path. Cancellation is cooperative: arbitrary uninterruptible
+ML or IO cannot be forcibly terminated. A completed disk mutation remains
+committed if cancellation arrives after it; cancellation does not promise
+rollback.
 
 Root catalogue and invocation target
 ------------------------------------

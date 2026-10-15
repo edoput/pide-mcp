@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object WriteTheory {
   val write_theory_tool: MCP_Server.Builtin_Tool =
@@ -32,7 +32,8 @@ object WriteTheory {
               "content" -> JSON.Object("type" -> "string")),
           "required" -> List("file_path", "content")),
       annotations = MCP_Server.mutating_annotations,
-      handler_fn = (backend, ctx, args) =>
+      handler_fn = (backend, args) => Tool.capture { ctx =>
         backend.write_theory(ctx, MCP_Server.pass_arg(args, "file_path"),
-          MCP_Server.pass_arg(args, "content"), MCP_Server.pass_arg(args, "expected_revision")))
+          MCP_Server.pass_arg(args, "content"), MCP_Server.pass_arg(args, "expected_revision"))
+      })
 }

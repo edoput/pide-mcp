@@ -6,6 +6,7 @@ status: in_progress
 depends_on:
 - connection_kernel
 allowed_modules:
+- document
 - spec
 - plans
 - CHANGELOG

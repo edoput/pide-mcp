@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object ListTheories {
   val list_theories_tool: MCP_Server.Builtin_Tool =
@@ -18,8 +18,9 @@ object ListTheories {
           "properties" -> JSON.Object("session" -> JSON.Object("type" -> "string")),
           "required" -> List("session")),
       annotations = JSON.Object("readOnlyHint" -> true, "idempotentHint" -> true, "openWorldHint" -> false),
-      handler_fn = (backend, _, args) =>
-        backend.list_theories_info(MCP_Server.pass_arg(args, "session")))
+      handler_fn = (backend, args) => Tool.capture { ctx =>
+        backend.list_theories_info(MCP_Server.pass_arg(args, "session"), ctx.progress)
+      })
 
 
 }

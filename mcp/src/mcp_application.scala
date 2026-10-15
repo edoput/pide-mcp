@@ -8,7 +8,7 @@ lifecycle, scheduling, and completion ownership stay on the connection side.
 package isabelle.mcp.application
 
 import isabelle._
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{Tool, MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 import isabelle.mcp.pide.BridgeCancellation
 import scala.concurrent.duration.FiniteDuration
 
@@ -99,28 +99,35 @@ private[application] final class IsabelleMcpApplication(
     val builtins = MCP_Server.builtins
     readiness() match {
       case McpApplication.Not_Ready(_) | McpApplication.Failed(_) =>
-        val builtin_json = builtins.map(tool_json)
-        Outcome.Result(JSON.Object("tools" -> builtin_json))
+        Exn.release(Tool.capture { _ =>
+          Outcome.Result(JSON.Object("tools" -> builtins.map(tool_json)))
+        }.run(ctx))
       case McpApplication.Ready(backend) =>
-        val builtin_names = builtins.map(_.name).toSet
-        backend.root_context(ctx) match {
-          case MCP_Session.Error(message) => error(message)
-          case MCP_Session.Ok(context) =>
-            val reply = backend.ml_tools(ctx, context)
+        val program = for {
+          context <- Tool.capture { request =>
+            backend.root_context(request) match {
+              case MCP_Session.Ok(value) => value
+              case MCP_Session.Error(message) => error(message)
+            }
+          }
+          reply <- Tool.capture(request => backend.ml_tools(request, context))
+          result <- Tool.pide { progress =>
+            val names = builtins.map(_.name).toSet
             val hidden = reply.builtin_activation.collect({ case (name, false) => name }).toSet
             val builtin_json = builtins.filterNot(tool => hidden(tool.name)).map(tool_json)
-            val exposed = MCP_Server.exposure(reply.rows.map(_.name), builtin_names)
-            val ml_json =
-              reply.rows.flatMap(row =>
-                exposed.get(row.name).map(name =>
-                  JSON.Object(
-                    "name" -> name,
-                    "description" -> row.description,
-                    "inputSchema" -> MCP_Server.ml_tool_schema(row.schema)) ++
-                  JSON.Object.apply(
-                    MCP_Server.ml_tool_annotations(row.annotations).toList.map("annotations" -> _)*)))
+            val exposed = MCP_Server.exposure(reply.rows.map(_.name), names)
+            val ml_json = reply.rows.flatMap { row =>
+              progress.expose_interrupt()
+              exposed.get(row.name).map(name =>
+                JSON.Object("name" -> name, "description" -> row.description,
+                  "inputSchema" -> MCP_Server.ml_tool_schema(row.schema, progress)) ++
+                JSON.Object(MCP_Server.ml_tool_annotations(row.annotations).toList
+                  .map("annotations" -> _)*))
+            }
             Outcome.Result(JSON.Object("tools" -> (builtin_json ++ ml_json)))
-        }
+          }
+        } yield result
+        backend.direct_cancellable(ctx.cancellation) { Exn.release(program.run(ctx)) }
     }
   }
 
@@ -149,7 +156,7 @@ private[application] final class IsabelleMcpApplication(
         MCP_Server.builtins.find(_.name == name) match {
           case Some(tool) =>
             text_outcome(tool.handler(backend, ctx, MCP_Server.json_args(arguments)))
-          case None =>
+          case None => backend.direct_cancellable(ctx.cancellation) {
             backend.root_context(ctx) match {
               case error @ MCP_Session.Error(_) => text_outcome(error)
               case MCP_Session.Ok(context) =>
@@ -162,6 +169,7 @@ private[application] final class IsabelleMcpApplication(
                 text_outcome(
                   backend.ml_run(ctx, internal, arguments, context))
             }
+          }
         }
     }
 

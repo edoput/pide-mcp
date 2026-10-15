@@ -3,7 +3,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object ListSessions {
   val list_sessions_tool: MCP_Server.Builtin_Tool =
@@ -17,7 +17,8 @@ object ListSessions {
         "base image.",
       input_schema = JSON.Object("type" -> "object", "properties" -> JSON.Object.empty, "required" -> List()),
       annotations = JSON.Object("readOnlyHint" -> true, "idempotentHint" -> true, "openWorldHint" -> false),
-      handler_fn = (backend, _, _) => backend.list_sessions_info())
+      handler_fn = (backend, args) => Tool.capture { ctx => backend.list_sessions_info(ctx.progress)
+      })
 
 
 }

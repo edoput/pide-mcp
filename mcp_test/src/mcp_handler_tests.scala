@@ -222,6 +222,41 @@ class MCP_Readiness_Tests extends MCP_Suite {
 /* tools: ML-registry tools, the builtin table rows, and their dispatch */
 
 class MCP_Tools_Tests extends MCP_Suite {
+  test("production tools/list stops between Reader steps after context cancellation") {
+    val cancellation = new Test_Cancellation
+    var listed = false
+    val backend = new Fake_Backend {
+      override def root_context(ctx: Tool_Context): MCP_Session.Result = {
+        cancellation.cancel()
+        MCP_Session.Ok(fake_root_context)
+      }
+      override def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply = {
+        listed = true
+        super.ml_tools(ctx, context)
+      }
+    }
+    val app = McpApplication.isabelle(() => McpApplication.Ready(backend), "", Nil, "")
+    val result =
+      try Exn.capture(app.execute(McpApplication.Operation.ToolsList,
+        new Tool_Context(cancellation, Time.seconds(10))))
+      catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[McpApplication.Outcome](exn) }
+    assert(Exn.is_interrupt_exn(result))
+    assert(!listed, "the cancelled production program entered its next bridge step")
+  }
+
+  test("every advertised Scala tool is a lazy Reader and rejects pre-cancelled execution") {
+    val backend = new Throwing_Backend
+    for (tool <- MCP_Server.builtins) {
+      // Building the production program must not call the backend.
+      val program: Tool[MCP_Session.Result] = tool.handler_fn(backend, Nil)
+      val cancellation = new Test_Cancellation
+      val ctx = new Tool_Context(cancellation, Time.seconds(10))
+      cancellation.cancel()
+      assert(Exn.is_interrupt_exn(program.run(ctx)), tool.name)
+      assertEquals(tool.handler(backend, ctx, Nil), MCP_Session.Error("Cancelled"), tool.name)
+    }
+  }
+
   test("application preserves a typed bridge timeout as a timeout outcome") {
     class Timeout_Backend extends Fake_Backend {
       override def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,

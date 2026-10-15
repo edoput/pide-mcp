@@ -22,6 +22,35 @@ import scala.concurrent.duration.{Duration, DurationInt}
 class MCP_Boot_Failure_Tests extends MCP_Suite {
   override def munitTimeout: Duration = 10.minutes
 
+  test("a cancelled cold catalogue does not poison subsequent discovery") {
+    val startupProgress = new Progress
+    val backend = MCP_Session.boot(MCP_Test_Config.options, "MCP-Tools",
+      MCP_Test_Config.session_dirs, "MCP_Tools", McpBridgeProfile.base, startupProgress)
+    try {
+      val cancellation = new Test_Cancellation
+      val interrupted =
+        try Exn.capture {
+          backend.direct_cancellable(cancellation) {
+            cancellation.cancel()
+            backend.list_sessions_info()
+          }
+        }
+        catch { case exn: Throwable if Exn.is_interrupt(exn) =>
+          Exn.Exn[MCP_Session.Result](exn)
+        }
+      assert(Exn.is_interrupt_exn(interrupted))
+      assert(!Thread.currentThread().isInterrupted)
+      assert(!startupProgress.stopped)
+      assert(backend.direct_cancellable(McpApplication.Cancellation.Never) {
+        backend.list_sessions_info()
+      }.ok)
+      assert(backend.direct_cancellable(McpApplication.Cancellation.Never) {
+        backend.find_theories("Pure")
+      }.ok)
+    }
+    finally backend.stop()
+  }
+
   spec_test("failed registry-root loading cleans up before a later boot",
       covers = List("pide_bridge#T10")) {
     val options = MCP_Test_Config.options

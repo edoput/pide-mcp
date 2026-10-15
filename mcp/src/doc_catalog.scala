@@ -29,9 +29,10 @@ object Doc_Catalog {
      (Info.document_variants: List[Document_Build.Document_Variant], each
      .name already stripped of any "=tags" suffix) -- no manual ":"/"="
      splitting needed here, unlike the plan's original sketch. */
-  def variant_map(structure: Sessions.Structure): Map[String, String] =
+  def variant_map(structure: Sessions.Structure, progress: Progress = new Progress): Map[String, String] =
     structure.imports_graph.keys.foldLeft(Map.empty[String, String]) {
       case (acc, name) =>
+        progress.expose_interrupt()
         val info = structure(name)
         if (info.doc_group) join(acc, name, info.document_variants.map(_.name)) else acc
     }
@@ -46,9 +47,10 @@ object Doc_Catalog {
       case Exn.Exn(_) => Doc.release_notes() ++ Doc.main_contents()
     }
 
-  def make(structure: Sessions.Structure): List[Section] = {
-    val variants = variant_map(structure)
+  def make(structure: Sessions.Structure, progress: Progress = new Progress): List[Section] = {
+    val variants = variant_map(structure, progress)
     contents().sections.map { section =>
+      progress.expose_interrupt()
       Section(section.print_title,
         section.entries.map { entry =>
           val source =
@@ -66,10 +68,11 @@ object Doc_Catalog {
      (unlike search_sources' empty-returns-nothing -- this is a catalog
      listing, not a search over an unbounded universe). An unmatched
      pattern is a valid, empty listing (probe-safe), not an error. */
-  def render(sections: List[Section], pattern: String): String = {
+  def render(sections: List[Section], pattern: String, progress: Progress = new Progress): String = {
+    progress.expose_interrupt()
     val regex = if (pattern.isEmpty) None else Some(MCP_Session.glob_to_regex(pattern))
     val filtered =
-      sections.map(s => s.copy(entries = s.entries.filter(e => regex.forall(_.matches(e.name)))))
+      sections.map(s => s.copy(entries = s.entries.filter(e => { progress.expose_interrupt(); regex.forall(_.matches(e.name)) })))
         .filter(_.entries.nonEmpty)
     val body =
       if (filtered.isEmpty) "(no matching documentation entries)"
@@ -132,9 +135,11 @@ object Doc_Catalog {
       case "subsubsection" => 3
     }
 
-  def scan_headings(file: Path): List[Heading] = {
+  def scan_headings(file: Path, progress: Progress = new Progress): List[Heading] = {
+    progress.expose_interrupt()
     val lines = split_lines(File.read(file))
     lines.zipWithIndex.flatMap { case (line, i) =>
+      progress.expose_interrupt()
       line match {
         case heading_line(command, raw_title) =>
           val title = trailing_label.replaceAllIn(raw_title, "").trim
@@ -144,13 +149,16 @@ object Doc_Catalog {
     }
   }
 
-  def toc(files: List[Path]): List[Heading] = files.flatMap(scan_headings)
+  def toc(files: List[Path], progress: Progress = new Progress): List[Heading] =
+    files.flatMap(file => scan_headings(file, progress))
 
-  def render_toc(headings: List[Heading]): String =
+  def render_toc(headings: List[Heading], progress: Progress = new Progress): String =
     if (headings.isEmpty) "(no headings found)"
     else
-      headings.map(h =>
-        "  " * h.level + h.title + "  [" + h.file.file_name + ":" + h.line + "]").mkString("\n")
+      headings.map { h =>
+        progress.expose_interrupt()
+        "  " * h.level + h.title + "  [" + h.file.file_name + ":" + h.line + "]"
+      }.mkString("\n")
 
   /* section lookup: case-insensitive substring match on titles within ONE
      manual's toc, resolved against the whole distinct match set -- "it is
@@ -163,9 +171,9 @@ object Doc_Catalog {
   case class Ambiguous(candidates: List[Heading]) extends Section_Lookup
   case object No_Match extends Section_Lookup
 
-  def find_section(headings: List[Heading], query: String): Section_Lookup = {
+  def find_section(headings: List[Heading], query: String, progress: Progress = new Progress): Section_Lookup = {
     val q = query.toLowerCase
-    val candidates = headings.filter(_.title.toLowerCase.contains(q))
+    val candidates = headings.filter(h => { progress.expose_interrupt(); h.title.toLowerCase.contains(q) })
     candidates match {
       case List(one) => Unique(one)
       case Nil => No_Match
@@ -178,8 +186,10 @@ object Doc_Catalog {
      same file, or the end of the file if none -- a nested subsection
      stays inside its parent's slice. Every bundled manual chapter is one
      file (D1's assumption), so cross-file spans are not needed. */
-  def section_text(headings_in_file: List[Heading], heading: Heading): String = {
+  def section_text(headings_in_file: List[Heading], heading: Heading, progress: Progress = new Progress): String = {
+    progress.expose_interrupt()
     val content = split_lines(File.read(heading.file))
+    progress.expose_interrupt()
     val start = heading.line - 1
     val end =
       headings_in_file
@@ -197,8 +207,10 @@ object Doc_Catalog {
      rule (first window_lines + truncation note) applies, same as an
      unparameterized manual section read; an explicit `lines` request is
      never truncated further -- the caller asked for exactly that. */
-  def plain_read(path: Path, lines: String): Either[String, String] = {
+  def plain_read(path: Path, lines: String, progress: Progress = new Progress): Either[String, String] = {
+    progress.expose_interrupt()
     val content = split_lines(File.read(path))
+    progress.expose_interrupt()
     if (lines.isEmpty) Right(truncate(content, "use lines=\"" + (window_lines + 1) + "-...\""))
     else
       lines match {

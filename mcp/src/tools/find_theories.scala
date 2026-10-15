@@ -6,7 +6,7 @@
 package isabelle.mcp.tools
 
 import isabelle.JSON
-import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
+import isabelle.mcp.{MCP_Backend, MCP_Server, MCP_Session, Tool, Tool_Context}
 
 object FindTheories {
   val find_theories_tool: MCP_Server.Builtin_Tool =
@@ -23,6 +23,7 @@ object FindTheories {
           "properties" -> JSON.Object("pattern" -> JSON.Object("type" -> "string")),
           "required" -> List("pattern")),
       annotations = MCP_Server.read_only_annotations,
-      handler_fn = (backend, _, args) =>
-        backend.find_theories(MCP_Server.pass_arg(args, "pattern")))
+      handler_fn = (backend, args) => Tool.capture { ctx =>
+        backend.find_theories(MCP_Server.pass_arg(args, "pattern"), ctx.progress)
+      })
 }
