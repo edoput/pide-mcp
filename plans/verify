@@ -123,6 +123,7 @@ claims:
     inheriting Isabelle's unlimited default, and stays inside that deadline.
   layers:
   - scala-unit
+  - bridge
 - id: T13
   kind: test
   state: active

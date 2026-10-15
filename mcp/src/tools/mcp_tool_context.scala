@@ -57,6 +57,10 @@ final class Tool_Context(
   /** Lazy so that a tool which never touches PIDE registers no callback. */
   lazy val progress: Progress = new Bridge_Progress(cancellation)
 
+  def wait_budget: Option[Time] =
+    if (deadline <= Time.zero) None
+    else Some(Time.seconds(remaining.seconds * Tool_Context.deadline_margin))
+
   def stopped: Boolean = progress.stopped
 
   /** Bound a prover wait by this request's deadline.
@@ -91,8 +95,12 @@ object Tool {
     * propagates cancellation.  A tool must instead answer its caller, so an
     * interrupt becomes a value here and is rendered as "Cancelled" by `result`. */
   private def capture_all[A](body: => A): Exn.Result[A] =
-    try Exn.capture(body)
-    catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[A](exn) }
+    (try Exn.capture(body)
+     catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[A](exn) }) match {
+      case Exn.Exn(_: java.nio.channels.ClosedByInterruptException) =>
+        Exn.Exn[A](Exn.Interrupt())
+      case result => result
+    }
 
   def apply[A](body: Tool_Context => Exn.Result[A]): Tool[A] = body
 

@@ -112,7 +112,9 @@ One cancellable tool encoding
 -----------------------------
 id: D-2026-09-12-tool-context-encoding
 Every operation that can block takes the request's Tool_Context, which carries
-the connection cancellation signal and the remaining time budget. Paired
+the connection cancellation signal and the remaining time budget. An absolute
+remaining-budget timer bounds prover waits independently of poll-count rounding,
+including budgets shorter than one poll. Paired
 "_cancellable" operations are not permitted: each plain twin supplied a never-
 cancelled signal, letting a caller opt out silently. Progress is derived from
 the cancellation signal so that PIDE entry points, which already accept a

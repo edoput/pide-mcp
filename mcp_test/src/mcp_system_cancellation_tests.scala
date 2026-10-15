@@ -146,6 +146,48 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
     }
   }
 
+  test("production new-file cancellation after PIDE submission preserves recoverable text") {
+    Isabelle_System.with_tmp_dir("system-create-cancel") { dir =>
+      val file = dir + Path.basic("SystemCreateCancel.thy")
+      val text = "theory SystemCreateCancel imports \"MCP-Tools.MCP_Tools\" begin end\n"
+      val args = List("file_path" -> file.implode)
+      val cancellation = new Test_Cancellation
+      session.set_theory_registration_probe(() => {
+        cancellation.cancel()
+        throw Exn.Interrupt()
+      })
+      try assert(!call("write_theory", args ::: List("content" -> text), cancellation).ok)
+      finally session.set_theory_registration_probe(() => ())
+      assertEquals(File.read(file), text)
+      assert(expect_ok(call("read_theory", args)).contains("SystemCreateCancel"))
+      assert(call("verify", args).ok)
+    }
+  }
+
+  spec_test("production verify uses an absolute deadline shorter than the PIDE poll",
+      covers = List("verify#T12")) {
+    val backend = MCP_Session.start(MCP_Test_Config.options + "mcp_output_delay=0.5",
+      "MCP-Tools", MCP_Test_Config.session_dirs, "MCP_Tools", McpBridgeProfile.base)
+    try {
+      Isabelle_System.with_tmp_dir("system-short-budget") { dir =>
+        val file = dir + Path.basic("SystemShortBudget.thy")
+        File.write(file, "theory SystemShortBudget imports \"MCP-Tools.MCP_Tools\" begin\n" +
+          "ML \\<open>OS.Process.sleep (Time.fromSeconds 2)\\<close>\nend\n")
+        val args = List("file_path" -> file.implode)
+        expect_ok(backend.read_theory(Tool_Context.detached, file.implode, "", ""))
+        val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.15))
+        val started = Time.now()
+        val result = MCP_Server.builtins.find(_.name == "verify").get.handler(backend, ctx, args)
+        val elapsed = Time.now() - started
+        assert(!result.ok, result.toString)
+        assert(elapsed < Time.seconds(0.4),
+          "sub-poll deadline waited for the 0.5s polling interval: " + elapsed.message)
+        assert(backend.verify(Tool_Context.detached, file.implode, "").ok)
+      }
+    }
+    finally backend.stop()
+  }
+
   spec_test("production verify interrupts native evaluation and recreates unchanged dependencies",
       covers = List("verify#T11")) {
     Isabelle_System.with_tmp_dir("system-native-cancel") { dir =>

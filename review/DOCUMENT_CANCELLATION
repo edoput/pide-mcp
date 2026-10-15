@@ -36,3 +36,14 @@ changes. The harness owns ordering against external file writers; the final
 compare/write race remains best effort. There is no new wire format, rollback
 protocol, task queue or second effect language. The earlier ignored audit is
 historical evidence against checkpoint 6c5a073; these changes repair that baseline.
+
+Review of ae19189 accepted three findings: new-file rollback after submitted
+registration, documentation IO interrupt classification, and sub-poll wait-budget
+overshoot. Repairs preserve committed new files on interruption (and adopted text
+on registration failure), normalize ClosedByInterruptException at the Reader
+capture boundary, and add a separate remaining-budget timer to document waits.
+Regressions inject an interrupt after real new-file registration, interrupt both
+documentation read paths and retry, and run production verify with a 150ms budget
+against a 500ms PIDE poll, followed by unchanged recovery. The first review could
+run only read checks/version because its detached checkout lacked usable base
+heaps; execution evidence is from the owning checkout's private state.

@@ -101,9 +101,11 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 0)
   }
 
-  test("a deadline shorter than one poll still allows one poll") {
+  test("a sub-poll deadline retains an independent absolute wait budget") {
     val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.1))
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 1)
+    assert(ctx.wait_budget.get <= Time.seconds(0.08))
+    assert(ctx.wait_budget.get > Time.zero)
   }
 
   test("a later prover wait uses the remaining request budget") {

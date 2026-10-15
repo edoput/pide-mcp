@@ -380,7 +380,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   def await(
     name: Document.Node.Name,
     check_limit: Time => Int,
-    progress: Progress
+    progress: Progress,
+    wait_budget: Option[Time] = None
   ): MCP_Document_Models.Await_Result = {
     val delay = check_delay
     val limit = check_limit(delay)
@@ -426,7 +427,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
           }
         }
       }
-      try await_state.guarded_access(_.join)
+      try {
+        // A separate absolute timer also bounds waits shorter than one poll.
+        // Poll-count rounding must never extend the request's remaining budget.
+        val budget_timer = wait_budget.map(budget =>
+          Event_Timer.request(Time.now() + budget) { check_state(beyond_limit = true) })
+        try await_state.guarded_access(_.join)
+        finally budget_timer.foreach(_.cancel())
+      }
       finally check_progress.cancel()
     }
     finally { pide_session.commands_changed -= consumer }

@@ -186,9 +186,10 @@ object Doc_Catalog {
      same file, or the end of the file if none -- a nested subsection
      stays inside its parent's slice. Every bundled manual chapter is one
      file (D1's assumption), so cross-file spans are not needed. */
-  def section_text(headings_in_file: List[Heading], heading: Heading, progress: Progress = new Progress): String = {
+  def section_text(headings_in_file: List[Heading], heading: Heading, progress: Progress = new Progress,
+      read: Path => String = File.read): String = {
     progress.expose_interrupt()
-    val content = split_lines(File.read(heading.file))
+    val content = split_lines(read(heading.file))
     progress.expose_interrupt()
     val start = heading.line - 1
     val end =
@@ -207,9 +208,10 @@ object Doc_Catalog {
      rule (first window_lines + truncation note) applies, same as an
      unparameterized manual section read; an explicit `lines` request is
      never truncated further -- the caller asked for exactly that. */
-  def plain_read(path: Path, lines: String, progress: Progress = new Progress): Either[String, String] = {
+  def plain_read(path: Path, lines: String, progress: Progress = new Progress,
+      read: Path => String = File.read): Either[String, String] = {
     progress.expose_interrupt()
-    val content = split_lines(File.read(path))
+    val content = split_lines(read(path))
     progress.expose_interrupt()
     if (lines.isEmpty) Right(truncate(content, "use lines=\"" + (window_lines + 1) + "-...\""))
     else

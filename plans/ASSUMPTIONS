@@ -243,7 +243,7 @@ verify#T8               bridge                    A session-qualified name resol
 verify#T9               e2e                       Check a filesystem fixture, edit it, and check the edited file through the retained public tools.
 verify#T10              bridge                    A theory whose checking stops before consolidating reports incomplete and is NOT reported as verified.
 verify#T11              bridge                    Cancelling an in-flight check stops the prover work instead of running it to completion.
-verify#T12              scala-unit                The prover wait bound is derived from the request deadline rather than inheriting Isabelle's unlimited default, and stays inside that deadline.
+verify#T12              bridge,scala-unit         The prover wait bound is derived from the request deadline rather than inheriting Isabelle's unlimited default, and stays inside that deadline.
 verify#T13              scala-unit                load_theory is absent from the builtin catalogue and is not served under any alias.
 verify#T14              bridge                    A theory with no final end reports incomplete without consuming the whole request deadline.
 verify#T15              scala-unit                check_theory is absent from the builtin catalogue and is not served under any alias.

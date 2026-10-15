@@ -1339,6 +1339,21 @@ class MCP_Doc_Read_Performance_Tests extends MCP_Suite {
 class MCP_Doc_Read_Tests extends MCP_Suite {
   override def munitTimeout = 10.minutes
 
+  test("documentation IO interruption is cancellation and a fresh read succeeds") {
+    val heading = Doc_Catalog.Heading(0, "fixture", Path.basic("fixture"), 1)
+    val interrupted: Path => String = _ => throw new java.nio.channels.ClosedByInterruptException
+    val readers = List[Tool[String]](
+      Tool.capture(ctx => Doc_Catalog.section_text(List(heading), heading, ctx.progress, interrupted)),
+      Tool.capture(ctx => Doc_Catalog.plain_read(heading.file, "", ctx.progress, interrupted).toString))
+    for (reader <- readers) {
+      assert(Exn.is_interrupt_exn(reader.run(Tool_Context.detached)))
+      assertEquals(reader.result(Tool_Context.detached)(MCP_Session.Ok(_)),
+        MCP_Session.Error("Cancelled"))
+    }
+    assertEquals(Doc_Catalog.plain_read(heading.file, "", read = _ => "retry"), Right("retry"))
+    assertEquals(Doc_Catalog.section_text(List(heading), heading, read = _ => "retry"), "retry")
+  }
+
   private def isar_ref_files: List[Path] = MCP_Doc_Read_Fixture.loaded.isar_ref_files
   private def isar_ref_toc: List[Doc_Catalog.Heading] = MCP_Doc_Read_Fixture.loaded.isar_ref_toc
   private def news_path: Path = MCP_Doc_Read_Fixture.loaded.news_path

@@ -516,8 +516,8 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("a check that stops before consolidating reports incomplete, not ok",
       covers = List("verify#T10")) {
     with_fixture_dir("SlowIncomplete" -> slow_theory("SlowIncomplete", 20)) { dir =>
-      /* A tiny deadline yields check_limit = 1 poll, so the wait gives up long
-         before the theory consolidates. */
+      /* The absolute remaining budget expires before a full polling interval,
+         long before the theory consolidates. */
       val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.001))
       val result = session.verify(ctx, thy_path(dir, "SlowIncomplete"))
       assert(!result.ok,

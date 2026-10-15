@@ -625,6 +625,11 @@ class MCP_Session private(
       finally { if (progress.stopped) models.cancel_evaluation(node) }
     }
 
+  private val theory_registration_probe = Synchronized[() => Unit](() => ())
+
+  private[mcp] def set_theory_registration_probe(probe: () => Unit): Unit =
+    theory_registration_probe.change(_ => probe)
+
   private val verification_session = java.util.UUID.randomUUID().toString
 
   private def revision_line(text: String): String =
@@ -748,7 +753,7 @@ class MCP_Session private(
           txn.register(node, ctx.progress)
           txn.flush()
         }
-        val result = models.await(node, ctx.check_limit, ctx.progress)
+        val result = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
         if (!result.nodes.forall(_._2.consolidated)) error("MCP root recovery is incomplete")
       }
     }
@@ -900,7 +905,7 @@ class MCP_Session private(
             if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
           }
           // The enclosing document transaction remains held during the wait.
-          models.await(node, ctx.check_limit, ctx.progress)
+          models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
         }
       }
       catch {
@@ -1114,17 +1119,20 @@ class MCP_Session private(
                   java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
                 try {
                   txn.register(node, ctx.progress)
+                  theory_registration_probe.value()
                   MCP_Session.Ok(revision_line(txn.get(node).get.text) + "Created " + quote(node.theory) + ".")
                 }
                 catch {
+                  // File creation is already committed. An interrupt may arrive
+                  // after PIDE accepted the update, so it must not delete text
+                  // that the document owns or needs for unchanged recovery.
+                  case exn: java.nio.channels.ClosedByInterruptException =>
+                    throw Exn.Interrupt()
+                  case exn: Throwable if Exn.is_interrupt(exn) => throw exn
                   case exn: Throwable =>
-                    /* The header is only read when the node is registered, which
-                       is after the write -- so a text whose header names another
-                       theory is refused only at this point. A tool that answers
-                       "cannot write" must not have written, so the file goes away
-                       with the refusal. */
-                    // Best-effort rollback must not knowingly delete an external edit.
-                    if (node.path.is_file &&
+                    // Reject invalid new theories before adoption, preserving
+                    // an external edit and any already-adopted document text.
+                    if (!txn.is_modelled(node) && node.path.is_file &&
                         MCP_Document_Model.normalize(File.read(node.path)) ==
                           MCP_Document_Model.normalize(content)) node.path.file.delete()
                     throw exn
