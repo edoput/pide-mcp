@@ -107,28 +107,85 @@ The selected session's own build checks and PIDE preparation still run at startu
 
 Tools
 -----
-- check_theory loads and checks a disk theory with its dependencies and reports
-  positioned errors and warnings through headless session.use_theories. It is
-  the only such tool: load_theory was a second public name for the same body and
-  is removed, not aliased.
+- verify checks a theory with its dependencies and reports positioned errors
+  and warnings. It is the only such tool: load_theory and check_theory were
+  earlier names for the same body and are removed, not aliased.
+- read_theory, edit_theory and write_theory are the editing loop. They address
+  the theory as the prover holds it, not the file.
 - unload_theory removes a loaded theory; image theories cannot be unloaded.
+
+verify, read_theory, edit_theory, write_theory and unload_theory take the
+arguments of the agent's own Read, Edit and Write -- file_path, old_string,
+new_string, content, replace_all, offset and limit -- so the contract is one an
+agent already knows. file_path is an absolute path to a theory file, or a
+session-qualified theory name ("HOL-Library.Multiset") for a theory the session
+structure knows. A relative path is refused rather than resolved against a
+directory the caller cannot see.
 - list_sessions and list_theories discover the session library.
 - search_sources matches theory source text, like grep; find_theories matches
   theory names, like find.
 - doc_list and doc_read discover and read documentation.
 
-check_theory reports one verdict per theory: ok, error, or incomplete. A theory
-counts as verified only when nothing failed AND it consolidated -- Isabelle's
-Use_Theories_Result.ok means only that nothing failed, and Headless returns every
-node when it stops waiting, so that value alone would report an unchecked theory
-as verified. "incomplete" means checking stopped before finishing; it is not a
-weaker form of "ok".
+verify reports one verdict per theory: ok, error, or incomplete. A theory counts
+as verified only when nothing failed AND it consolidated -- "nothing failed" is
+also true of a theory that never ran, so that half alone would report an
+unchecked theory as verified. "incomplete" means checking stopped before
+finishing; it is not a weaker form of "ok".
+
+The editing loop
+----------------
+
+The server keeps each theory it touches in memory and hands the prover only the
+part that changed, so a one-line edit re-checks the commands that edit affected
+rather than the theory from the top.
+
+read_theory returns the text the prover holds, in cat -n format, and edit_theory
+matches old_string against exactly that. The file need not agree with it on line
+endings or on how a symbol is spelled, so reading the file with another tool and
+pasting from it may fail to match. Strip the line-number prefix before matching.
+old_string must occur exactly once unless replace_all is given; otherwise nothing
+is applied and the number of matches is reported. Edits are written through to
+the file, and a file changed by something else is picked up again.
+
+Each read, edit and write reports `revision: sha256:...`, identifying the full
+normalized theory text. Pass it as `expected_revision` to edit_theory or when
+overwriting with write_theory. Creation omits the expectation. A stale or missing
+expectation refuses the mutation. A partial read still reports the full revision.
+
+verify optionally accepts expected_revision and reports both `revision` and
+`verification_revision` (prover session plus PIDE document version). The latter
+also distinguishes changed imports. It identifies captured input, not the contents
+of disk at response time; old revisions are not retained for historical requests.
+
+External edits are reconciled at request boundaries, without a watcher. Before a
+write, the server compares disk against the adopted text again. This detects
+conflicts but cannot exclude a write after the comparison. The agent harness must
+restrict general Read/Write/Edit and other theory-file writers when ordering is
+required. There are no filesystem locks or automatic merges.
+
+A theory that is part of a heap image has no copy in the document -- the prover
+took it from the image. read_theory reports its source from disk, since the
+sources ship beside the heap; every way of changing it is refused.
+
+edit_theory returns as soon as the change is taken, without waiting for the
+prover. Pushing the change is itself what starts the checking, so a run of edits
+has the prover working while the agent is still editing, and the verify that
+follows often collects a result that is already finished.
+
+Which theories are editable follows from how the server was started. Whatever
+the deployment provides as a heap image -- HOL, the AFP, anything else -- is
+fixed, and editing it is refused; whatever is on disk under the server's own
+session can be edited. To work on the AFP, start the server in its directory.
 
 Prover waits are bounded from the request deadline, and
 headless_prover_watchdog_timeout (default 10 seconds) bounds a stall with no
 progress. Isabelle's own 600s default is sized for batch processing of broken
 theories, not for an interactive loop; raise it with
 -o headless_prover_watchdog_timeout=N if a legitimately slow step needs longer.
+
+A theory still being written has no final end, so it can never consolidate. The
+wait stops once every command has stopped running rather than waiting for a
+consolidation that cannot arrive, and reports incomplete straight away.
 
 The server also advertises active ML tools declared with mcp_tool in the root's
 import chain. Keep ordinary Isabelle mcp_tools activation and bundles in theory
@@ -168,7 +225,7 @@ Isabelle component. Register the standalone library with the chosen installation
     tools/isabelle --profile PROFILE -- build MCP-Tools MCP-HOL
 
 The launcher discovers ISABELLE_MCP_LIBRARY_HOME from that registration and
-includes only that dependency before the checkout's mcp and mcp_test components
+includes that dependency before the checkout's document, mcp and mcp_test components
 in its private state. An absent registration or a library inside the server
 checkout is an error; there is no bundled fallback. The manifests consume
 ISABELLE_MCP_LIBRARY_JAR; sessions and options come from component registration.
@@ -178,3 +235,8 @@ The server's MCP-Tools.MCP_Tools catalogue keeps its example tools and mirrors.
 preparing checkout state. Use it for component registration. Ordinary builds keep
 heaps in private checkout state. See the external component's README and PROVENANCE
 for library inclusion and source history. No submodule or vendored copy is used.
+
+The reusable PIDE document component lives in document/ and builds document.jar.
+It depends only on Isabelle/Scala; it imports neither the MCP server nor the
+tool library. The server adapts request deadlines and cancellation to the
+component through a polling-limit function and Isabelle Progress.

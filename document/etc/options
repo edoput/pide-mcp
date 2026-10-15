@@ -1,0 +1,13 @@
+section "PIDE document ownership"
+
+public option mcp_consolidate_delay : real = 1.0
+  -- "seconds before the server attempts to consolidate command evaluation"
+
+public option mcp_output_delay : real = 0.1
+  -- "seconds between prover output flushes the server observes"
+
+public option mcp_prune_delay : real = 30.0
+  -- "seconds before old document versions are pruned"
+
+public option mcp_prune_size : int = 0
+  -- "retained size of pruned document history"

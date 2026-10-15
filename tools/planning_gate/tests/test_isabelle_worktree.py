@@ -16,6 +16,7 @@ def environment(tmp_path):
     worktree = tmp_path / 'checkout with spaces'
     (worktree / 'mcp').mkdir(parents=True)
     (worktree / 'mcp_test').mkdir()
+    (worktree / 'document').mkdir()
     library = tmp_path / 'external library'
     library.mkdir()
     subprocess.run(['git', 'init', '-q', str(worktree)], check=True)
@@ -71,7 +72,8 @@ def test_setup_registers_external_library_and_checkout_components_without_copyin
     with state.locked():
         state.setup()
         assert (state.home / 'etc/components').read_text().removeprefix(GENERATED_HEADER).splitlines() == [
-            str(worktree.parent / 'external library'), str(worktree / 'mcp'), str(worktree / 'mcp_test')]
+            str(worktree.parent / 'external library'), str(worktree / 'document'),
+            str(worktree / 'mcp'), str(worktree / 'mcp_test')]
         assert list((state.home / 'heaps').iterdir()) == []
         assert (state.home / 'etc/preferences').read_text() == (
             '(* ' + GENERATED_NOTICE.rstrip() + ' *)\nsystem_heaps = false\n')

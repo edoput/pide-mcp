@@ -182,6 +182,7 @@ def test_inspect_reports_expected_and_actual_without_preparing_state(tmp_path: P
     checkout = tmp_path / "inspect-project"
     (checkout / "mcp").mkdir(parents=True)
     (checkout / "mcp_test").mkdir()
+    (checkout / "document").mkdir()
     library = tmp_path / "external library"
     library.mkdir()
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)

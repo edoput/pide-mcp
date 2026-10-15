@@ -100,7 +100,7 @@ class State:
         self.library = real_dir(Path(library), "registered tool library")
         if self.library.is_relative_to(worktree.resolve()):
             raise WorktreeError("registered tool library must be outside the server checkout")
-        self.components = [real_dir(p, "component") for p in (self.library, worktree / "mcp", worktree / "mcp_test", *components)]
+        self.components = [real_dir(p, "component") for p in (self.library, worktree / "document", worktree / "mcp", worktree / "mcp_test", *components)]
         self.roots = [real_dir(p, "session root") for p in roots]
         if len(set(self.components)) != len(self.components):
             raise WorktreeError("duplicate component path")

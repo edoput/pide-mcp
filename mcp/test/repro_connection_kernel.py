@@ -149,26 +149,36 @@ def run_lifecycle_readiness() -> int:
         shutil.rmtree(fixture, ignore_errors=True)
     assert returncode == 0, returncode
 
-    # A failed Isabelle startup is an application state, not a connection
-    # lifecycle failure: the Ready MCP connection still answers ping.
-    failed_session = f"MCP-No-Such-Session-E2E-{os.getpid()}"
-    failed_client = server("-s", failed_session, "-T", "No_Such_Theory")
-    try:
-        initialize(failed_client)
-        deadline = time.monotonic() + 30
-        failed: dict[str, Any] = {}
-        while time.monotonic() < deadline:
-            failed = failed_client.request(
-                "tools/call", {"name": "list_sessions", "arguments": {}}, timeout=10
-            )
-            if " failed to start:" in tool_text(failed):
-                break
-            time.sleep(0.05)
-        assert tool_error(failed) and " failed to start:" in tool_text(failed), failed
-        assert failed_client.request("ping", timeout=10).get("result") == {}
-    finally:
-        failed_returncode = failed_client.close(timeout=30)
-    assert failed_returncode == 0, failed_returncode
+    # Preflight rejects an undefined session before opening the MCP connection.
+    # A readable root with a failing command passes preflight, then exercises
+    # the background failure state while the connection keeps answering ping.
+    failed_root = "MCP_Late_Startup_Failure"
+    with tempfile.TemporaryDirectory(prefix="mcp_failed_startup_", dir=PROJECT_ROOT) as directory:
+        failed_path = Path(directory)
+        (failed_path / "ROOT").write_text(
+            f'session "MCP-Late-Startup-E2E-{token}" = "MCP-Tools" +\n'
+            f'  theories {failed_root}\n', encoding="utf-8")
+        (failed_path / f"{failed_root}.thy").write_text(
+            f'theory {failed_root} imports "MCP-Tools.MCP_Tools" begin\n'
+            'ML \\<open>error "late-startup-probe"\\<close>\nend\n', encoding="utf-8")
+        failed_client = server("-d", str(failed_path), "-s", "MCP-Tools", "-T", failed_root)
+        try:
+            initialize(failed_client)
+            deadline = time.monotonic() + 30
+            failed: dict[str, Any] = {}
+            while time.monotonic() < deadline:
+                failed = failed_client.request(
+                    "tools/call", {"name": "list_sessions", "arguments": {}}, timeout=10
+                )
+                if " failed to start:" in tool_text(failed):
+                    break
+                time.sleep(0.05)
+            assert tool_error(failed) and " failed to start:" in tool_text(failed), failed
+            assert "late-startup-probe" in tool_text(failed), failed
+            assert failed_client.request("ping", timeout=10).get("result") == {}
+        finally:
+            failed_returncode = failed_client.close(timeout=30)
+        assert failed_returncode == 0, failed_returncode
     return 0
 
 

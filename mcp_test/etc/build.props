@@ -8,6 +8,7 @@ module = lib/mcp_test.jar
 # and the vendored munit stack (see lib/ext, pinned by file name)
 requirements = \
   env:ISABELLE_SCALA_JAR \
+  env:ISABELLE_DOCUMENT_JAR \
   env:ISABELLE_MCP_JAR \
   env:ISABELLE_MCP_LIBRARY_JAR \
   lib/ext/munit_3-1.1.1.jar \
@@ -29,6 +30,8 @@ sources = \
   src/mcp_connection_kernel_tests.scala \
   src/mcp_connection_runtime_tests.scala \
   src/mcp_tool_context_tests.scala \
+  src/mcp_document_model_tests.scala \
+  src/mcp_edit_theory_tests.scala \
   src/mcp_source_search_tests.scala \
   src/mcp_handler_tests.scala \
   src/mcp_bridge_tests.scala \

@@ -79,7 +79,7 @@ object Doc_Catalog {
         (s.title + ":" :: rows).mkString("\n")
       }.mkString("\n\n")
     body + "\n\nUse doc_read to read a manual (by its source session, chapter-level plain " +
-      "text -- never the pdf) or a plain-text entry (release notes, examples) directly; " +
+      "text) or a plain-text entry (release notes, examples) directly; " +
       "search_sources over a manual's source session name greps its chapters."
   }
 

@@ -350,16 +350,25 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("builtin catalogue contains exactly the retained eight tools") {
+  test("builtin catalogue contains exactly the public tools") {
     assertEquals(MCP_Server.builtins.map(_.name).toSet,
-      Set("check_theory", "unload_theory", "list_sessions",
-        "list_theories", "search_sources", "find_theories", "doc_list", "doc_read"))
+      Set("verify", "read_theory", "edit_theory", "write_theory", "unload_theory",
+        "list_sessions", "list_theories", "search_sources", "find_theories",
+        "doc_list", "doc_read"))
   }
 
-  /* load_theory was a second public name for check_theory's body; the
+  /* check_theory was verify's name until the document model landed; the rename
+     removes it outright rather than aliasing it (plans/verify INV7). */
+  spec_test("check_theory is gone, not aliased",
+      covers = List("verify#T15")) {
+    assert(!MCP_Server.builtins.exists(_.name == "check_theory"))
+    assert_is_error(call_tool("check_theory", JSON.Object("name" -> "Draft.Foo")))
+  }
+
+  /* load_theory was a second public name for verify's body; the
      collapse removes it outright rather than aliasing it. */
   spec_test("load_theory is gone, not aliased",
-      covers = List("check_theory#T13")) {
+      covers = List("verify#T13")) {
     assert(!MCP_Server.builtins.exists(_.name == "load_theory"))
     assert_is_error(call_tool("load_theory", JSON.Object("name" -> "Draft.Foo")))
   }
@@ -401,25 +410,67 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("tools/list includes unload_theory/check_theory") {
+  test("tools/list includes unload_theory/verify") {
     val tools = get_list(rpc("tools/list"), "result", "tools")
     val names = tools.map(t => get_string(t, "name")).toSet
     assert(names.contains("unload_theory"), "missing unload_theory")
-    assert(names.contains("check_theory"), "missing check_theory")
-    assertEquals(required_args(tool_row("check_theory")), List("name"))
+    assert(names.contains("verify"), "missing verify")
+    assertEquals(required_args(tool_row("verify")), List("file_path"))
   }
 
-  test("tools/call check_theory reaches backend.check_theory") {
+  /* The theory tools take the arguments of the agent's own Read/Edit/Write. */
+  test("the theory tools declare the harness argument names") {
+    assertEquals(required_args(tool_row("read_theory")), List("file_path"))
+    assertEquals(required_args(tool_row("write_theory")), List("file_path", "content"))
+    assertEquals(required_args(tool_row("edit_theory")),
+      List("file_path", "old_string", "new_string", "expected_revision"))
+    assertEquals(required_args(tool_row("unload_theory")), List("file_path"))
+    for (name <- List("read_theory", "write_theory", "edit_theory", "verify", "unload_theory")) {
+      assert(!required_args(tool_row(name)).contains("name"),
+        name + " still declares a `name` argument")
+    }
+  }
+
+  spec_test("theory handlers forward expected_revision unchanged",
+      covers = List("edit_theory#T14")) {
+    val backend = new Fake_Backend {
+      override def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
+          new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
+        MCP_Session.Ok(expected_revision)
+      override def write_theory(ctx: Tool_Context, file_path: String,
+          content: String, expected_revision: String): MCP_Session.Result =
+        MCP_Session.Ok(expected_revision)
+      override def verify(ctx: Tool_Context, file_path: String,
+          expected_revision: String): MCP_Session.Result = MCP_Session.Ok(expected_revision)
+    }
+    for (tool <- List("edit_theory", "write_theory", "verify")) {
+      val reply = call_tool(tool, JSON.Object("file_path" -> "/tmp/T.thy",
+        "old_string" -> "a", "new_string" -> "b", "content" -> "b",
+        "expected_revision" -> "sha256:unchanged"), backend)
+      assertEquals(result_text(reply), "sha256:unchanged")
+    }
+  }
+
+  test("tools/call verify reaches backend.verify") {
     val backend = new Fake_Backend
-    val reply = call_tool("check_theory",
-      JSON.Object("name" -> "Draft.Foo", "master_dir" -> "/tmp"), backend)
-    assert(backend.loaded_theories.contains("Draft.Foo"),
-      "backend.check_theory was not called with the right name")
+    val reply = call_tool("verify", JSON.Object("file_path" -> "/tmp/Foo.thy"), backend)
+    assert(backend.loaded_theories.contains("/tmp/Foo.thy"),
+      "backend.verify was not called with the address it was given")
     assert_no_error(reply)
   }
 
-  test("tools/call check_theory without master_dir reaches backend with an empty master_dir, not a missing-argument error") {
-    assert_no_error(call_tool("check_theory", JSON.Object("name" -> "Bare")))
+  /* pass_arg turns a missing key into "", so an omitted address reaches the
+     backend as the empty string rather than as a protocol error.  The backend
+     has to be the one to refuse it -- silently resolving "" is how a caller
+     still passing the old argument name would get a successful-looking answer
+     about nothing. */
+  test("tools/call verify without file_path is refused, not resolved") {
+    assert_is_error(call_tool("verify", JSON.Object("old_argument" -> "Bare"),
+      new Fake_Backend {
+        override def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
+          if (file_path.isEmpty) MCP_Session.Error("No theory given")
+          else MCP_Session.Ok(file_path + ": ok")
+      }))
   }
 
   /* The split: one matches source TEXT, the other matches NAMES. */
@@ -433,16 +484,16 @@ class MCP_Tools_Tests extends MCP_Suite {
   /* T2 (plans/unload_theory): both error paths -- never loaded, and
      baked into the base image -- are clean isError, not a crash. */
   test("tools/call unload_theory on a never-loaded theory is a clean isError") {
-    assert_is_error(call_tool("unload_theory", JSON.Object("name" -> "NeverLoaded")))
+    assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "NeverLoaded")))
   }
 
   test("tools/call unload_theory on an image theory is a clean isError naming the image tier") {
-    val text = assert_is_error(call_tool("unload_theory", JSON.Object("name" -> "Image")))
-    assert(text.contains("image"), "error should name the image tier: " + text)
+    val text = assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "Image")))
+    assert(text.contains("heap image"), "error should name the heap image: " + text)
   }
 
   test("tools/call unload_theory on a loaded theory succeeds") {
-    assert_no_error(call_tool("unload_theory", JSON.Object("name" -> "Loaded")))
+    assert_no_error(call_tool("unload_theory", JSON.Object("file_path" -> "Loaded")))
   }
 
   test("tools/list includes list_sessions with readOnlyHint and idempotentHint") {

@@ -9,6 +9,7 @@ through the given progress (Console_Progress(stderr = true) in the tool).
 package isabelle.mcp
 
 import isabelle._
+import isabelle.document._
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.protocol.JsonRpc
@@ -121,9 +122,16 @@ object MCP_Server {
   def pass_arg(args: List[(String, String)], key: String): String =
     args.collectFirst({ case (`key`, v) => v }).getOrElse("")
 
+  /* json_args stringifies every non-string value through JSON.Format, so a JSON
+     boolean arrives as "true"/"false" and an absent one as "". */
+  def pass_flag(args: List[(String, String)], key: String): Boolean =
+    pass_arg(args, key) == "true"
+
   val builtins: List[Builtin_Tool] =
     List(tools.UnloadTheory.unload_theory_tool,
-      tools.CheckTheory.check_theory_tool, tools.ListSessions.list_sessions_tool,
+      tools.Verify.verify_tool,
+      tools.ReadTheory.read_theory_tool, tools.EditTheory.edit_theory_tool,
+      tools.WriteTheory.write_theory_tool, tools.ListSessions.list_sessions_tool,
       tools.ListTheories.list_theories_tool, tools.SearchSources.search_sources_tool,
       tools.FindTheories.find_theories_tool,
       tools.DocList.doc_list_tool, tools.DocRead.doc_read_tool)
@@ -455,7 +463,7 @@ object MCP_Server {
     }
     val resources = startup.step("session source dependencies") {
       startup_step("session source dependencies", "Cannot prepare source dependencies. " + target) {
-        Headless.Resources.make(options, session_name, session_dirs = session_dirs, progress = progress)
+        MCP_Pide_Resources.make(options, session_name, session_dirs = session_dirs, progress = progress)
       }
     }
     startup.step("root resolution") {

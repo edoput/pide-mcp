@@ -14,7 +14,7 @@ A2 [scala-unit] Session discovery uses the existing startup catalogue and does n
 
 A3 [bridge] [scala-unit] Theory resolution preserves image, loaded and filesystem precedence for retained callers.
 
-A6 [bridge] check_theory resolves session-qualified theory names without master_dir.
+A6 [bridge] verify resolves session-qualified theory names through the session structure, with no directory supplied.
 
 A7 [bridge] [scala-unit] Image-name lookup and image-unload rejection remain correct.
 

@@ -14,15 +14,28 @@ tools/call and the existing lifecycle/cancellation notifications. Resources,
 templates, resource notifications, mutable scopes, REPL implementations, the IR
 engine and the old proof-search/navigation tools are retired without shims.
 
-The Scala tools are check_theory, unload_theory, list_sessions, list_theories,
-search_sources, find_theories, doc_list and doc_read. check_theory uses headless
-session.use_theories and reports per-theory verdicts and messages; it is the only
-such tool, since load_theory was a second public name for the same body. Unload
-preserves the image guard. Discovery uses the existing session catalogue;
-search_sources matches theory source text and find_theories matches theory names.
-Documentation uses the existing Scala catalogue.
-Keep existing public readiness responses and parameter contracts; the live-root
-readiness proof below is required before entering Ready.
+The Scala tools are verify, read_theory, edit_theory, write_theory, unload_theory,
+list_sessions, list_theories, search_sources, find_theories, doc_list and doc_read.
+verify reports per-theory verdicts and messages; it is the only such tool, and it
+carries the obligations of the former check_theory, renamed because the old names
+came from implementation verbs rather than from the agent's question. read_theory,
+edit_theory and write_theory serve the document model below, not the file alone:
+they read the text the prover is checking and push edits to it. Unload preserves
+the image guard. Discovery uses the existing session catalogue; search_sources
+matches theory source text and find_theories matches theory names. Documentation
+uses the existing Scala catalogue.
+
+verify, read_theory, edit_theory, write_theory and unload_theory take the
+arguments of the agent's own Read, Edit and Write, so the contract an agent
+already knows carries over: file_path, old_string, new_string, content,
+replace_all, offset and limit. file_path is an absolute path to a theory file or
+a session-qualified theory name, and nothing about an address is remembered
+between calls -- a tool that had to recall where a theory was found could recall
+it wrongly, and did. read_theory reports an image theory's source from disk;
+changing one stays refused.
+
+Keep existing public readiness responses; the live-root readiness proof below is
+required before entering Ready.
 
 Verification verdict and prover bounds
 --------------------------------------
@@ -33,11 +46,67 @@ returns normally with every node included when it stops early, so an unchecked
 theory would report as verified. The server computes the verdict itself, per
 node, and reports an unfinished node as incomplete, distinct from error.
 Prover waits are bounded explicitly and never inherit Isabelle's defaults:
-check_limit is derived from the request's remaining deadline so Headless stops
+check_limit is derived from the request's remaining deadline so the wait stops
 before the control plane cancels, and headless_prover_watchdog_timeout is a
 server option defaulting to ten seconds for an interactive loop. Longer work is
 mapped to other primitives, not to a wider bound. Control-plane cancellation
 ownership is unchanged.
+
+The wait also stops as soon as a node has terminated without being able to
+consolidate. A theory that is still being written has no final end and therefore
+never consolidates, so waiting for consolidation alone would spend the whole
+deadline on every intermediate edit, which is the ordinary case in an editing
+loop. This bounds the wait, not the verdict: such a node remains incomplete and
+is not verified.
+
+MCP document model
+------------------
+id: D-2026-09-14-mcp-document-model
+The server owns its own PIDE Resources and Session, starts the prover itself, and
+implements Document.Model. Headless is not the document driver: use_theories,
+load_theories, clean_theories and purge_theories are never called. Headless keeps a
+private copy of each theory text and diffs the file against that copy, so a second
+writer makes the next edit apply to text the document no longer holds; a single
+owner removes that failure instead of guarding against it. Headless.Session also
+cannot be subclassed, so its PIDE delays cannot be retuned for an editing loop.
+
+The document model holds theory text in memory for a theory and ancestors, and
+pushes changes as text edits so PIDE can reuse unaffected evaluations.
+Writes sync to the file. The document perspective is constant, required and full
+range, because the server has no viewport and a perspective change is itself an
+edit that causes prover work.
+
+Files are reconciled at document request boundaries; there is no file watcher.
+One document lock is held through reconciliation, edits and bounded verification.
+PIDE processing and cancellation do not take that lock. Physical-file writers
+remain outside it: the server detects conflicts, while ordering belongs to the
+agent harness, which may disallow general Read/Write/Edit and other file writers
+on theory files.
+
+read_theory, edit_theory and write_theory return a revision identifying the full
+normalized text (SHA-256). edit_theory requires expected_revision; write_theory
+requires it for existing models and omits it for new files. Reconcile before
+checking the expectation, then compare the file again immediately before writing.
+Detected conflicts refuse without overwriting external content. The remaining
+compare/write race is explicitly accepted; this is not filesystem exclusion.
+
+verify optionally accepts expected_revision and refuses a mismatch. Results name
+the captured text revision and a verification_revision composed of a prover-session
+identifier and PIDE version id. Imports and diagnostics come from that version.
+An unchanged text revision does not imply unchanged dependencies or verification.
+The configured root is reconciled before capture; there is no postflight root
+reload or detached wait that could replace the captured verdict. PIDE evaluates
+an unrelated required root asynchronously.
+Heap-image verification does not verify source revisions and rejects an expectation.
+Identifiers do not provide historical checkout or a guarantee about disk at return.
+
+The private root wrapper is an ordinary model. Its lifetime requirement and selector
+contract are unchanged.
+
+Separation is enforced at the tool boundary: a theory belonging to a heap image
+cannot be edited, using PIDE's own predicate, and the refusal is explicit rather
+than an edit that is silently discarded. Theories on disk under the server's own
+session are editable. Editability is positional and has no configuration surface.
 
 One cancellable tool encoding
 -----------------------------

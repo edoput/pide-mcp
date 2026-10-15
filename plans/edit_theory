@@ -1,0 +1,221 @@
+---
+schema: isabelle-mcp.plan/v1
+id: edit_theory
+title: Edit and read the theory the prover is checking
+status: in_progress
+depends_on:
+- verify
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- document
+- tools
+- mcp/etc
+- mcp/src
+- mcp_test/src
+- mcp/test
+invariants:
+- id: INV1
+  statement: A theory's text has exactly one owner. The document model holds it and
+    Headless's loaders are never called. Headless keeps a private copy and diffs the
+    file against that copy rather than against the document, so a second writer makes
+    the next edit apply to text the document no longer holds.
+- id: INV2
+  statement: A change reaches the prover as a text edit against the current document,
+    never as a whole-file replace. A whole-file replace destroys the command identities
+    that both PIDE and the prover key reuse on, so nothing is reused.
+- id: INV3
+  statement: The document perspective is constant, required and full range. A perspective
+    change is itself an edit and causes prover work, and the server has no viewport
+    to justify one.
+- id: INV4
+  statement: Files are reconciled at request boundaries by normalized content.
+    Server document operations are serialized through the prover wait. External
+    filesystem writes are not excluded; revision checks detect conflicts best effort.
+- id: INV5
+  statement: A theory belonging to a heap image is refused before any edit is pushed.
+    PIDE discards such an edit and attaches a diagnostic, which reads to an agent as
+    a successful edit.
+- id: INV6
+  statement: edit_theory applies only when old_string matches exactly once. Absent
+    or repeated matches refuse and report the count rather than applying.
+- id: INV7
+  statement: read_theory returns adopted normalized text and its full-text revision.
+    Edits and overwrites require the expected revision. The file is compared again
+    immediately before writing; a detected mismatch refuses without overwriting it.
+claims:
+- id: D1
+  kind: design
+  category: design
+  statement: The server owns its own PIDE Resources and Session and starts the prover
+    itself. Headless.Session cannot be subclassed, so its PIDE delays cannot be retuned,
+    and keeping it would retain the loaders that INV1 forbids.
+- id: D2
+  kind: design
+  category: design
+  statement: edit_theory returns once the edit is taken, not once checking finishes.
+    Pushing the edit is what starts the checking, so a run of edits has the prover
+    working while the agent is still editing.
+- id: D3
+  kind: design
+  category: design
+  statement: Missing files cause explicit operations to fail; there is no background
+    watcher or background removal. The harness owns ordering of physical-file writes.
+- id: D4
+  kind: design
+  category: design
+  statement: A model starts empty and takes its theory's text as its first edit, rather
+    than being constructed with the text in place. The document's node starts empty,
+    and a text edit is applied against what the node holds, so an edit that is not an
+    insert at offset 0 has nothing to apply to and PIDE rejects it.
+- id: D5
+  kind: design
+  category: design
+  statement: verify reconciles its closure at request entry, then holds the document
+    fixed until it answers. Its text revision and session-scoped PIDE version name
+    captured input, not a promise about disk at response time.
+- id: T1
+  kind: test
+  state: active
+  statement: An edit offset computed against symbol-form text lands at the intended
+    position.
+  layers:
+  - scala-unit
+- id: T2
+  kind: test
+  state: active
+  statement: An old_string that matches no text refuses without applying anything.
+  layers:
+  - scala-unit
+  - bridge
+- id: T3
+  kind: test
+  state: active
+  statement: An old_string matching more than once refuses and reports how many matches
+    were found.
+  layers:
+  - scala-unit
+  - bridge
+- id: T4
+  kind: test
+  state: active
+  statement: A theory belonging to a heap image is refused before any edit is pushed,
+    asserted on a document version that does not move.
+  layers:
+  - bridge
+- id: T5
+  kind: test
+  state: active
+  statement: read_theory returns the document's text after an edit, not the file's,
+    in the symbol form edit_theory matches against.
+  layers:
+  - bridge
+- id: T6
+  kind: test
+  state: active
+  statement: An edit lands and the theory re-checks clean.
+  layers:
+  - bridge
+- id: T7
+  kind: test
+  state: active
+  statement: An edit that introduces an error reports it with a position.
+  layers:
+  - bridge
+- id: T8
+  kind: test
+  state: active
+  statement: Editing late in a theory does not re-execute the commands before it,
+    evidenced by the evaluation identities the prover works under rather than by
+    wall clock. A command whose evaluation was reused keeps its exec id; one that
+    ran again does not.
+  layers:
+  - bridge
+- id: T9
+  kind: test
+  state: active
+  statement: An external write to a modelled theory is picked up and re-checked.
+  layers:
+  - bridge
+- id: T10
+  kind: test
+  state: active
+  statement: The server's own write produces no document edit, asserted on the absence
+    of a new document version rather than on the text alone.
+  layers:
+  - scala-unit
+  - bridge
+- id: T11
+  kind: test
+  state: active
+  statement: write_theory creates a new theory and that theory checks.
+  layers:
+  - bridge
+- id: T12
+  kind: test
+  state: active
+  statement: The root wrapper yields a valid bridge selector when registered through
+    the document model.
+  layers:
+  - bridge
+- id: T13
+  kind: test
+  state: active
+  statement: The public tools read, edit and re-check a filesystem fixture.
+  layers:
+  - e2e
+- id: T14
+  kind: test
+  state: active
+  statement: Text revisions normalize spelling, reject stale and missing write
+    expectations, preserve external edits, and serialize conflicting server writes.
+  layers:
+  - scala-unit
+  - bridge
+- id: T15
+  kind: test
+  state: active
+  statement: Verification reports the requested text revision and a document identity
+    that changes when an import changes despite unchanged target text.
+  layers:
+  - bridge
+spec_refinements:
+- id: R1
+  state: folded
+  folded_on: '2026-09-14'
+  statement: Own the PIDE document model instead of driving Headless, and add read_theory,
+    edit_theory and write_theory to the public surface.
+  spec_ids:
+  - D-2026-09-14-mcp-document-model
+  - D-2026-09-10-server-public-surface
+done_command: [tools/isabelle, --, planning-gate, done]
+---
+
+edit_theory — an incremental prover-side edit loop
+==================================================
+
+goal
+----
+
+One owner computes ordered text edits for PIDE. The server keeps the normalized
+text and pending edits; PIDE owns command identities and dependency-sensitive
+reuse. A small text edit need not mean a small recheck if its dependants change.
+
+Each document operation holds one lock through reconciliation and any bounded
+prover wait. PIDE callbacks remain independent of that lock. No watcher changes
+the document between submission and result collection.
+
+read_theory returns a SHA-256 revision of full normalized text, also for a line
+window. edit_theory and overwriting write_theory require expected_revision.
+Missing or stale expectations refuse; creations omit the expectation and use
+exclusive file creation. A second content comparison immediately before a write
+catches external changes since reconciliation. It cannot exclude a write after
+that comparison. The harness must restrict all other theory-file writers if it
+requires exclusion. No filesystem lock or automatic merge is provided.
+
+verify optionally requires a text revision. It reports that captured revision and
+a session-scoped PIDE version, so changed imports cannot be mistaken for the same
+verification input. The source closure is taken from that PIDE version. No old
+revision is restored, and text identity alone is not evidence of verification.

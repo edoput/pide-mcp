@@ -218,7 +218,9 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       }
       val initial = names("initial")
       if (!backendFirst) {
-        assertEquals(initial.size, 8)
+        assertEquals(initial.toSet, Set("unload_theory", "verify", "read_theory",
+          "edit_theory", "write_theory", "list_sessions", "list_theories",
+          "search_sources", "find_theories", "doc_list", "doc_read"))
         assert(!initial.contains("shout"))
         assert(startup.publish_ready(backend))
         val notification = JSON.Format.unapply(plane.written.last).get

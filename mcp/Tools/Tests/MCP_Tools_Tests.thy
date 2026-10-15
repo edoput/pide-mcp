@@ -278,7 +278,7 @@ val (_, (_, (_, (_, edit_summary_annot)))) =
   never reach exposure-name computation.*)
 \<^assert> (not (exists (fn (n, _, _) => n = "MCP_Tools.list_sessions") rows));
 \<^assert> (member (op =) builtin_rows ("list_sessions", true));
-\<^assert> (member (op =) builtin_rows ("check_theory", true));
+\<^assert> (member (op =) builtin_rows ("verify", true));
 \<^assert> (MCP_Tool.is_active (Context.Proof \<^context>) "MCP_Tools.list_sessions");
 \<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
   invoke_tool \<^context> "MCP_Tools.list_sessions" [])));

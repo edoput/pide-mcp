@@ -10,6 +10,7 @@ MCP_Heap_Suite with the heap under test.
 package isabelle.mcp
 
 import isabelle._
+import isabelle.document._
 
 /* the registry pivot's heap claim (plans/mcp_tool_registry): tools are
    function-valued context data in the MCP_Tools theory, so a FRESH
@@ -137,7 +138,7 @@ class MCP_Heap_Diagnostics_Tests extends MCP_Suite {
       assert(!output.contains(": build required"), output)
     }
     MCP_Session.build(options, "MCP-HOL", dirs, progress)
-    val resources = Headless.Resources.make(options, "MCP-HOL", session_dirs = dirs)
+    val resources = MCP_Pide_Resources.make(options, "MCP-HOL", session_dirs = dirs)
     lines.clear()
     MCP_Session.report_heap_inputs(resources, progress)
     val expected = resources.store.session_heaps(resources.session_background, logic = "MCP-HOL")
