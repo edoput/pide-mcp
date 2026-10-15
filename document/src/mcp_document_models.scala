@@ -182,8 +182,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       MCP_Document_Models.this.is_modelled(name)
     def register(name: Document.Node.Name, progress: Progress = new Progress): Unit =
       MCP_Document_Models.this.register(name, progress)
-    def refresh(name: Document.Node.Name): Unit =
-      MCP_Document_Models.this.refresh(name)
+    def refresh(name: Document.Node.Name, progress: Progress = new Progress): Unit =
+      MCP_Document_Models.this.refresh(name, progress)
     def edit(name: Document.Node.Name, offsets: List[Text.Offset], old_string: String,
         new_string: String): Unit =
       MCP_Document_Models.this.edit(name, offsets, old_string, new_string)
@@ -296,9 +296,11 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   private def register(
     name: Document.Node.Name, progress: Progress = new Progress): Unit = {
     progress.expose_interrupt()
-    val closure =
-      resources.dependencies(List(name -> Position.none), progress = progress)
-        .check_errors.theories.filterNot(resources.loaded_theory)
+    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+    // Resources records thrown interrupts as bad headers; restore cancellation
+    // before interpreting dependency diagnostics as ordinary source errors.
+    progress.expose_interrupt()
+    val closure = dependencies.check_errors.theories.filterNot(resources.loaded_theory)
     state.change { models =>
       val fresh = closure.filterNot(models.isDefinedAt)
       val loaded =
@@ -313,13 +315,17 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /** Reconcile the source closure at request entry. No background writer moves
     * the document while a synchronous verification is collecting its result. */
-  private def refresh(name: Document.Node.Name): Unit = {
-    val closure =
-      resources.dependencies(List(name -> Position.none))
-        .check_errors.theories.filter(is_modelled)
+  private def refresh(name: Document.Node.Name, progress: Progress): Unit = {
+    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+    progress.expose_interrupt()
+    val closure = dependencies.check_errors.theories.filter(is_modelled)
     val pushed =
-      for (node <- closure; text = read_file(node))
-        yield change_model(node)(_.set_text(text))
+      for (node <- closure) yield {
+        progress.expose_interrupt()
+        val text = read_file(node)
+        progress.expose_interrupt()
+        change_model(node)(_.set_text(text))
+      }
     if (pushed.contains(true)) flush()
   }
 
@@ -442,9 +448,11 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     val result =
       try Exn.release(await_state.guarded_access(_.join))
       catch { case exn: Throwable => cancel_evaluation(name); throw exn }
-    val settled = result.nodes.collect { case (node, status)
-      if MCP_Document_Models.node_settled(result.version.nodes(node), status) => node }.toSet
-    recovery.change(_ -- settled)
+    // Retain recovery ownership after a failed/incomplete closure. In particular
+    // root admission must keep reconciling and checking until its whole closure
+    // succeeds, rather than accepting a failed but consolidated dependency.
+    if (result.nodes.forall { case (_, status) => status.ok && status.consolidated })
+      recovery.change(_ -- result.nodes.map(_._1))
     if (result.stopped) cancel_evaluation(name)
     result
   }

@@ -47,3 +47,14 @@ documentation read paths and retry, and run production verify with a 150ms budge
 against a 500ms PIDE poll, followed by unchanged recovery. The first review could
 run only read checks/version because its detached checkout lacked usable base
 heaps; execution evidence is from the owning checkout's private state.
+
+Review of c5b9e13 accepted root admission and reconciliation findings. Recovery
+requires every node to be both successful and consolidated, and recovery flags
+remain until that successful closure, so repeated list/call requests cannot bypass
+a failed recovery. Refresh passes the request Progress to dependency discovery
+and checks it around source reads. Regressions exercise repeated root list/call
+refusal followed by correction, and cancellation while dependency reconciliation
+holds its supplied Progress followed by unchanged verification.
+The native dependency scanner converts thrown interrupts into header diagnostics;
+registration and refresh therefore recheck Progress immediately after discovery
+before interpreting errors or adopting new text.

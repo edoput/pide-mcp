@@ -146,6 +146,79 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
     }
   }
 
+  test("production root recovery rejects failed closure until corrected") {
+    val selector = session.current_root_selector().fold(f => fail(f.message), identity)
+    val file = Path.explode(selector.node)
+    val node = session.session.resources.import_name(
+      Sessions.DRAFT, File.standard_path(file.dir), file.drop_ext.file_name)
+    val original = File.read(file)
+    val handler = new MCP_Server.Handler(session)
+    try {
+      File.write(file, original.replace("\nend\n",
+        "\nML \\<open>error \"failed recovery command\"\\<close>\nend\n"))
+      session.models.transaction { _ => session.models.cancel_evaluation(node) }
+      for (_ <- 1 to 2) {
+        val listed = intercept[RuntimeException] { rpc_on(handler, "tools/list") }
+        assert(listed.getMessage.contains("MCP root recovery is incomplete or failed"))
+        val invoked = intercept[RuntimeException] {
+          rpc_on(handler, "tools/call", JSON.Object("name" -> "shout",
+            "arguments" -> JSON.Object("input" -> "blocked")))
+        }
+        assert(invoked.getMessage.contains("MCP root recovery is incomplete or failed"))
+      }
+      File.write(file, original)
+      val recovered = rpc_on(handler, "tools/list")
+      assert(JSON.value(recovered, "error").isEmpty, recovered.toString)
+      assert(call("verify", List("file_path" -> file.implode)).ok)
+    }
+    finally {
+      File.write(file, original)
+      expect_ok(session.root_context(Tool_Context.detached))
+    }
+  }
+
+  test("production document refresh passes cancellation into dependency reconciliation and retries") {
+    Isabelle_System.with_tmp_dir("system-refresh-cancel") { dir =>
+      val file = dir + Path.basic("SystemRefreshCancel.thy")
+      File.write(file, "theory SystemRefreshCancel imports \"MCP-Tools.MCP_Tools\" begin end\n")
+      val args = List("file_path" -> file.implode)
+      expect_ok(call("read_theory", args))
+      val node = session.session.resources.import_name(
+        Sessions.DRAFT, File.standard_path(dir), "SystemRefreshCancel")
+      val entered = new CountDownLatch(1)
+      val release = new CountDownLatch(1)
+      val once = new java.util.concurrent.atomic.AtomicBoolean(true)
+      val stack = new java.util.concurrent.atomic.AtomicReference[String]("")
+      val progress = new Progress {
+        override def stopped: Boolean = {
+          if (once.compareAndSet(true, false)) {
+            stack.set(Thread.currentThread().getStackTrace.mkString(" | "))
+            entered.countDown()
+            require(release.await(5, TimeUnit.SECONDS), "refresh fixture release timed out")
+          }
+          super.stopped
+        }
+      }
+      val refreshing = Future.fork {
+        try {
+          session.models.transaction(_.refresh(node, progress))
+          false
+        }
+        catch { case exn: Throwable if Exn.is_interrupt(exn) => true }
+        finally Exn.Interrupt.dispose()
+      }
+      try {
+        assert(entered.await(3, TimeUnit.SECONDS), "dependency refresh did not use request Progress")
+        assert(stack.get.contains("Resources"), "Progress observation: " + stack.get)
+        progress.stop()
+        release.countDown()
+        assert(refreshing.join, "dependency reconciliation ignored cancellation")
+      }
+      finally { release.countDown(); refreshing.join }
+      assert(call("verify", args).ok)
+    }
+  }
+
   test("production new-file cancellation after PIDE submission preserves recoverable text") {
     Isabelle_System.with_tmp_dir("system-create-cancel") { dir =>
       val file = dir + Path.basic("SystemCreateCancel.thy")

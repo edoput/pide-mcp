@@ -177,7 +177,7 @@ object MCP_Session {
       if (resources.loaded_theory(node.theory))
         error("The MCP root must be a live theory document, not an image theory: " +
           quote(node.theory))
-      models.transaction { txn => txn.refresh(node); txn.register(node, progress = progress) }
+      models.transaction { txn => txn.refresh(node, progress); txn.register(node, progress = progress) }
       // The document is fixed while PIDE processes the submitted edits.
       val result = models.await(node, _ => 0, progress)
       val nodes = result.nodes
@@ -749,12 +749,13 @@ class MCP_Session private(
     if (models.needs_recovery(rootDocument.node)) {
       serialized_theory_mutation(ctx.progress, rootDocument.node.node) { node =>
         models.transaction { txn =>
-          txn.refresh(node)
+          txn.refresh(node, ctx.progress)
           txn.register(node, ctx.progress)
           txn.flush()
         }
         val result = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
-        if (!result.nodes.forall(_._2.consolidated)) error("MCP root recovery is incomplete")
+        if (!result.nodes.forall { case (_, status) => status.ok && status.consolidated })
+          error("MCP root recovery is incomplete or failed")
       }
     }
     bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
@@ -898,9 +899,9 @@ class MCP_Session private(
             // Adopt root-tool source changes at entry, never after capturing a
             // verdict. PIDE evaluates the required root asynchronously; verifying
             // a different theory need not wait for that unrelated evaluation.
-            txn.refresh(rootDocument.node)
+            txn.refresh(rootDocument.node, ctx.progress)
             txn.register(rootDocument.node, ctx.progress)
-            txn.refresh(node)
+            txn.refresh(node, ctx.progress)
             txn.register(node, ctx.progress)
             if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
           }
@@ -994,7 +995,7 @@ class MCP_Session private(
         }
         else {
           models.transaction { txn =>
-            txn.refresh(node)
+            txn.refresh(node, ctx.progress)
             txn.register(node, ctx.progress)
             txn.get(node) match {
               case Some(model) =>
