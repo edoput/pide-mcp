@@ -206,6 +206,11 @@ search_sources#T6       e2e                       Public search_sources returns 
 search_sources#T7       scala-unit                A pattern in Unicode notation matches sources that store the corresponding \<symbol> form.
 search_sources#T8       scala-unit                A theory whose NAME contains the pattern but whose source does not is not reported; this tool is not find_theories.
 search_sources#T9       scala-unit                Output is bounded: a pattern matching more lines than the cap reports the cap and says it truncated.
+server_state#T1         scala-unit                A normal session records each stage once, then Ready, Quitting with the first cause, and Stopped with the exit code. A request in flight keeps its bac
+server_state#T2         scala-unit                After a failed start the state stays Start failed until the server quits, and a backend that is ready too late is stopped.
+server_state#T3         scala-unit                A start that fails after the server began to quit reports the stage that it was in, and changes no state.
+server_state#T4         scala-unit                A recording is saved as one new file. A recording that cannot start or be saved gives one warning, and the server continues.
+server_state#T5         scala-unit                The runtime reports one cause before it drains, and tells a closed input, a connection that closed itself and a failed connection apart.
 session_dirs_errors#A1  unstated                  Root entries can be inspected for duplicates before constructing the complete session structure.
 session_dirs_errors#T1  scala-unit                fixture with two colliding roots; assert check() returns a Collision naming both root paths and lines, and does not throw.
 session_dirs_errors#A2  unstated                  Session entry positions identify the ROOT file and line for diagnostics.

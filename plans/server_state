@@ -1,0 +1,82 @@
+---
+schema: isabelle-mcp.plan/v1
+id: server_state
+title: One explicit state for the server process, with a JFR event for each change
+status: in_progress
+depends_on:
+- readiness
+- connection_kernel
+allowed_modules:
+- spec
+- plans
+- CHANGELOG
+- README
+- mcp/etc
+- mcp/src
+- mcp_test
+invariants:
+- id: INV1
+  statement: The server process has one state, in one lock; readiness is a view of it.
+- id: INV2
+  statement: Each change of state is one ServerState event, committed inside the lock,
+    so the events are in the order of the changes.
+- id: INV3
+  statement: Neither the recording nor the log of the JVM writes to stdout.
+claims:
+- id: T1
+  kind: test
+  state: active
+  statement: A normal session records each stage once, then Ready, Quitting with the
+    first cause, and Stopped with the exit code. A request in flight keeps its backend.
+  layers:
+  - scala-unit
+- id: T2
+  kind: test
+  state: active
+  statement: After a failed start the state stays Start failed until the server quits,
+    and a backend that is ready too late is stopped.
+  layers:
+  - scala-unit
+- id: T3
+  kind: test
+  state: active
+  statement: A start that fails after the server began to quit reports the stage that
+    it was in, and changes no state.
+  layers:
+  - scala-unit
+- id: T4
+  kind: test
+  state: active
+  statement: A recording is saved as one new file. A recording that cannot start or
+    be saved gives one warning, and the server continues.
+  layers:
+  - scala-unit
+- id: T5
+  kind: test
+  state: active
+  statement: The runtime reports one cause before it drains, and tells a closed input,
+    a connection that closed itself and a failed connection apart.
+  layers:
+  - scala-unit
+spec_refinements:
+- id: R1
+  state: folded
+  folded_on: '2026-12-23'
+  statement: Give the server process one explicit state and record its changes.
+  spec_ids:
+  - D-2026-12-23-server-state
+done_command:
+- tools/isabelle
+- --
+- planning-gate
+- done
+---
+
+server_state — the states of the server process
+===============================================
+
+    Starting(stage) -> Starting(next stage) | Ready | Start failed
+    Starting | Ready | Start failed -> Quitting(cause) -> Stopped(exit code)
+
+The server enters Quitting before it drains, so the time in Quitting has the drain and
+the stop of the prover. A second thread may also call quit: the first cause counts.
