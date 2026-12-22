@@ -12,8 +12,11 @@ states and transitions.
 | [theory_perspective.scxml](theory_perspective.scxml) | one theory, checked up to a range (draft, pending Edoardo's review) |
 | [verify_call.scxml](verify_call.scxml) | the server during one `verify` call |
 
-The first three were read from the Isabelle2025-2 sources. Each file lists its
-source references.
+The first three machines were read from the Isabelle2025-2 sources. Each file lists
+its source references.
+
+This file also has the contracts of the theory tools. They describe what we expect. On
+2026-12-22 the code does not do all of it yet.
 
 ## Command
 
@@ -66,16 +69,69 @@ stateDiagram-v2
     end note
 ```
 
-## The contract of `verify`
+## Words
 
-The states of `verify_call` follow from this contract. Words:
-
-- **M**, the memory: the MCP document model. It maps a theory to its text.
+- **M**, the memory: the MCP document model. It maps a theory to its text, revision
+  and perspective.
 - **H**, the heap image: the theories the prover already has. They were checked when
-  the image was built. No theory is in both M and H.
+  the image was built.
+- **D**, the disk: the theory files.
 - **Revision**: a hash of the text of a theory in M.
 - **Ancestors**: all theories that a theory imports, directly or not.
-- **Prefix**: the commands before the range.
+- **Prefix**: the commands before a range.
+
+## The document model
+
+Always true between two calls:
+
+| | Statement |
+| --- | --- |
+| I1 | No theory is in both M and H. |
+| I2 | For each theory in M, every ancestor is in M or in H, unless it cannot be found. |
+
+Who may change M:
+
+- **Explicit load** from D: only `read_theory`.
+- **Explicit change** of a text: only `edit_theory` and `write_theory`.
+- **Implicit load** of an import: `read_theory`, `edit_theory` and `write_theory`. The
+  import enters M with its own revision. The agent never has to give that revision.
+- `verify` never does any of these.
+
+Loading a theory into M is not verification. A text with a syntax error or with an
+import that does not exist is accepted, and `verify` reports the problem.
+
+## The contracts of `read_theory`, `edit_theory` and `write_theory`
+
+| Tool | Before | After |
+| --- | --- | --- |
+| `read_theory(t)` | `t` is on D or in H. | `t` in H: M is unchanged, and the reply has the source from D. Otherwise `t` and its ancestors are in M or in H, those in M have the text of D, and the reply has the text and revision of `t`. |
+| `edit_theory(t, r, old, new)` | `t` is in M, its revision is `r`, and D has the same text as M. `old` occurs exactly once, or at least once when all are replaced. | M and D have the new text. The reply has the new revision. |
+| `write_theory(t, r, text)`, `t` in M | `t` is in M, its revision is `r`, and D has the same text as M. | The same as `edit_theory`. |
+| `write_theory(t, text)`, new file | `t` is not in M, not in H and not on D. | `t` is in M and on D with this text. The reply has its revision. |
+
+- **When a tool fails, M does not change.** The file is written before M. When that
+  write fails, M keeps the old text, and P5 below finds a file that was partly written.
+- **After an edit or a write, the agent can verify the new revision at once.** P1, P2
+  and P5 of `verify` hold for `t`, and P3 holds unless an import cannot be found. P5
+  can still fail when another program changed a file. One `read_theory(t)` repairs that
+  for `t` and all its ancestors.
+
+The perspective of a theory in M stays as it is until a tool sets it:
+
+| Tool | Perspective of `t` |
+| --- | --- |
+| `read_theory`, and an implicit load | empty for a theory that enters M; otherwise unchanged |
+| `edit_theory`, `write_theory` | the full file |
+| `verify` | the range, or the full file |
+
+With an empty perspective the prover runs a theory only when another one needs it.
+`verify` always sets the perspective, so its reply does not depend on an earlier one.
+
+`unload_theory` is under discussion and has no contract here.
+
+## The contract of `verify`
+
+The states of `verify_call` follow from this contract.
 
 Preconditions, for each named theory `t`:
 
@@ -84,7 +140,7 @@ Preconditions, for each named theory `t`:
 | P0 | One theory: if it is in M, `expected_revision` is given; a range is optional. Several theories: neither is given. | wrong arguments |
 | P1 | `t` is in M or in H. | read it first |
 | P2 | One theory, in M: its revision equals `expected_revision`. | stale revision, read again |
-| P3 | Each ancestor is in M or in H. | read it first |
+| P3 | Each ancestor is in M or in H. By I2 this is false only when an import cannot be found. | import not found, with its name |
 | P4 | The range, if given, is inside the text in M. | range outside the text |
 | P5 | For `t` and each ancestor in M, the file on disk has the same text as M. | changed on disk, read again |
 | P6 | With a range: no command in the prefix fails, and each ancestor in M is `ok`. | failed before the range, with the messages |
@@ -97,7 +153,7 @@ and the verdict is `incomplete`.
 Always true, also when a precondition is false:
 
 - M does not change: same theories, same texts, same revisions. `verify` changes only
-  the perspective. It never loads a theory.
+  the perspective.
 - No other tool changes M during the call. The server holds the one lock.
 
 Postconditions, when every precondition holds:
