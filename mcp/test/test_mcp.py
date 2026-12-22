@@ -49,6 +49,17 @@ def call(client, tool_name, **arguments):
     return client.request("tools/call", {"name": tool_name, "arguments": arguments})
 
 
+def revision_of(reply):
+    return next((line.removeprefix("revision: ") for line in text_of(reply).splitlines()
+                 if line.startswith("revision: ")), "")
+
+
+def read_and_verify(client, path):
+    """verify never loads: read the theory, then verify the revision it returned."""
+    revision = revision_of(call(client, "read_theory", file_path=str(path)))
+    return call(client, "verify", file_path=str(path), expected_revision=revision)
+
+
 def initialize(client):
     started = time.monotonic()
     reply = client.request("initialize", {"protocolVersion": "2025-03-26",
@@ -183,15 +194,15 @@ declare [[mcp_tools del: doc_list]]
                         'for input \\<open>input\\<close> :: "string" '
                         '= run \\<open>fn _ => fn {input} => input\\<close>')
             client.notifications.clear()
-            reply = call(client, "verify", file_path=str(draft_path))
+            reply = read_and_verify(client, draft_path)
             verdict("verify reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
             verdict("declaration emits tools notification while load is pending",
                     client.await_notification("notifications/tools/list_changed"))
             write_draft('ML \\<open>error "fixture-error"\\<close>')
-            reply = call(client, "verify", file_path=str(draft_path))
+            reply = read_and_verify(client, draft_path)
             verdict("verify reports edited error", "fixture-error" in text_of(reply), reply)
             write_draft('ML \\<open>writeln "fixed"\\<close>')
-            reply = call(client, "verify", file_path=str(draft_path))
+            reply = read_and_verify(client, draft_path)
             verdict("verify accepts repaired file", not is_err(reply) and "fixture-error" not in text_of(reply), reply)
 
             # the editing loop over the public protocol: read what the prover
@@ -201,31 +212,31 @@ declare [[mcp_tools del: doc_list]]
             edit_path.write_text(
                 f'theory {edit}\nimports "MCP-Tools.MCP_Tools"\nbegin\n'
                 'ML \\<open>writeln "before"\\<close>\nend\n', encoding="utf-8")
-            reply = call(client, "verify", file_path=str(edit_path))
+            reply = read_and_verify(client, edit_path)
             verdict("verify accepts the edit fixture", not is_err(reply), reply)
             reply = call(client, "read_theory", file_path=str(edit_path))
             verdict("read_theory returns numbered prover text",
                     not is_err(reply) and "1\ttheory" in text_of(reply)
                     and "before" in text_of(reply), reply)
-            revision = next(line.removeprefix("revision: ") for line in text_of(reply).splitlines()
-                            if line.startswith("revision: "))
+            revision = revision_of(reply)
             verdict("edit_theory refuses an old_string that is not there",
                     is_err(call(client, "edit_theory", file_path=str(edit_path),
                                 old_string="no such text", new_string="x", expected_revision=revision)))
             reply = call(client, "edit_theory", file_path=str(edit_path),
                          old_string='writeln "before"', new_string='writeln "after"', expected_revision=revision)
             verdict("edit_theory applies a unique match", not is_err(reply), reply)
-            reply = call(client, "verify", file_path=str(edit_path))
+            reply = call(client, "verify", file_path=str(edit_path),
+                         expected_revision=revision_of(reply))
             verdict("the edited theory re-checks and reports the new output",
                     not is_err(reply) and "after" in text_of(reply), reply)
-            revision = next(line.removeprefix("revision: ") for line in text_of(reply).splitlines()
-                            if line.startswith("revision: "))
+            revision = revision_of(reply)
             verdict("the edit reached the file too",
                     "after" in (path / f"{edit}.thy").read_text(encoding="utf-8"))
             reply = call(client, "edit_theory", file_path=str(edit_path),
                          old_string='writeln "after"', new_string='error "edited-error"', expected_revision=revision)
             verdict("edit_theory applies a breaking change", not is_err(reply), reply)
-            reply = call(client, "verify", file_path=str(edit_path))
+            reply = call(client, "verify", file_path=str(edit_path),
+                         expected_revision=revision_of(reply))
             verdict("verify reports the error the edit introduced",
                     is_err(reply) and "edited-error" in text_of(reply), reply)
             # an image theory can be read by name -- its source is on disk --
@@ -260,8 +271,7 @@ def test_live_root_refresh():
             for version in ["version-one", "version-two"]:
                 if version == "version-two":
                     write_ancestor(version)
-                    reply = call(client, "verify",
-                                 file_path=str(path / f"{ancestor}.thy"))
+                    reply = read_and_verify(client, path / f"{ancestor}.thy")
                     verdict("reprocess imported local ancestor", not is_err(reply), reply)
                 rows = client.request("tools/list")["result"]["tools"]
                 probe = next((row for row in rows if row["name"] == "inherited_probe"), {})

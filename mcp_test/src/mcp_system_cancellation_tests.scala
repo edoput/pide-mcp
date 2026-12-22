@@ -39,8 +39,11 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
     MCP_Server.builtins.find(_.name == name).get.handler(session,
       new Tool_Context(cancellation, Time.seconds(deadline)), args)
 
-  private def revision(reply: String): String =
-    reply.linesIterator.find(_.startsWith("revision: ")).get.stripPrefix("revision: ")
+  /** The arguments of a verify that follows a read. */
+  private def read_args(file: Path): List[(String, String)] = {
+    val args = List("file_path" -> file.implode)
+    args ::: List("expected_revision" -> revision(expect_ok(call("read_theory", args))))
+  }
 
   test("production metadata-lock cancellation releases the waiter and later calls recover") {
     val entered = new CountDownLatch(1)
@@ -100,7 +103,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       val rev = revision(expect_ok(call("read_theory", args)))
       val cases = List(
         "read_theory" -> args,
-        "verify" -> args,
+        "verify" -> (args ::: List("expected_revision" -> rev)),
         "edit_theory" -> (args ::: List("expected_revision" -> rev,
           "old_string" -> "begin end", "new_string" -> "begin\nend")),
         "write_theory" -> (args ::: List("expected_revision" -> rev, "content" -> original)),
@@ -115,7 +118,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
         assert(!fresh.is_file, name)
         assertEquals(revision(expect_ok(call("read_theory", args))), rev, name)
       }
-      assert(call("verify", args).ok)
+      assert(call("verify", read_args(file)).ok)
     }
   }
 
@@ -134,14 +137,14 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       assert(writeSignal.isCancelled)
       assertEquals(File.read(file), text("written"))
       val written = revision(expect_ok(call("read_theory", args)))
-      assert(call("verify", args).ok)
+      assert(call("verify", read_args(file)).ok)
       val editSignal = new Signal(() => File.read(file).contains("edited"))
       call("edit_theory", args ::: List("expected_revision" -> written,
         "old_string" -> "written", "new_string" -> "edited"), editSignal)
       assert(editSignal.isCancelled)
       assertEquals(File.read(file), text("edited"))
       assert(expect_ok(call("read_theory", args)).contains("edited"))
-      assert(call("verify", args).ok)
+      assert(call("verify", read_args(file)).ok)
     }
   }
 
@@ -168,7 +171,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       File.write(file, original)
       val recovered = rpc_on(handler, "tools/list")
       assert(JSON.value(recovered, "error").isEmpty, recovered.toString)
-      assert(call("verify", List("file_path" -> file.implode)).ok)
+      assert(call("verify", read_args(file)).ok)
     }
     finally {
       File.write(file, original)
@@ -214,7 +217,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
         assert(refreshing.join, "dependency reconciliation ignored cancellation")
       }
       finally { release.countDown(); refreshing.join }
-      assert(call("verify", args).ok)
+      assert(call("verify", read_args(file)).ok)
     }
   }
 
@@ -232,7 +235,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       finally session.set_theory_registration_probe(() => ())
       assertEquals(File.read(file), text)
       assert(expect_ok(call("read_theory", args)).contains("SystemCreateCancel"))
-      assert(call("verify", args).ok)
+      assert(call("verify", read_args(file)).ok)
     }
   }
 
@@ -245,8 +248,8 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
         val file = dir + Path.basic("SystemShortBudget.thy")
         File.write(file, "theory SystemShortBudget imports \"MCP-Tools.MCP_Tools\" begin\n" +
           "ML \\<open>OS.Process.sleep (Time.fromSeconds 2)\\<close>\nend\n")
-        val args = List("file_path" -> file.implode)
-        expect_ok(backend.read_theory(Tool_Context.detached, file.implode, "", ""))
+        val rev = revision(expect_ok(backend.read_theory(Tool_Context.detached, file.implode, "", "")))
+        val args = List("file_path" -> file.implode, "expected_revision" -> rev)
         val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.15))
         val started = Time.now()
         val result = MCP_Server.builtins.find(_.name == "verify").get.handler(backend, ctx, args)
@@ -254,7 +257,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
         assert(!result.ok, result.toString)
         assert(elapsed < Time.seconds(0.4),
           "sub-poll deadline waited for the 0.5s polling interval: " + elapsed.message)
-        assert(backend.verify(Tool_Context.detached, file.implode, "").ok)
+        assert(backend.verify(Tool_Context.detached, file.implode, rev).ok)
       }
     }
     finally backend.stop()
@@ -275,8 +278,10 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       File.write(base, "theory SystemCancelBase imports \"MCP-Tools.MCP_Tools\" begin\nML \\<open>" + ml + "\\<close>\nend\n")
       File.write(top, "theory SystemCancelTop imports SystemCancelBase begin end\n")
       val original = File.read(top)
+      // Read once: after a cancelled call, verify itself sends the text again.
+      val args = read_args(top)
       val cancellation = new Test_Cancellation
-      val checking = Future.fork(call("verify", List("file_path" -> top.implode), cancellation))
+      val checking = Future.fork(call("verify", args, cancellation))
       try {
         eventually("PIDE command did not start", Time.seconds(10)) { marks.is_file }
         cancellation.cancel()
@@ -286,7 +291,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
         }
         assert(!File.read(marks).contains("completed"))
         val againCancellation = new Test_Cancellation
-        val again = Future.fork(call("verify", List("file_path" -> top.implode), againCancellation))
+        val again = Future.fork(call("verify", args, againCancellation))
         try {
           eventually("unchanged recovery did not start fresh evaluation", Time.seconds(10)) {
             File.read(marks).linesIterator.count(_ == "started") == 2
@@ -298,7 +303,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
           }
         }
         finally { againCancellation.cancel(); again.join }
-        val recovered = expect_ok(call("verify", List("file_path" -> top.implode)))
+        val recovered = expect_ok(call("verify", args))
         assert(recovered.contains("SystemCancelBase: ok"), recovered)
         assert(recovered.contains("SystemCancelTop: ok"), recovered)
         assertEquals(File.read(top), original)

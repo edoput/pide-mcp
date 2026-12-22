@@ -29,9 +29,6 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   private def ctx: Tool_Context = Tool_Context.detached
 
-  private def revision(reply: String): String =
-    reply.linesIterator.find(_.startsWith("revision: ")).get.stripPrefix("revision: ")
-
   private def held_revision(thy: String): String =
     session.models.transaction(_.get(node_of(thy)).map(_.revision).getOrElse(""))
 
@@ -43,6 +40,10 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   private def write(thy: String, text: String): MCP_Session.Result =
     session.write_theory(ctx, thy, text, held_revision(thy))
+
+  /* After an edit or a write, without reading again. */
+  private def verify(thy: String): MCP_Session.Result =
+    session.verify(ctx, thy, held_revision(thy))
 
   private def node_of(file_path: String): Document.Node.Name = {
     val path = Path.explode(file_path)
@@ -75,7 +76,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("read_theory returns the text the prover holds, not the file's",
       covers = List("edit_theory#T5")) {
     with_fixture("EditRead", "lemma edit_read: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       val before = expect_ok(session.read_theory(ctx, thy))
       assert(before.contains("lemma edit_read"), before)
       assert(before.linesIterator.exists(_.startsWith("1\t")) || before.linesIterator.exists(_.startsWith(" 1\t")),
@@ -93,7 +94,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("read_theory returns symbols in the form edit_theory matches against",
       covers = List("edit_theory#T5")) {
     with_fixture("EditSymbol", "lemma edit_symbol: \"∀x. x = x\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       val text = expect_ok(session.read_theory(ctx, thy))
       assert(text.contains("\\<forall>"), "symbol was not in written form: " + text)
       expect_ok(edit(thy, "\\<forall>x. x = x", "True"),
@@ -106,10 +107,10 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("an edit lands and the theory re-checks clean",
       covers = List("edit_theory#T6")) {
     with_fixture("EditGood", "lemma edit_good: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       expect_ok(session.read_theory(ctx, thy))
       expect_ok(edit(thy, "\"True\" by simp", "\"1 = 1\" by simp"))
-      val text = expect_ok(session.verify(ctx, thy),
+      val text = expect_ok(verify(thy),
         "the edited theory did not check")
       assert(text.contains("EditGood: ok"), text)
       /* write-through: the file carries the edit too */
@@ -121,21 +122,21 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("an edit that introduces an error reports it with a position",
       covers = List("edit_theory#T7")) {
     with_fixture("EditBad", "lemma edit_bad: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       expect_ok(session.read_theory(ctx, thy))
       expect_ok(edit(thy, "\"True\" by simp", "\"False\" by simp"))
-      val err = expect_error(session.verify(ctx, thy))
+      val err = expect_error(verify(thy))
       assert(err.contains("line"), "the error carries no line position: " + err)
       /* and the session recovers */
       expect_ok(edit(thy, "\"False\" by simp", "\"True\" by simp"))
-      assert(expect_ok(session.verify(ctx, thy)).contains("EditBad: ok"))
+      assert(expect_ok(verify(thy)).contains("EditBad: ok"))
     }
   }
 
   spec_test("an old_string that matches nothing refuses without applying anything",
       covers = List("edit_theory#T2")) {
     with_fixture("EditMiss", "lemma edit_miss: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       val before = expect_ok(session.read_theory(ctx, thy))
       expect_error(edit(thy, "no such text", "x"),
         containing = "not found")
@@ -149,7 +150,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     with_fixture("EditDup",
       "lemma edit_dup1: \"True\" by simp\n\nlemma edit_dup2: \"True\" by simp") {
       (dir, thy) =>
-        expect_ok(session.verify(ctx, thy))
+        expect_ok(read_and_verify(session, thy))
         val before = expect_ok(session.read_theory(ctx, thy))
         val err = expect_error(edit(thy, "\"True\" by simp", "\"1=1\" by simp"))
         assert(err.contains("2 times"), "the refusal does not report the count: " + err)
@@ -208,7 +209,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
 
   spec_test("an empty address is refused rather than resolving to nothing",
       covers = List("edit_theory#T5")) {
-    expect_error(session.verify(ctx, ""))
+    expect_error(session.verify(ctx, "", ""))
     expect_error(session.read_theory(ctx, ""))
   }
 
@@ -233,7 +234,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       expect_ok(write(thy,
         theory_text("WriteNew", "lemma write_new: \"True\" by simp")))
       assert((dir + Path.basic("WriteNew.thy")).is_file, "write_theory created no file")
-      assert(expect_ok(session.verify(ctx, thy)).contains("WriteNew: ok"))
+      assert(expect_ok(verify(thy)).contains("WriteNew: ok"))
       /* a whole-text replace of a theory already held */
       expect_ok(write(thy,
         theory_text("WriteNew", "lemma write_new: \"1 = 1\" by simp")))
@@ -247,10 +248,10 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val thy = File.standard_path(dir + Path.basic("WriteMismatch.thy"))
       expect_ok(write(thy,
         theory_text("WriteOther", "lemma write_mismatch: \"True\" by simp")))
-      expect_error(session.verify(ctx, thy), containing = "WriteOther")
+      expect_error(verify(thy), containing = "WriteOther")
       expect_ok(write(thy,
         theory_text("WriteMismatch", "lemma write_mismatch: \"True\" by simp")))
-      assert(expect_ok(session.verify(ctx, thy)).contains("WriteMismatch: ok"))
+      assert(expect_ok(verify(thy)).contains("WriteMismatch: ok"))
     }
   }
 
@@ -326,12 +327,12 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("the server's own write produces no document edit",
       covers = List("edit_theory#T10")) {
     with_fixture("EditSelf", "lemma edit_self: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       expect_ok(session.read_theory(ctx, thy))
       expect_ok(edit(thy, "by simp", "by auto"))
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(verify(thy))
       val settled = version_id
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(verify(thy))
       assertEquals(version_id, settled,
         "re-verifying an unchanged theory pushed an edit")
     }
@@ -340,7 +341,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("an external write to a modelled theory is picked up and re-checked",
       covers = List("edit_theory#T9")) {
     with_fixture("EditExternal", "lemma edit_external: \"True\" by simp") { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       expect_ok(session.read_theory(ctx, thy))
       val settled = version_id
 
@@ -351,7 +352,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       assertEquals(version_id, settled, "an external write moved PIDE before reconciliation")
       assert(expect_ok(session.read_theory(ctx, thy)).contains("1 = 1"),
         "the document did not take the external write")
-      assert(expect_ok(session.verify(ctx, thy))
+      assert(expect_ok(verify(thy))
         .contains("EditExternal: ok"))
     }
   }
@@ -440,6 +441,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val a = revision(expect_ok(session.read_theory(ctx, thy)))
       val before = expect_ok(session.verify(ctx, thy, a))
       File.write(base, theory_text("RevisionBase", "lemma base: \"True\" by blast"))
+      assertEquals(revision(expect_ok(session.read_theory(ctx, thy))), a)
       val after = expect_ok(session.verify(ctx, thy, a))
       assertEquals(revision(after), a)
       def verification(text: String): String =
@@ -461,7 +463,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val text = File.read(Path.explode(thy))
       assertEquals(MCP_Session.match_offsets(text, "blast").size, 2)
       assert(!text.contains("simp"))
-      assertEquals(revision(expect_ok(session.verify(ctx, thy))), revision(changed))
+      assertEquals(revision(expect_ok(verify(thy))), revision(changed))
     }
   }
 
@@ -470,7 +472,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     with_fixture("CapturedRevision",
         "ML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>") { (_, thy) =>
       val original = File.read(Path.explode(thy))
-      val expected = MCP_Document_Model.revision(original)
+      val expected = revision(expect_ok(session.read_theory(ctx, thy)))
       val checking = Future.fork(session.verify(ctx, thy, expected))
       try {
         eventually("verification never started its captured document", Time.seconds(20)) {
@@ -498,6 +500,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       "\nML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>\nend\n")
     File.write(source, slow)
     val expected = MCP_Document_Model.revision(slow)
+    assertEquals(revision(expect_ok(session.read_theory(ctx, path))), expected)
     val checking = Future.fork(session.verify(ctx, path, expected))
     try {
       eventually("root verification never started", Time.seconds(20)) {
@@ -513,7 +516,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     finally {
       checking.join
       File.write(source, original)
-      expect_ok(session.verify(ctx, path))
+      expect_ok(read_and_verify(session, path))
     }
   }
 
@@ -525,16 +528,17 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     File.write(source, original.replace("\nend\n",
       "\nML \\<open>OS.Process.sleep (Time.fromSeconds 5)\\<close>\nend\n"))
     try {
+      val slow = revision(expect_ok(session.read_theory(ctx, path)))
       val started = Time.now()
       val result = session.verify(new Tool_Context(
-        McpApplication.Cancellation.Never, Time.seconds(0.5)), path)
+        McpApplication.Cancellation.Never, Time.seconds(0.5)), path, slow)
       val elapsed = Time.now() - started
       expect_error(result, containing = "incomplete")
       assert(elapsed < Time.seconds(2), "root verification exceeded its budget: " + elapsed)
     }
     finally {
       File.write(source, original)
-      expect_ok(session.verify(ctx, path))
+      expect_ok(read_and_verify(session, path))
     }
   }
 
@@ -549,7 +553,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       (1 to 12).map(i => "lemma incr_" + i + ": \"(" + i + "::nat) = " + i + "\" by simp")
         .mkString("\n\n")
     with_fixture("EditIncremental", body) { (dir, thy) =>
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(read_and_verify(session, thy))
       expect_ok(session.read_theory(ctx, thy))
       val before = command_execs(node_of(thy))
       assert(before.length > 12, "fixture produced too few commands: " + before.length)
@@ -558,7 +562,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       expect_ok(edit(thy,
         "lemma incr_12: \"(12::nat) = 12\" by simp",
         "lemma incr_12: \"(12::nat) = 12\" by auto"))
-      expect_ok(session.verify(ctx, thy))
+      expect_ok(verify(thy))
       val after = command_execs(node_of(thy))
 
       val reused = before.toSet intersect after.toSet
@@ -588,10 +592,11 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val thy = File.standard_path(dir + Path.basic("NoEnd.thy"))
       File.write(dir + Path.basic("NoEnd.thy"),
         "theory NoEnd\n  imports Main\nbegin\n\nlemma no_end: \"True\" by simp\n")
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
       val deadline = Time.seconds(120.0)
       val start = Time.now()
       val result = session.verify(new Tool_Context(
-        McpApplication.Cancellation.Never, deadline), thy)
+        McpApplication.Cancellation.Never, deadline), thy, a)
       val elapsed = Time.now() - start
       val text = result match {
         case MCP_Session.Ok(t) => t

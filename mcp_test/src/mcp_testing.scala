@@ -194,6 +194,20 @@ abstract class MCP_Suite extends munit.FunSuite with MCP_Spec_Tests {
   def thy_path(dir: Path, name: String): String =
     File.standard_path(dir + Path.basic(name + ".thy"))
 
+  /** The revision in the reply of a theory tool. */
+  def revision(reply: String): String =
+    reply.linesIterator.find(_.startsWith("revision: "))
+      .getOrElse(fail("no revision in " + reply)).stripPrefix("revision: ")
+
+  /** Verify never loads: read the theory, then verify the revision it returned.
+    * The context is only for verify, the read has no deadline. */
+  def read_and_verify(backend: MCP_Backend, file_path: String,
+      ctx: Tool_Context = Tool_Context.detached): MCP_Session.Result =
+    backend.read_theory(Tool_Context.detached, file_path, "", "") match {
+      case MCP_Session.Ok(text) => backend.verify(ctx, file_path, revision(text))
+      case error => error
+    }
+
 
   /* json access */
 

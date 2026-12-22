@@ -101,8 +101,7 @@ end
           original.copy(command = first.id, exec = firstExec))), "no completed theory end")
 
         File.write(source, ancestor("after"))
-        val checked = backend.verify(Tool_Context.detached,
-          File.standard_path(dir + Path.basic("SelectorAncestor.thy")))
+        val checked = read_and_verify(backend, thy_path(dir, "SelectorAncestor"))
         assert(checked.ok, checked.toString)
         val current = selector(backend)
         assert(current.exec != original.exec, "ancestor change did not reexecute the wrapper end")
