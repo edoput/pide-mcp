@@ -22,6 +22,14 @@ object MCP_Server {
   val server_version = "0.1.0"
   val default_protocol_version = ProtocolRevision.V2025_03_26.value
 
+  /* The prover options the server runs with.  The preferences source is named
+     here, in one place, so that the server can later ship its own preferences
+     and ignore the user's (plans/verify R12).  Today it is still the user's
+     $ISABELLE_HOME_USER/etc/preferences, exactly as Options.init() reads it. */
+  def preferences(): String = Options.read_prefs()
+
+  def init_options(): Options = Options.init(prefs = preferences())
+
   def ml_tool_schema(schema: MCP_Session.Tool_Schema, progress: Progress = new Progress): JSON.Object.T = {
     def render(value: MCP_Session.Tool_Schema): JSON.Object.T = {
       progress.expose_interrupt()
@@ -356,7 +364,7 @@ object MCP_Server {
     in: BufferedReader,
     out: PrintStream,
     progress: Progress = new Progress,
-    policy: ConnectionPolicy = validatedConnectionPolicy(Options.init())
+    policy: ConnectionPolicy = validatedConnectionPolicy(init_options())
   ): Unit =
     serve(() => Ready(backend), in, out, progress,
       session_name = "", session_dirs = Nil, theory = "",

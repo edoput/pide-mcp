@@ -11,7 +11,7 @@ object Main {
   val isabelle_tool =
     Isabelle_Tool("mcp_server", "Model Context Protocol Server for PIDE", Scala_Project.here,
     { args =>
-      var options = Options.init()
+      var options = MCP_Server.init_options()
       var verbose = false
       var session_dirs: List[Path] = Nil
       var session_name = "MCP-Tools"
