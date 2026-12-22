@@ -52,6 +52,11 @@ server option defaulting to ten seconds for an interactive loop. Longer work is
 mapped to other primitives, not to a wider bound. Control-plane cancellation
 ownership is unchanged.
 
+When a bound ends the wait, only the wait ends. The prover continues, nothing is
+removed from the document, and the next verify goes on from the work already done.
+Only a cancelled request stops the prover. How to stop the prover after the bound,
+when there is no request left to cancel, is open.
+
 The wait also stops as soon as a node has terminated without being able to
 consolidate. A theory that is still being written has no final end and therefore
 never consolidates, so waiting for consolidation alone would spend the whole
@@ -85,10 +90,18 @@ on theory files.
 
 read_theory, edit_theory and write_theory return a revision identifying the full
 normalized text (SHA-256). edit_theory requires expected_revision; write_theory
-requires it for existing models and omits it for new files. Reconcile before
-checking the expectation, then compare the file again immediately before writing.
-Detected conflicts refuse without overwriting external content. The remaining
-compare/write race is explicitly accepted; this is not filesystem exclusion.
+requires it for existing models and omits it for new files. Both compare the file
+with the text in memory and refuse when they differ; they do not adopt the text on
+disk, which only read_theory does. The file is compared again immediately before
+writing. Detected conflicts refuse without overwriting external content. The
+remaining compare/write race is explicitly accepted; this is not filesystem
+exclusion.
+
+read_theory, edit_theory and write_theory load the imports of the theory that are
+not in memory yet, so a new revision can be verified without reading again. Loading
+is not verification: a header that is wrong, or an import that cannot be found, is
+accepted, and verify reports it. The preconditions and postconditions are in
+semantics/README.md.
 
 verify optionally accepts expected_revision and refuses a mismatch. Results name
 the captured text revision and a verification_revision composed of a prover-session

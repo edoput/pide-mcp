@@ -1,3 +1,21 @@
+2026-12-22 — the deadline ends the wait, and edits load their imports
+=====================================================================
+
+When verify runs out of time it only stops waiting. The prover continues, and the
+next verify goes on from the work already done. Before, the server also removed the
+theory from the prover, so every call started again from the first command: a theory
+that needed more time than one call could never be verified. A cancelled request
+still stops the prover. Refines D-2026-09-12-verification-verdict-and-prover-bounds.
+
+edit_theory and write_theory now load the imports that the new text adds. Before,
+only the next verify did. A missing import or a wrong header no longer refuses a new
+file: loading is not verification, and verify reports the problem.
+
+edit_theory and write_theory compare the file with the text in memory and refuse when
+they differ. They no longer adopt the text on disk; only read_theory does, and
+verify still does until its preconditions are in place. Refines
+D-2026-09-14-mcp-document-model.
+
 2026-10-07 — simplify the ML tool library (branch-local)
 =================================================
 Remove the superseded parameter-type declaration path and MCP combinator
