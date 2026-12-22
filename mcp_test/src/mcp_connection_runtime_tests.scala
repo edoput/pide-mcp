@@ -9,7 +9,8 @@ import isabelle._
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.control.ManualDeadlineScheduler
-import isabelle.mcp.transport.{ScriptedDataPlane, StdioDataPlane}
+import isabelle.mcp.protocol.JsonRpc
+import isabelle.mcp.transport.{DataPlane, ScriptedDataPlane, StdioDataPlane}
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
 import java.nio.charset.StandardCharsets
@@ -57,7 +58,7 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       invariantPolicy = _ => { policySelections.incrementAndGet(); invariantPolicy },
       progress = new Progress,
       installChangedSender = _ => senderInstallations.incrementAndGet(),
-      onShutdown = () => shutdowns.incrementAndGet(),
+      onQuit = _ => (), onShutdown = () => shutdowns.incrementAndGet(),
       serverInfo = serverInfo)
 
     assert(runtime.connection.dataPlane eq plane)
@@ -93,6 +94,7 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
         McpApplication.Outcome.Result(JSON.Object("sequence" -> executions.incrementAndGet()))
     }
     val shutdowns = new AtomicInteger(0)
+    var causes = List.empty[Quit_Cause]
     val runtime = ConnectionRuntime.compose(
       policy = policy(),
       dataPlane = plane,
@@ -103,7 +105,7 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
       progress = new Progress,
       installChangedSender = _ => (),
-      onShutdown = () => shutdowns.incrementAndGet(),
+      onQuit = cause => causes ::= cause, onShutdown = () => shutdowns.incrementAndGet(),
       serverInfo = serverInfo)
 
     runtime.serve()
@@ -114,9 +116,39 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     assertEquals(get(byId("second"), "result", "sequence"), 2L)
     assertEquals(executions.get(), 2)
     assertEquals(shutdowns.get(), 1)
+    assertEquals(causes, List(Quit_Cause.Input_Closed))
 
     intercept[RuntimeException] { runtime.serve() }
     assertEquals(shutdowns.get(), 1, "a rejected second client reran backend teardown")
+  }
+
+  spec_test("the runtime names the cause when the connection fails or closes itself",
+      covers = List("server_state#T5")) {
+    def cause(next: ConnectionKernel => Option[JsonRpc.Inbound]): Quit_Cause = {
+      var causes = List.empty[Quit_Cause]
+      lazy val runtime: ConnectionRuntime = ConnectionRuntime.compose(
+        policy = policy(),
+        dataPlane = new DataPlane {
+          def receive(): Option[JsonRpc.Inbound] = next(runtime.connection)
+          def send(outbound: JsonRpc.Outbound): Unit = ()
+        },
+        revisionRules = new Mcp2025RevisionRules,
+        scheduler = new DeterministicSequentialScheduler(1),
+        deadlineScheduler = new ManualDeadlineScheduler,
+        application = McpApplication.isabelle(
+          () => McpApplication.Not_Ready("building"), "MCP-HOL", Nil, "MCP"),
+        invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
+        progress = new Progress,
+        installChangedSender = _ => (),
+        onQuit = cause => causes ::= cause, onShutdown = () => assertEquals(causes.length, 1),
+        serverInfo = serverInfo)
+      Exn.capture { runtime.serve() }
+      causes.head
+    }
+    assertEquals(cause(_ => None), Quit_Cause.Input_Closed)
+    assertEquals(cause(connection => { connection.close(); None }), Quit_Cause.Connection_Closed)
+    assertEquals(cause(_ => throw new java.io.IOException("broken input")),
+      Quit_Cause.Connection_Failed)
   }
 
   spec_test("MCP Ready is independent from Isabelle backend readiness",
@@ -174,7 +206,8 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       assertEquals(changes, List("tools"))
       backend.changed_handler("tools")
       assertEquals(changes, List("tools", "tools"))
-      startup.shutdown()
+      startup.quit(Quit_Cause.Input_Closed)
+      startup.stop_backend()
       assert(backend.stopped)
     }
   }
@@ -183,7 +216,8 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     val startup = new MCP_Server.Startup_Readiness("building")
     var changes = 0
     startup.install_changed_sender(_ => changes += 1)
-    startup.shutdown()
+    startup.quit(Quit_Cause.Input_Closed)
+    startup.stop_backend()
     val backend = new Fake_Backend
     assert(!startup.publish_ready(backend))
     assert(backend.stopped)
@@ -204,7 +238,8 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
         application = McpApplication.isabelle(() => startup.readiness, "MCP-HOL", Nil, "MCP"),
         invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
         progress = new Progress, installChangedSender = startup.install_changed_sender,
-        onShutdown = () => startup.shutdown(), serverInfo = serverInfo)
+        onQuit = startup.quit, onShutdown = () => startup.stop_backend(),
+        serverInfo = serverInfo)
       val connection = runtime.connection
       assertEquals(plane.written.size, 0, "no notifications before initialization")
       connection.handle(RevisionRules.Initialize(RequestId.string("init"),
@@ -229,7 +264,6 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       assert(names("refresh").contains("shout"))
       assertEquals(backend.loaded_theories, Set("Loaded"))
       assert(connection.drainAndClose().drained)
-      startup.shutdown()
     }
   }
 

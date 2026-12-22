@@ -23,6 +23,7 @@ object MCP_Test {
       classOf[pide.MCP_Pide_Bridge_Tests],
       classOf[MCP_Connection_Kernel_Tests],
       classOf[MCP_Connection_Runtime_Tests],
+      classOf[MCP_Server_State_Tests],
       classOf[MCP_Protocol_Tests],
       classOf[MCP_Readiness_Tests],
       classOf[MCP_Tools_Tests],

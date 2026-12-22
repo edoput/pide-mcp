@@ -361,7 +361,7 @@ object MCP_Server {
   ): Unit =
     ConnectionRuntime.buffered(
       readiness, in, out, progress, session_name, session_dirs, theory,
-      install_changed_sender, on_shutdown, policy,
+      install_changed_sender, _ => (), on_shutdown, policy,
       ConnectionKernel.ServerInfo(server_name, server_version)).serve()
 
   def serve(
@@ -396,41 +396,67 @@ object MCP_Server {
       case exn: Throwable => throw Startup_Error(stage, exn, context)
     }
 
-  /* Startup publication and callback installation share the shutdown lock.
-     Send catalogue invalidation only after publication, outside that lock. */
-  private[mcp] final class Startup_Readiness(message: String, context: String = "") {
-    private case class State(readiness: Readiness,
-      sender: Option[String => Unit] = None, shutting_down: Boolean = false)
-    private val cell = Synchronized(State(Not_Ready(message)))
-    private var stage = message
-    def readiness: Readiness = cell.value.readiness
-    def enter(next: String): Unit = {
-      stage = next
-      update(Not_Ready(next))
+  /* The one state of the server process, see mcp_server_state.scala.  Startup
+     publication, callback installation and quitting share its lock, and each change
+     of state is one JFR event.  Send catalogue invalidation only after publication,
+     outside that lock. */
+  private[mcp] final class Startup_Readiness(stage: String, context: String = "") {
+    private case class State(server: Server_State, since: Long,
+      sender: Option[String => Unit] = None)
+
+    private def move(old: State, server: Server_State): State = {
+      val now = System.nanoTime()
+      ServerStateEvent.commit(Some(old.server), server, now - old.since)
+      old.copy(server = server, since = now)
     }
+
+    private val cell = {
+      val first = Server_State.Starting(stage)
+      ServerStateEvent.commit(None, first, 0L)
+      Synchronized(State(first, System.nanoTime()))
+    }
+
+    def state: Server_State = cell.value.server
+    def readiness: Readiness = state.serving.readiness
+
+    def enter(next: String): Unit =
+      cell.change(s => s.server match {
+        case Server_State.Starting(stage) if stage != next => move(s, Server_State.Starting(next))
+        case _ => s
+      })
+
     def step[A](next: String)(body: => A): A = {
       enter(next)
       startup_step(next, context)(body)
     }
-    def failure(exn: Throwable): Startup_Error = exn match {
-      case problem: Startup_Error => problem
-      case _ => Startup_Error(stage, exn, context)
-    }
+
+    def fail(exn: Throwable): Startup_Error =
+      cell.change_result { s =>
+        val problem = (exn, s.server.serving) match {
+          case (problem: Startup_Error, _) => problem
+          case (_, Server_State.Starting(stage)) => Startup_Error(stage, exn, context)
+          case _ => Startup_Error("startup", exn, context)
+        }
+        val next = s.server match {
+          case _: Server_State.Starting => move(s, Server_State.Start_Failed(problem))
+          case _ => s
+        }
+        (problem, next)
+      }
+
     def report_failure(exn: Throwable, progress: Progress): Startup_Error = {
-      val problem = failure(exn)
-      update(Failed(problem))
+      val problem = fail(exn)
       progress.echo_error_message(problem.render)
       problem
     }
-    def update(value: Readiness): Unit =
-      cell.change(s => if (s.shutting_down) s else s.copy(readiness = value))
 
     def publish_ready(backend: MCP_Backend): Boolean = {
       val (accepted, sender) = cell.change_result { s =>
-        if (s.shutting_down) ((false, Option.empty[String => Unit]), s)
-        else {
-          s.sender.foreach(backend.set_changed_handler)
-          ((true, s.sender), s.copy(readiness = Ready(backend)))
+        s.server match {
+          case _: Server_State.Starting =>
+            s.sender.foreach(backend.set_changed_handler)
+            ((true, s.sender), move(s, Server_State.Ready(backend)))
+          case _ => ((false, Option.empty[String => Unit]), s)
         }
       }
       if (accepted) sender.foreach(_("tools")) else backend.stop()
@@ -439,28 +465,36 @@ object MCP_Server {
 
     def install_changed_sender(sender: String => Unit): Unit = {
       val ready = cell.change_result { s =>
-        if (s.shutting_down) (false, s)
-        else {
-          val ready = s.readiness match {
-            case Ready(backend) => backend.set_changed_handler(sender); true
-            case _ => false
-          }
-          (ready, s.copy(sender = Some(sender)))
+        s.server match {
+          case Server_State.Ready(backend) =>
+            backend.set_changed_handler(sender)
+            (true, s.copy(sender = Some(sender)))
+          case _: Server_State.Serving => (false, s.copy(sender = Some(sender)))
+          case _ => (false, s)
         }
       }
       if (ready) sender("tools")
     }
 
-    def shutdown(): Unit = {
-      val backend = cell.change_result { s =>
-        val backend = if (s.shutting_down) None else s.readiness match {
-          case Ready(backend) => Some(backend)
-          case _ => None
-        }
-        (backend, s.copy(shutting_down = true))
+    /* The first cause counts. */
+    def quit(cause: Quit_Cause): Unit =
+      cell.change(s => s.server match {
+        case serving: Server_State.Serving => move(s, Server_State.Quitting(cause, serving))
+        case _ => s
+      })
+
+    /* After quit, no backend can become ready any more. */
+    def stop_backend(): Unit =
+      state match {
+        case Server_State.Quitting(_, Server_State.Ready(backend)) => backend.stop()
+        case _ =>
       }
-      backend.foreach(_.stop())
-    }
+
+    def stopped(exit_code: Int): Unit =
+      cell.change(s => s.server match {
+        case Server_State.Quitting(_, serving) => move(s, Server_State.Stopped(exit_code, serving))
+        case _ => s
+      })
   }
 
   private[mcp] def validate_target(options: Options, session_name: String,
@@ -520,28 +554,62 @@ object MCP_Server {
        9. Root processing: load and pin its dependencies; require successful consolidation.
        10. Bridge verification: require the existing startup handshake to succeed.
        11. Readiness: publish the backend, then invalidate the catalogue outside the lock.
+
+       The recording starts before the first state and is saved after the last one.
     */
+    val recording = MCP_Recording.start(progress)
     val startup = new Startup_Readiness("configuration",
       "Session " + quote(session_name) + ", requested root " + quote(theory))
-    val policy = Exn.capture {
-      startup.step("configuration") {
+    val result = Exn.capture {
+      val policy = preflight(options, session_name, session_dirs, theory, startup, progress)
+      boot_and_serve(options, session_name, session_dirs, theory, startup, policy, progress)
+    }
+    startup.stopped(result match {
+      case Exn.Res(()) => Process_Result.RC.ok
+      case Exn.Exn(exn) => Exn.failure_rc(exn)
+    })
+    recording.foreach(_.save(MCP_Recording.directory))
+    Exn.release(result)
+  }
+
+  private def preflight(
+    options: Options,
+    session_name: String,
+    session_dirs: List[Path],
+    theory: String,
+    startup: Startup_Readiness,
+    progress: Progress
+  ): ConnectionPolicy =
+    try {
+      val policy = startup.step("configuration") {
         val issues = MCP_Config.check(session_dirs)
         if (issues.nonEmpty) throw MCP_Config.failure(issues)
         validatedConnectionPolicy(options)
       }
-    } match {
-      case Exn.Res(value) => value
-      case Exn.Exn(exn) => error(startup.failure(exn).render)
+      validate_target(options, session_name, session_dirs, theory, startup, progress)
+      policy
     }
-    try validate_target(options, session_name, session_dirs, theory, startup, progress)
-    catch { case problem: Startup_Error => error(problem.render) }
+    catch {
+      case problem: Startup_Error =>
+        startup.fail(problem)
+        startup.quit(Quit_Cause.Start_Failed)
+        error(problem.render)
+    }
 
+  private def boot_and_serve(
+    options: Options,
+    session_name: String,
+    session_dirs: List[Path],
+    theory: String,
+    startup: Startup_Readiness,
+    policy: ConnectionPolicy,
+    progress: Progress
+  ): Unit = {
     Future.fork {
       Exn.capture {
         startup.step("image preparation/build") {
           MCP_Session.build(options, session_name, session_dirs, progress)
         }
-        startup.enter("prover startup")
         MCP_Session.boot(options, session_name, session_dirs, theory,
           McpBridgeProfile.base, progress, on_stage = startup.enter)
       } match {
@@ -557,7 +625,7 @@ object MCP_Server {
       () => startup.readiness, progress,
       sessionName = session_name, sessionDirs = session_dirs, theory = theory,
       installChangedSender = startup.install_changed_sender,
-      onShutdown = () => startup.shutdown(), policy = policy,
+      onQuit = startup.quit, onShutdown = () => startup.stop_backend(), policy = policy,
       serverInfo = ConnectionKernel.ServerInfo(server_name, server_version)).serve()
   }
 }

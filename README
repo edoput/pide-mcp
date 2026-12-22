@@ -85,6 +85,16 @@ editor_output_state, which would add proof states to the entries. These preferen
 over the user's $ISABELLE_HOME_USER/etc/preferences, which still counts for every
 other option. `mcp_server -o NAME=VAL` wins over both.
 
+Recording
+---------
+Each server records its changes of state with Java Flight Recorder: the stages of the
+start, ready, quitting and stopped. When it stops by itself, it saves the recording in
+$ISABELLE_HOME_USER/mcp/recordings. Nothing deletes old files. The JDK of Isabelle
+prints a recording, and copies the one of a running server:
+
+    jfr print --events isabelle.mcp.ServerState FILE.jfr
+    jcmd PID JFR.dump name=mcp filename=/ABSOLUTE/FILE.jfr
+
 Startup diagnostics
 -------------------
 Run with -v to include Isabelle-resolved heap inputs on stderr:

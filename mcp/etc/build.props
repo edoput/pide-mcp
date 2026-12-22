@@ -40,6 +40,8 @@ sources = \
   src/tools/find_theories.scala \
   src/tools/doc_list.scala \
   src/tools/doc_read.scala \
+  src/mcp_server_state.scala \
+  src/mcp_recording.scala \
   src/mcp_server.scala
 
 # service providers: subclasses of isabelle.Isabelle_System.Service,

@@ -17,6 +17,7 @@ import java.io.{BufferedReader, PrintStream}
 private[mcp] final class ConnectionRuntime private (
   val connection: ConnectionKernel,
   progress: Progress,
+  onQuit: Quit_Cause => Unit,
   onShutdown: () => Unit
 ) {
   private var serving = false
@@ -29,22 +30,22 @@ private[mcp] final class ConnectionRuntime private (
   def serve(): Unit = {
     claimConnection()
     var failure: Option[Throwable] = None
+    var cause = Quit_Cause.Interrupted
+    def closed: Boolean =
+      connection.phase == ConnectionLifecycle.Closing ||
+      connection.phase == ConnectionLifecycle.Closed
     try {
-      var finished = false
-      while (!finished && connection.phase != ConnectionLifecycle.Closing &&
-          connection.phase != ConnectionLifecycle.Closed) {
-        connection.receiveAndExecute() match {
-          case None => finished = true
-          case Some(_) => ()
-        }
-      }
+      while (!closed && connection.receiveAndExecute().isDefined) {}
+      cause = if (closed) Quit_Cause.Connection_Closed else Quit_Cause.Input_Closed
     }
     catch {
       case exn: Throwable if !Exn.is_interrupt(exn) =>
+        cause = Quit_Cause.Connection_Failed
         progress.echo_error_message("mcp_server: connection failed: " + Exn.message(exn))
         failure = Some(exn)
     }
     finally {
+      onQuit(cause)
       /* The kernel owns the one terminal deadline and response-write barrier.
          Backend teardown is deliberately sequenced afterward. */
       val policy = connection.policy
@@ -84,12 +85,13 @@ private[mcp] object ConnectionRuntime {
     sessionDirs: List[Path],
     theory: String,
     installChangedSender: (String => Unit) => Unit,
+    onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     policy: ConnectionPolicy,
     serverInfo: ConnectionKernel.ServerInfo
   ): ConnectionRuntime =
     production(readiness, StdioDataPlane.standard(), progress, sessionName, sessionDirs,
-      theory, installChangedSender, onShutdown, policy, serverInfo)
+      theory, installChangedSender, onQuit, onShutdown, policy, serverInfo)
 
   def buffered(
     readiness: () => McpApplication.Readiness,
@@ -100,12 +102,13 @@ private[mcp] object ConnectionRuntime {
     sessionDirs: List[Path],
     theory: String,
     installChangedSender: (String => Unit) => Unit,
+    onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     policy: ConnectionPolicy,
     serverInfo: ConnectionKernel.ServerInfo
   ): ConnectionRuntime =
     production(readiness, new BufferedDataPlane(input, output), progress, sessionName,
-      sessionDirs, theory, installChangedSender, onShutdown, policy, serverInfo)
+      sessionDirs, theory, installChangedSender, onQuit, onShutdown, policy, serverInfo)
 
   private def production(
     readiness: () => McpApplication.Readiness,
@@ -115,6 +118,7 @@ private[mcp] object ConnectionRuntime {
     sessionDirs: List[Path],
     theory: String,
     installChangedSender: (String => Unit) => Unit,
+    onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     policy: ConnectionPolicy,
     serverInfo: ConnectionKernel.ServerInfo
@@ -130,7 +134,7 @@ private[mcp] object ConnectionRuntime {
         log = message => progress.echo_error_message("mcp_server: " + message))
 
     compose(policy, dataPlane, rules, scheduler, deadlines, application,
-      invariantPolicy, progress, installChangedSender, onShutdown, serverInfo)
+      invariantPolicy, progress, installChangedSender, onQuit, onShutdown, serverInfo)
   }
 
   /* Package-visible test composition uses the same root with deterministic
@@ -146,6 +150,7 @@ private[mcp] object ConnectionRuntime {
     invariantPolicy: InvariantPolicyFactory,
     progress: Progress,
     installChangedSender: (String => Unit) => Unit,
+    onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     serverInfo: ConnectionKernel.ServerInfo
   ): ConnectionRuntime = {
@@ -172,6 +177,6 @@ private[mcp] object ConnectionRuntime {
       }
     }
 
-    new ConnectionRuntime(connection, progress, onShutdown)
+    new ConnectionRuntime(connection, progress, onQuit, onShutdown)
   }
 }

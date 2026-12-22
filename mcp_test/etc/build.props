@@ -29,6 +29,7 @@ sources = \
   src/mcp_pide_bridge_tests.scala \
   src/mcp_connection_kernel_tests.scala \
   src/mcp_connection_runtime_tests.scala \
+  src/mcp_server_state_tests.scala \
   src/mcp_tool_context_tests.scala \
   src/mcp_document_model_tests.scala \
   src/mcp_edit_theory_tests.scala \
