@@ -239,6 +239,13 @@ claims:
   statement: The outcome of a command is known also when its entry is not shown.
   layers:
   - scala-unit
+- id: T28
+  kind: test
+  state: active
+  statement: A command that is neither proof nor diagnostic counts as theory, so each
+    warning can be asked for.
+  layers:
+  - scala-unit
 spec_refinements:
 - id: R1
   state: folded

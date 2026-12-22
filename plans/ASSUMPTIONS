@@ -259,3 +259,4 @@ verify#T24              bridge                    The text of one reply does not
 verify#T25              bridge                    A command that still runs when the wait ends is reported as unfinished.
 verify#T26              scala-unit                An information message on a command that states a goal is a hint and is reported without a request. On another command it is ordinary output.
 verify#T27              scala-unit                The outcome of a command is known also when its entry is not shown.
+verify#T28              scala-unit                A command that is neither proof nor diagnostic counts as theory, so each warning can be asked for.
