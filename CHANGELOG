@@ -1,3 +1,18 @@
+2026-12-23 — the server has one state, and records its changes
+=============================================================
+
+The state of the server was spread over a readiness value, a stage and a flag. Now
+there is one: Starting(stage), Ready, Start failed, Quitting(cause), Stopped(exit code).
+Clients see the same replies, and the exit codes are the same.
+
+Each change is a Java Flight Recorder event. The recording is saved in
+$ISABELLE_HOME_USER/mcp/recordings when the server stops by itself, one file for each
+server; nothing deletes old files. A signal ends the server without a saved file.
+
+The log of the JVM now goes to stderr. Before, a warning of the JVM went to stdout,
+into the messages for the client. New decision D-2026-12-23-server-state, new plan
+plans/server_state.
+
 2026-12-22 — one ID follows a request through the server
 =======================================================
 

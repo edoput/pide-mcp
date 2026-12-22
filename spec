@@ -204,6 +204,20 @@ server:startup and server:shutdown. These have no quotes, so no client ID equals
 The text only says for whom work is done. The connection alone answers and cancels
 requests, with its typed IDs and completion tokens.
 
+State of the server process
+---------------------------
+id: D-2026-12-23-server-state
+The server process has one explicit state: Starting with a stage, Ready, Start failed,
+Quitting with a cause, and Stopped with an exit code. The readiness that a client sees
+is a view of it. After a failed start the server serves until the client closes its
+input. The server enters Quitting before it waits for the requests in flight, and
+these still use the prover.
+
+Each change is one Java Flight Recorder event, isabelle.mcp.ServerState. The recording
+is always on, has the name mcp and at most about 20 MB, and is saved when the server
+stops by itself. It is a diagnostic: without it the server works the same. The JVM
+writes its own warnings to stderr, because stdout belongs to the client.
+
 Root catalogue and invocation target
 ------------------------------------
 id: D-2026-09-10-root-catalogue-and-invocation-target
