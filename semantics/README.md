@@ -141,6 +141,7 @@ Preconditions, for each named theory `t`:
 | P1 | `t` is in M or in H. | read it first |
 | P2 | One theory, in M: its revision equals `expected_revision`. | stale revision, read again |
 | P3 | Each ancestor is in M or in H. By I2 this is false only when an import cannot be found. | import not found, with its name |
+| P3a | Neither `t` nor an ancestor in M sets options in its header. | options are not supported, with the theory and the options |
 | P4 | The range, if given, is inside the text in M. | range outside the text |
 | P5 | For `t` and each ancestor in M, the file on disk has the same text as M. | changed on disk, read again |
 | P6 | With a range: no command in the prefix fails, and each ancestor in M is `ok`. | failed before the range, with the messages |

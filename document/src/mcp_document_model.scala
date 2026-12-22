@@ -128,9 +128,10 @@ sealed case class MCP_Document_Model(
   /* check_thy never throws: a malformed header comes back as a header carrying
      its errors, which is what lets an agent edit a theory into and out of a
      broken state without the call failing. */
-  def node_header: Document.Node.Header =
-    pide_session.resources.special_header(node_name) getOrElse
-      pide_session.resources.check_thy(node_name, Scan.char_reader(text))
+  def node_header: Resources.Thy =
+    (pide_session.resources.special_thy(node_name) getOrElse
+      pide_session.resources.check_thy(node_name, Scan.char_reader(text)))
+        .eval_conditions(pide_session.conditions)
 
 
   /* edits */

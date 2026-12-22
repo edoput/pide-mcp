@@ -67,7 +67,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     val assignment = snapshot.state.the_assignment(snapshot.version).check_finished
     for {
       command <- snapshot.node.commands.iterator.filterNot(_.is_ignored).toList
-      exec <- assignment.command_execs.getOrElse(command.id, Nil).headOption.toList
+      exec <- assignment.get(command.id).headOption.toList
     } yield (command.span.name + " " + command.source.trim.take(30), exec)
   }
 
@@ -253,6 +253,34 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       expect_ok(write(thy,
         theory_text("WriteMismatch", "lemma write_mismatch: \"True\" by simp")))
       assert(expect_ok(verify(thy)).contains("WriteMismatch: ok"))
+    }
+  }
+
+  /* options in the header can leave proofs or the whole body unchecked */
+
+  private def with_header_options(text: String, options: String): String =
+    text.replace("\nbegin", "\n  options [" + options + "]\nbegin")
+
+  spec_test("a theory that sets options in its header is refused, also as an import",
+      covers = List("verify#T29")) {
+    Isabelle_System.with_tmp_dir("header-options") { dir =>
+      def path(name: String): String = File.standard_path(dir + Path.basic(name + ".thy"))
+      val base = path("OptionsBase")
+      val top = path("OptionsTop")
+      val good = theory_text("OptionsBase", "lemma options_base: \"True\" by simp")
+      val wrong = theory_text("OptionsBase", "lemma options_base: \"False\" by simp")
+      for (options <- List("skip_proofs = true", "condition = false", "condition_proofs = false")) {
+        expect_ok(write(base, with_header_options(wrong, options)))
+        expect_error(verify(base), containing = options.takeWhile(_ != ' '))
+      }
+      expect_ok(write(top,
+        theory_text("OptionsTop", "").replace("imports Main", "imports Main OptionsBase")))
+      expect_error(verify(top), containing = "OptionsBase")
+      expect_error(verify(top), containing = "does not support options in a theory header")
+      /* the prover evaluated nothing of it, and it recovers without the options */
+      assertEquals(command_execs(node_of(base)), Nil)
+      expect_ok(write(base, good))
+      assert(expect_ok(verify(top)).contains("OptionsTop: ok"))
     }
   }
 
@@ -470,7 +498,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
   spec_test("a disk edit during verification belongs to the next request",
       covers = List("edit_theory#T15")) {
     with_fixture("CapturedRevision",
-        "ML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>") { (_, thy) =>
+        "ML \\<open>Time.sleep (Time.fromSeconds 3)\\<close>") { (_, thy) =>
       val original = File.read(Path.explode(thy))
       val expected = revision(expect_ok(session.read_theory(ctx, thy)))
       val checking = Future.fork(session.verify(ctx, thy, expected))
@@ -497,7 +525,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     val source = Path.explode(path)
     val original = File.read(source)
     val slow = original.replace("\nend\n",
-      "\nML \\<open>OS.Process.sleep (Time.fromSeconds 3)\\<close>\nend\n")
+      "\nML \\<open>Time.sleep (Time.fromSeconds 3)\\<close>\nend\n")
     File.write(source, slow)
     val expected = MCP_Document_Model.revision(slow)
     assertEquals(revision(expect_ok(session.read_theory(ctx, path))), expected)
@@ -526,7 +554,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     val source = Path.explode(path)
     val original = File.read(source)
     File.write(source, original.replace("\nend\n",
-      "\nML \\<open>OS.Process.sleep (Time.fromSeconds 5)\\<close>\nend\n"))
+      "\nML \\<open>Time.sleep (Time.fromSeconds 5)\\<close>\nend\n"))
     try {
       val slow = revision(expect_ok(session.read_theory(ctx, path)))
       val started = Time.now()

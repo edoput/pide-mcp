@@ -27,10 +27,10 @@ def flatpak(branch, **installation):
 
 PROFILES = {
     "native": {"installation": ["isabelle"], "server": SERVER},
-    "desktop": flatpak("2025-2"),
+    "desktop": flatpak("2026"),
     "desktop-2025-2": flatpak("2025-2"),
     "desktop-2026": flatpak("2026"),
-    "codex": flatpak("2025-2", command=HOST_SPAWN),
+    "codex": flatpak("2026", command=HOST_SPAWN),
     "codex-2025-2": flatpak("2025-2", command=HOST_SPAWN),
     "codex-2026": flatpak("2026", command=HOST_SPAWN),
 }

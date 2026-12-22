@@ -6,9 +6,10 @@ for theory checking and user-declared ML tools. Progress goes to stderr.
 
 Requirements and installation
 -----------------------------
-Use Isabelle2025-2. The project launcher discovers the current checkout,
-registers its components in checkout-private state, verifies compatible base
-heaps, and then runs the requested Isabelle command:
+Use Isabelle2026; the branch 2025-2 has the last version for Isabelle2025-2.
+The project launcher discovers the current checkout, registers its components
+in checkout-private state, verifies compatible base heaps, and then runs the
+requested Isabelle command:
 
     tools/isabelle --profile desktop -- build -b MCP-HOL
     tools/isabelle --profile desktop -- mcp_server
@@ -34,7 +35,7 @@ A settings file is ordinary Python data. For example:
     DEFAULT_PROFILE = "native"
     PROFILES = {
         "native": {
-            "installation": ["/opt/Isabelle2025-2/bin/isabelle"],
+            "installation": ["/opt/Isabelle2026/bin/isabelle"],
             "server": {
                 "session": "MCP-HOL",
                 "theory": "MCP-HOL.MCP",

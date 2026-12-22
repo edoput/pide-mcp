@@ -260,3 +260,4 @@ verify#T25              bridge                    A command that still runs when
 verify#T26              scala-unit                An information message on a command that states a goal is a hint and is reported without a request. On another command it is ordinary output.
 verify#T27              scala-unit                The outcome of a command is known also when its entry is not shown.
 verify#T28              scala-unit                A command that is neither proof nor diagnostic counts as theory, so each warning can be asked for.
+verify#T29              bridge                    A theory with options in its header is refused, the error names the theory and its options, also when only an import has them, and the prover evaluate

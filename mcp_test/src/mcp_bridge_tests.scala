@@ -300,7 +300,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
           "mcp_tool document_probe (description \\<open>document fixture\\<close>) " +
           "for input \\<open>input\\<close> :: \\<open>string\\<close> " +
           "= run \\<open>fn _ => fn {input} => input\\<close>\n" +
-          "ML \\<open>OS.Process.sleep (Time.fromReal 2.0)\\<close>\nend\n")
+          "ML \\<open>Time.sleep (Time.fromReal 2.0)\\<close>\nend\n")
         val loading = Future.fork(read_and_verify(session, thy_path(dir, name)))
         try {
           assert(changed.await(5, TimeUnit.SECONDS), "declaration notification was not delivered")
@@ -356,7 +356,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
 
   spec_test("bridge: canonical root context equals an explicitly validated locator",
       verifies = List("context_locator#A2", "context_locator#I1")) {
-    /* Thy_Info keying mixes qualified and unqualified names, so take the
+    /* Theory name keying mixes qualified and unqualified names, so take the
        canonical spelling from the session itself */
     val locator = expect_ok(session.root_context(Tool_Context.detached))
     assertEquals(session.check_context(Tool_Context.detached, locator), MCP_Session.Ok(locator))
@@ -501,7 +501,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
      deterministic where a "slow proof" would be fragile. */
   private def slow_theory(name: String, seconds: Int): String =
     "theory " + name + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
-      "ML \\<open>OS.Process.sleep (Time.fromSeconds " + seconds + ")\\<close>\nend\n"
+      "ML \\<open>Time.sleep (Time.fromSeconds " + seconds + ")\\<close>\nend\n"
 
   /* The soundness obligation. Use_Theories_Result.ok is `failed == 0`, and
      Headless returns every node when it stops early -- so a theory that never
@@ -527,7 +527,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       val marks = dir + Path.basic("marks")
       val command =
         "ML \\<open>File.append (Path.explode " + quote(marks.implode) + ") \"started\\n\"; " +
-          "OS.Process.sleep (Time.fromSeconds 3)\\<close>\n"
+          "Time.sleep (Time.fromSeconds 3)\\<close>\n"
       File.write(dir + Path.basic("SlowContinued.thy"),
         "theory SlowContinued\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" + command * 4 + "end\n")
       val a = revision(
@@ -802,7 +802,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   spec_test("a command that still runs is unfinished, and its error is not lost",
       covers = List("verify#T25")) {
     with_fixture_dir("StillRunning" -> wave2_theory("StillRunning",
-      ml("ML", "Output.error_message \"early error\"; OS.Process.sleep (Time.fromSeconds 15)")
+      ml("ML", "Output.error_message \"early error\"; Time.sleep (Time.fromSeconds 15)")
     )) { dir =>
       val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(6))
       val reply = expect_error(read_and_verify(session, thy_path(dir, "StillRunning"), ctx),
@@ -830,7 +830,7 @@ class MCP_Run_Tool_Async_Tests
         "ML \\<open>val lifecycle = Synchronized.var \"deadline lifecycle\" \"idle\";\\<close>\n" +
         "mcp_tool slow (description \\<open>slow fixture\\<close>) :: \\<open>unit\\<close> = run \\<open>fn _ => fn () => let " +
         "val _ = Synchronized.change lifecycle (K \"started\"); " +
-        "val result = Exn.capture_body (fn () => (OS.Process.sleep (Time.fromReal 5.0); \"done\")); " +
+        "val result = Exn.capture_body (fn () => (Time.sleep (Time.fromReal 5.0); \"done\")); " +
         "val _ = Thread_Attributes.uninterruptible_body (fn _ => Synchronized.change lifecycle " +
         "(K (if (case result of Exn.Exn exn => Exn.is_interrupt exn | Exn.Res _ => false) then \"interrupted\" else \"finished\"))); " +
         "in Exn.release result end\\<close> (annotations mutating)\n" +

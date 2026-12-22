@@ -54,9 +54,9 @@ object Verify_Report {
   enum Group { case theory, proof, diagnostic }
 
   private val groups: Map[String, Group] =
-    (Keyword.theory.toList.map(_ -> Group.theory) :::
-      Keyword.proof.toList.map(_ -> Group.proof) :::
-      Keyword.diag.toList.map(_ -> Group.diagnostic)).toMap
+    (Keyword.theory_kinds.toList.map(_ -> Group.theory) :::
+      Keyword.proof_kinds.toList.map(_ -> Group.proof) :::
+      Keyword.diag_kinds.toList.map(_ -> Group.diagnostic)).toMap
 
   /** Whatever is neither proof nor diagnostic counts as theory, for example a
     * section heading or text that is not a command: no warning is unreachable. */
@@ -92,7 +92,7 @@ object Verify_Report {
   /** The automatic tools (src/Tools/try.ML) attach what they find to the command
     * that states the goal.  Other commands use this kind for ordinary output. */
   private def is_hint(command: Command, states: List[Command.State]): Boolean =
-    command.span.is_keyword_kind(Keyword.theory_goal) &&
+    command.span.is_keyword_kind(Keyword.theory_goal_kinds) &&
       states.exists(_.results.iterator.exists({ case (_, msg) => Protocol.is_information(msg) }))
 
 
@@ -128,8 +128,8 @@ object Verify_Report {
   ): Unit = {
     val begin = buffer.length
     new_line(buffer)
-    buffer.append("  line ").append(entry.line).append(" (").append(entry.name)
-    for (problem <- entry.problems) buffer.append(", ").append(problem)
+    buffer.append("  line " + entry.line + " (" + entry.name)
+    for (problem <- entry.problems) buffer.append(", " + problem)
     buffer.append(")")
     val head = buffer.length
     buffer.append(": ")
@@ -241,7 +241,7 @@ object Verify_Report {
     buffer.append(revision_line)
     for ((node_name, status) <- awaited.nodes) {
       new_line(buffer)
-      buffer.append(node_name.theory).append(": ").append(node_verdict(status))
+      buffer.append(node_name.theory + ": " + node_verdict(status))
       commands(buffer, awaited,
         Document.Node.Commands.starts_pos(
           awaited.version.nodes(node_name).commands.iterator,

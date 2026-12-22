@@ -124,7 +124,7 @@ fun source_info pos =
       (case Position.line_of pos of
         SOME line => line
       | NONE => error ("spec_test has no source line" ^ Position.here pos));
-    val source_sha1 = "sha1:" ^ SHA1.rep (SHA1.digest (File.read (Path.explode source_path)));
+    val source_sha1 = "sha1:" ^ Message_Digest.rep (SHA1.digest (File.read (Path.explode source_path)));
   in (source_path, source_line, source_sha1) end;
 
 fun declare (name, pos) verifies covers thy =
@@ -173,7 +173,7 @@ fun export_tests thy =
   in () end;
 
 val _ =
-  (Theory.setup o Thy_Info.add_presentation) (fn _ => export_tests);
+  (Theory.setup o Thy_Presentation.add_hook) (fn _ => export_tests);
 
 val _ =
   Theory.setup

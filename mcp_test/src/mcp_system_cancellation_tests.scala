@@ -248,7 +248,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       Isabelle_System.with_tmp_dir("system-short-budget") { dir =>
         val file = dir + Path.basic("SystemShortBudget.thy")
         File.write(file, "theory SystemShortBudget imports \"MCP-Tools.MCP_Tools\" begin\n" +
-          "ML \\<open>OS.Process.sleep (Time.fromSeconds 2)\\<close>\nend\n")
+          "ML \\<open>Time.sleep (Time.fromSeconds 2)\\<close>\nend\n")
         val rev = revision(expect_ok(backend.read_theory(Tool_Context.detached, file.implode, "", "")))
         val args = List("file_path" -> file.implode, "expected_revision" -> rev)
         val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.15))
@@ -272,7 +272,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       val top = dir + Path.basic("SystemCancelTop.thy")
       val ml =
         "val _ = File.append (Path.explode " + quote(marks.implode) + ") \"started\\n\"; " +
-        "val res = Exn.capture (fn () => OS.Process.sleep (Time.fromSeconds 3)) (); " +
+        "val res = Exn.capture (fn () => Time.sleep (Time.fromSeconds 3)) (); " +
         "val _ = Thread_Attributes.uninterruptible_body (fn _ => File.append (Path.explode " +
         quote(marks.implode) + ") (if Exn.is_interrupt_exn res then \"interrupted\\n\" else \"completed\\n\")); " +
         "val _ = Exn.release res"

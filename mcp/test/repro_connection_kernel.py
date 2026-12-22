@@ -99,7 +99,7 @@ def run_lifecycle_readiness() -> int:
         f"theory {theory}\n"
         '  imports "MCP-Tools.MCP_Tools"\n'
         "begin\n"
-        "ML \\<open>OS.Process.sleep (seconds 5.0)\\<close>\n"
+        "ML \\<open>Time.sleep (seconds 5.0)\\<close>\n"
         "end\n",
         encoding="utf-8",
     )

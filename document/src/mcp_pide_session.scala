@@ -35,14 +35,44 @@ object MCP_Pide_Resources {
   ): MCP_Pide_Resources = {
     val background =
       Sessions.background(options, session_name, dirs = session_dirs, progress = progress)
-    new MCP_Pide_Resources(options, background)
+    /* What Isabelle itself has to report: failures of its own threads and messages
+       it cannot place. The option system_log can send it to a file. */
+    val log = Logger.make_system_log(progress, options, default = Logger.make_progress(progress))
+    new MCP_Pide_Resources(options, background, log)
   }
 }
 
 class MCP_Pide_Resources(
   val options: Options,
-  background: Sessions.Background
-) extends Resources(background.check_errors) {
+  background: Sessions.Background,
+  log: Logger
+) extends Resources(background, background.check_errors, log) {
+  /* A theory header can set Isabelle options for its own body, for example
+     skip_proofs or condition, which leave proofs or the whole body unchecked.
+     The server does not support them, by choice (plans/verify INV12). The error
+     belongs to the header: the prover does not evaluate the body, and every check
+     of the dependencies reports it, for an import as well. Options that a session
+     sets are not in the header and stay allowed. */
+  override def check_thy(
+    node_name: Document.Node.Name,
+    reader: scala.util.parsing.input.Reader[Char],
+    more_options: Options.Update = Nil,
+    initiators: List[Document.Node.Name] = Nil,
+    command: Boolean = true,
+    strict: Boolean = true
+  ): Resources.Thy = {
+    val thy = super.check_thy(node_name, reader, more_options = more_options,
+      initiators = initiators, command = command, strict = strict)
+    thy.options.dropRight(more_options.length) match {
+      case Nil => thy
+      case options =>
+        thy.include_errors(List(
+          "The server does not support options in a theory header: theory " +
+            quote(node_name.theory) + " sets " + commas_quote(options.map(_.name)) +
+            ". Remove them from the header" + Position.here(thy.pos)))
+    }
+  }
+
   /* Resources itself has no store; Session builds its own.  This one serves
      session_heaps at startup and the export database when a theory belongs to
      an image rather than to the document. */
@@ -52,12 +82,12 @@ class MCP_Pide_Resources(
     print_mode: List[String] = Nil,
     progress: Progress = new Progress
   ): MCP_Pide_Session = {
-    val session_name = session_background.session_name
+    val session_name = current_background.session_name
     val session = new MCP_Pide_Session(session_name, options, this)
-    val session_heaps = store.session_heaps(session_background, logic = session_name)
+    val session_heaps = store.session_heaps(current_background, logic = session_name)
     progress.echo("Starting session " + session_name + " ...")
     Isabelle_Process.start(
-      options, session, session_background, session_heaps, modes = print_mode).await_startup()
+      options, session, current_background, session_heaps, modes = print_mode).await_startup()
     session
   }
 }
@@ -68,6 +98,7 @@ class MCP_Pide_Session(
   _resources: MCP_Pide_Resources
 ) extends isabelle.Session {
   override def session_options: Options = _session_options
+  override def interactive: Boolean = true
   override def resources: MCP_Pide_Resources = _resources
 
   override def toString: String = session_name

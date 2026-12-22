@@ -1502,7 +1502,7 @@ class MCP_Config_Tests extends MCP_Suite {
     Isabelle_System.with_tmp_dir("mcp_root_preflight") { dir =>
       File.write(dir + Path.basic("Outside.thy"),
         "theory Outside imports Main begin\nthis_is_not_a_valid_command\nend\n")
-      val resources = Headless.Resources.make(MCP_Test_Config.options, "HOL")
+      val resources = Headless.Resources.make(MCP_Test_Config.options, "HOL", log = Logger.none)
       val imported = MCP_Session.resolve_root(resources, "HOL", dir.implode, "Outside")
       assert(!resources.loaded_theory(imported))
       assertEquals(imported.path, dir + Path.basic("Outside.thy"))

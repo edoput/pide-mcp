@@ -56,7 +56,7 @@ object Doc_Catalog {
           val source =
             variants.get(entry.name) match {
               case Some(sess) => sess
-              case None => if (entry.path.is_pdf) "pdf only" else "plain"
+              case None => if (File.is_pdf(entry.path)) "pdf only" else "plain"
             }
           Entry(entry.name, entry.title, source, entry.path)
         })

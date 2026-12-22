@@ -53,6 +53,10 @@ invariants:
 - id: INV11
   statement: The reply buffer belongs to the session and is used only under the document
     lock. Only its memory outlives a call; no snapshot, state or command does.
+- id: INV12
+  statement: A theory that sets options in its header is refused, the theory itself and
+    each import that is not in a heap image. Such options can leave proofs or the whole
+    body unchecked. Not supporting them is a choice, not a limit of Isabelle.
 - id: INV7
   statement: The tool is named verify. check_theory was named from an implementation
     verb rather than from the agent's question; it is removed, not aliased.
@@ -246,6 +250,14 @@ claims:
     warning can be asked for.
   layers:
   - scala-unit
+- id: T29
+  kind: test
+  state: active
+  statement: A theory with options in its header is refused, the error names the theory
+    and its options, also when only an import has them, and the prover evaluates nothing
+    of it. Without the options it checks.
+  layers:
+  - bridge
 spec_refinements:
 - id: R1
   state: folded

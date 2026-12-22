@@ -6,3 +6,7 @@ auto_nitpick = true
 
 (* The proof state is not part of the output of a command. *)
 editor_output_state = false
+
+(* System messages of Isabelle go to the log of the server, not to each build.
+   "-o system_log=FILE" sends both to a file. *)
+system_log = ""

@@ -30,7 +30,7 @@ class MCP_Verify_Report_Tests extends MCP_Suite {
       Command(Document_ID.make(), Document.Node.Name("T"), Command.Blobs_Info.empty, span)
     val state =
       output.foldLeft(Command.State(command))((st, msg) =>
-        st.accumulate(Date.now(), _ == command.id, (_, _) => None, msg, XML.Cache.none))
+        st.accumulate(Logger.none, Date.now(), _ == command.id, (_, _) => None, msg, XML.Cache.none))
     val buffer = new java.lang.StringBuilder
     val entry =
       Verify_Report.command(buffer, command, Token.Pos.file("T.thy"), List(state), show)

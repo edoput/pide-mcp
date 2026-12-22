@@ -156,8 +156,7 @@ object MCP_Session {
         val command = snapshot.node.commands.iterator.filterNot(_.is_ignored).toList.lastOption
           .getOrElse(error("MCP root document has no final command"))
         if (command.span.name != "end") error("MCP root document has no final end command")
-        val exec = snapshot.state.the_assignment(snapshot.version).check_finished.command_execs
-          .getOrElse(command.id, Nil).headOption.getOrElse(error("MCP root end command has no evaluation"))
+        val exec = snapshot.state.the_assignment(snapshot.version).check_finished.get(command.id).headOption.getOrElse(error("MCP root end command has no evaluation"))
         if (command.id == 0L || exec == 0L) error("MCP root selector contains an unassigned identity")
         Right(PideRootSelector(node.theory, node.node, command.id, exec))
       }
@@ -367,7 +366,7 @@ object MCP_Session {
     resources: MCP_Pide_Resources, progress: Progress
   ): Unit = {
     if (progress.verbose) {
-      val background = resources.session_background
+      val background = resources.current_background
       progress.echo("Isabelle installation: " + quote(Isabelle_System.getenv("ISABELLE_HOME")))
       progress.echo("Session: " + background.session_name)
       progress.echo("Session sources: " +
@@ -393,7 +392,7 @@ object MCP_Session {
         else if (!Long_Name.is_qualified(theory)) {
           val qualified = Long_Name.qualify(session_name, theory)
           if (resources.loaded_theory(qualified)) Some(qualified)
-          else resources.session_base.loaded_theories.keys.filter(Long_Name.base_name(_) == theory) match {
+          else resources.current_background.base.loaded_theories.keys.filter(Long_Name.base_name(_) == theory) match {
             case List(unique) => Some(unique)
             case _ => None
           }

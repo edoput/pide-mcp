@@ -97,7 +97,7 @@ end
           .find(_._1.node == original.node).map { case (node, _) => backend.session.snapshot(node) }
           .getOrElse(fail("owned root node missing"))
         val first = snapshot.node.commands.iterator.filterNot(_.is_ignored).next()
-        val firstExec = snapshot.state.the_assignment(snapshot.version).check_finished.command_execs(first.id).head
+        val firstExec = snapshot.state.the_assignment(snapshot.version).check_finished.get(first.id).head
         rejected(exchange(backend, "selector-non-end", PideBridgeV1.hello("selector-non-end",
           original.copy(command = first.id, exec = firstExec))), "no completed theory end")
 

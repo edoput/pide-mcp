@@ -162,7 +162,7 @@ class MCP_Source_Search_Tests extends MCP_Suite {
             reads += 1
             Thread.currentThread().interrupt()
             "no matching text"
-          })
+          }, progress = Tool_Context.detached.progress)
         }
         catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[String](exn) }
       assert(Exn.is_interrupt_exn(result))

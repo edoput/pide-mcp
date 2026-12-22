@@ -22,9 +22,13 @@ import isabelle.mcp.application.McpApplication
   */
 final class Bridge_Progress(cancellation: BridgeCancellation) extends Progress {
   cancellation.onCancel(() => stop())
-  /* super.stopped first: it latches Thread.interrupted(), which clears the
-     flag, and must run exactly as it would for a plain Progress. */
-  override def stopped: Boolean = super.stopped || cancellation.isCancelled
+  /* A request also stops when its thread is interrupted, which is how shutdown
+     ends direct operations.  Progress itself does not look at the thread.  The
+     test clears the interrupt flag, so the answer is latched by stop(). */
+  override def stopped: Boolean = {
+    if (Thread.interrupted()) stop()
+    super.stopped || cancellation.isCancelled
+  }
 }
 
 

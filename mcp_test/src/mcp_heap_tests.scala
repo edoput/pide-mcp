@@ -3,7 +3,7 @@
 Self-test of the MCP_Heap_Suite fixture on the smallest heap (Pure):
 the helpers' contract -- output capture and error detection -- not any
 mcp ML code. Heap suites proper (pinning fresh-process/heap-restart
-behavior such as Thy_Info keying or the segments gap) extend
+behavior such as Theory name keying or the segments gap) extend
 MCP_Heap_Suite with the heap under test.
 */
 
@@ -54,9 +54,9 @@ val _ =
     ml_check("""
       let
         val thy =
-          (case try Thy_Info.get_theory "MCP-Tools.MCP_Tools" of
+          (case try Build.get_theory "MCP-Tools.MCP_Tools" of
             SOME thy => thy
-          | NONE => Thy_Info.get_theory "MCP_Tools");
+          | NONE => Build.get_theory "MCP_Tools");
       in
         ML_Context.eval_in (SOME (Proof_Context.init_global thy)) ML_Compiler.flags Position.none
           (ML_Lex.read """ + probe_literal + """)
@@ -68,9 +68,9 @@ val _ =
       """
       let
         val thy =
-          (case try Thy_Info.get_theory \"MCP-Tools.MCP_Tools\" of
+          (case try Build.get_theory \"MCP-Tools.MCP_Tools\" of
             SOME thy => thy
-          | NONE => Thy_Info.get_theory \"MCP_Tools\");
+          | NONE => Build.get_theory \"MCP_Tools\");
         val ctxt = #2 (MCP_Context_Locator.resolve thy (MCP_Context_Locator.theory thy));
         val context = Context.Proof ctxt;
         fun check b msg = if b then () else error msg;
@@ -88,9 +88,9 @@ val _ =
     ml_check("""
       let
         val thy =
-          (case try Thy_Info.get_theory "MCP-Tools.MCP_Tools" of
+          (case try Build.get_theory "MCP-Tools.MCP_Tools" of
             SOME thy => thy
-          | NONE => Thy_Info.get_theory "MCP_Tools");
+          | NONE => Build.get_theory "MCP_Tools");
         val ctxt = Proof_Context.init_global thy;
       in
         ML_Context.eval_in (SOME ctxt) ML_Compiler.flags Position.none
@@ -142,7 +142,7 @@ class MCP_Heap_Diagnostics_Tests extends MCP_Suite {
     val resources = MCP_Pide_Resources.make(options, "MCP-HOL", session_dirs = dirs)
     lines.clear()
     MCP_Session.report_heap_inputs(resources, progress)
-    val expected = resources.store.session_heaps(resources.session_background, logic = "MCP-HOL")
+    val expected = resources.store.session_heaps(resources.current_background, logic = "MCP-HOL")
     expected.foreach(path => assert(output.contains("Resolved heap input: " +
       quote(File.platform_path(path))), output))
     assert(!expected.exists(_.file_name == "MCP-Tools"), expected.toString)

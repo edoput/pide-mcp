@@ -135,6 +135,15 @@ do. Otherwise the pending edits are sent, so the prover has the text in memory, 
 the wait starts. Results name the captured text revision. Imports, verdicts and
 messages come from the one document version that the wait ended with.
 An unchanged text revision does not imply unchanged dependencies or verification.
+A theory that sets options in its header, or an ancestor in memory that does, is
+refused, and the error names the theory and the options. Since Isabelle2026 a header can
+hold a clause such as options [skip_proofs = true] or [condition = "$NAME"], which skips
+the proofs or ignores the whole body, so an accepted theory might not have been checked.
+Not supporting the clause is our choice: its uses, such as leaving out theories that need
+an external program or a slow benchmark, are not uses of this server. It can change when
+there is one. The prover does not evaluate such a body either. Options that come from the
+session or from the command line stay allowed, and a theory that is already in a heap
+image is not inspected.
 verify does not reload the configured root: read_theory adopts a change of its
 source, and a root that a cancelled request stopped is recovered by the next request
 that needs the root. PIDE evaluates an unrelated required root asynchronously.

@@ -52,7 +52,7 @@ def test_current_canonical_labels_are_semantically_valid() -> None:
     report = validate_labels(load_repository(root))
 
     assert report.v1_plans == 12
-    assert report.claims == 189
+    assert report.claims == 190
     assert report.blockers == ()
 
 

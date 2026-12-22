@@ -387,7 +387,7 @@ abstract class MCP_Heap_Suite(logic: String) extends munit.FunSuite with MCP_Spe
         MCP_Test_Config.session_dirs.map(d => " -d " + File.bash_path(d)).mkString +
         " -l " + Bash.string(logic) +
         " -e " + Bash.string(source) +
-        " -e " + Bash.string("exit 0;"))
+        " -e " + Bash.string(Command_Line.ML_tool(Nil)))
 
   def ml_check(source: String, clue: => String = "ML evaluation failed")
       (implicit loc: munit.Location): String = {

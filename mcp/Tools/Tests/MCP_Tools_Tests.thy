@@ -138,8 +138,8 @@ val context = Context.Proof \<^context>;
 \<^assert> (Exn.is_exn (Exn.capture_body (fn () =>
   MCP_Tool.check \<^context> ("no_such_tool", Position.none))));
 (*the registration records a position: ctrl+click works*)
-val {pos, ...} =
-  Name_Space.the_entry (MCP_Tool.space_of context) "MCP_Tools_Tests.test_tool";
+val pos =
+  Name_Space.the_entry_pos (MCP_Tool.space_of context) "MCP_Tools_Tests.test_tool";
 \<^assert> (is_some (Position.line_of pos));
 (*declared tools are active by default and runnable*)
 \<^assert> (MCP_Tool.is_active context "MCP_Tools_Tests.test_tool");
@@ -496,7 +496,7 @@ val _ = check_too_large "size-error" "op" "remote_error"
 
 ML \<open>
 val tools_name =
-  the (find_first (fn n => Long_Name.base_name n = "MCP_Tools") (Thy_Info.get_names ()));
+  the (find_first (fn n => Long_Name.base_name n = "MCP_Tools") (Build.all_theories ()));
 val tools_locator = "isabelle://context/theory/" ^ tools_name;
 val (canonical, tools_ctxt) = MCP_Context_Locator.resolve_string \<^theory> tools_locator;
 val rows = decode_tools (MCP_Protocol.tools_body tools_ctxt);
@@ -555,7 +555,7 @@ mcp_tool capture_slow (description \<open>sleeps ~2s then writelns -- for the ru
     test, a fast concurrent call must not
     wait behind this one\<close>) :: "unit"
   = capture \<open>fn _ => fn () =>
-    (OS.Process.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
+    (Time.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
   (annotations mutating)
 
 ML \<open>
@@ -747,11 +747,11 @@ val _ =
     fun await _ 0 = false
       | await state attempts =
           if Synchronized.value state then true
-          else (OS.Process.sleep (seconds 0.01); await state (attempts - 1));
+          else (Time.sleep (seconds 0.01); await state (attempts - 1));
     fun inner () =
       let
         val _ = Synchronized.change inner_started (K true);
-        val result = Exn.capture_body (fn () => OS.Process.sleep (seconds 5.0));
+        val result = Exn.capture_body (fn () => Time.sleep (seconds 5.0));
         val _ =
           Thread_Attributes.uninterruptible_body (fn _ =>
             (Synchronized.change inner_completed

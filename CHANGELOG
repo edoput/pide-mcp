@@ -1,3 +1,27 @@
+2026-12-22 — a theory with options in its header is refused
+===========================================================
+
+Isabelle2026 lets a theory header set options for its own body. Some of them, such as
+skip_proofs, condition and condition_proofs, leave the proofs or the whole body
+unchecked, and skip_proofs does so without a warning. The server does not support
+the clause: verify refuses the theory, or a theory that imports it, and names the
+options, and the prover does not evaluate the body. This is a choice, because the
+clause solves no problem of this server. In Isabelle2026, 31 of the 1977 theories of
+the distribution use it, and no theory of the AFP does. Verifying one of those 31, or
+importing one that is not in a heap image, is refused.
+
+Not covered: options of the session or of the command line (-o), and a theory that
+was skipped when its heap image was built. New invariant plans/verify INV12.
+
+2026-12-22 — the server requires Isabelle2026
+=============================================
+
+The sources compile with Isabelle2026 only; the branch 2025-2 has the last version for
+Isabelle2025-2. Messages that Isabelle has about itself, such as a failure in one of its
+threads, go to the log of the server on stderr as before. The new option system_log is
+empty in mcp/etc/preferences, so that heap builds stay quiet, and -o system_log=FILE
+sends these messages to a file.
+
 2026-12-22 — the server turns on Auto Quickcheck and Auto Nitpick
 =================================================================
 

@@ -96,7 +96,7 @@ object MCP_Document_Models {
             : Set[Document.Node.Name] = todo match {
           case Nil => seen
           case name :: rest if seen(name) || resources.loaded_theory(name) => closure(rest, seen)
-          case name :: rest => closure(version.nodes(name).header.imports ::: rest, seen + name)
+          case name :: rest => closure(version.nodes(name).thy.imports_no_pos ::: rest, seen + name)
         }
         val statuses =
           for (name <- closure(targets, Set.empty).toList.sortBy(_.node))
@@ -132,12 +132,12 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         : Set[Document.Node.Name] = todo match {
       case Nil => seen
       case n :: rest if seen(n) || !models.contains(n) => parents(rest, seen)
-      case n :: rest => parents(models(n).node_header.imports ::: rest, seen + n)
+      case n :: rest => parents(models(n).node_header.imports_no_pos ::: rest, seen + n)
     }
     val ancestors = parents(List(name), Set.empty)
     def dependants(affected: Set[Document.Node.Name]): Set[Document.Node.Name] = {
       val more = models.valuesIterator.filter(m =>
-        m.node_header.imports.exists(affected)).map(_.node_name).toSet
+        m.node_header.imports_no_pos.exists(affected)).map(_.node_name).toSet
       val next = affected ++ more
       if (next == affected) affected else dependants(next)
     }
@@ -151,8 +151,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
           version <- doc.stable_tip_version
           node <- affected
           command <- version.nodes(node).commands.iterator
-          exec <- doc.the_assignment(version).check_finished.command_execs
-            .getOrElse(command.id, Nil)
+          exec <- doc.the_assignment(version).check_finished.get(command.id)
         } pide_session.cancel_exec(exec)
         val edits = affected.toList.flatMap(n => models(n).cancellation_edits)
         // Keep the queue operation and the mirror transition together. An
@@ -213,7 +212,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
     /** Every import can be found and every header is right. */
     def require_imports(name: Document.Node.Name, progress: Progress = new Progress): Unit = {
-      val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+      val dependencies = resources.dependencies(pide_session.conditions, List(name -> Position.none), progress = progress)
       // Resources records thrown interrupts as bad headers; restore cancellation
       // before interpreting dependency diagnostics as ordinary source errors.
       progress.expose_interrupt()
@@ -229,7 +228,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         case Nil => seen
         case node :: rest if seen.contains(node) || resources.loaded_theory(node) => closure(rest, seen)
         case node :: rest =>
-          closure(get(node).toList.flatMap(_.node_header.imports) ::: rest, node :: seen)
+          closure(get(node).toList.flatMap(_.node_header.imports_no_pos) ::: rest, node :: seen)
       }
       val (modelled, missing) = closure(List(name), Nil).partition(is_modelled)
       for (node <- modelled) {
@@ -343,7 +342,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     * (plans/edit_theory INV8). */
   private def source_closure(
     name: Document.Node.Name, progress: Progress): List[Document.Node.Name] = {
-    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+    val dependencies = resources.dependencies(pide_session.conditions, List(name -> Position.none), progress = progress)
     // Resources records thrown interrupts as bad headers; restore cancellation.
     progress.expose_interrupt()
     name :: dependencies.theories.filterNot(node => node == name || resources.loaded_theory(node))
@@ -496,7 +495,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     try {
       val check_progress = {
         var count = 0
-        Event_Timer.request(Time.now(), repeat = Some(delay)) {
+        Event_Timer.request(resources.log, Time.now(), repeat = Some(delay)) {
           if (progress.stopped) await_state.change(_.cancel)
           else {
             count += 1
@@ -508,7 +507,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         // A separate absolute timer also bounds waits shorter than one poll.
         // Poll-count rounding must never extend the request's remaining budget.
         val budget_timer = wait_budget.map(budget =>
-          Event_Timer.request(Time.now() + budget) { check_state(beyond_limit = true) })
+          Event_Timer.request(resources.log, Time.now() + budget) { check_state(beyond_limit = true) })
         try await_state.guarded_access(_.join)
         finally budget_timer.foreach(_.cancel())
       }
