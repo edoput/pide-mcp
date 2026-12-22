@@ -29,11 +29,13 @@ claims:
 - id: A1
   kind: assumption
   state: active
-  statement: A bridge call ID is generated independently, is never derived from or
-    deliberately reused as a client JSON-RPC request ID, and is never exposed through
-    the public MCP protocol.
+  statement: A bridge call ID is the origin of the call, a colon and a counter of
+    the bridge. The origin is the printed ID of the client request, or a server name
+    for a call without a request, so the calls of one request share it. The ID comes
+    back from ML unchanged and is never exposed through the public MCP protocol.
   layers:
   - scala-unit
+  - bridge
 - id: I1
   kind: infrastructure
   state: active
@@ -220,7 +222,7 @@ done_command:
 Generic PIDE bridge
 ===================
 
-Keep MCP.bridge/MCP.bridge_result, the versioned envelope, independent call IDs,
+Keep MCP.bridge/MCP.bridge_result, the versioned envelope, call IDs that name the request,
 theory-local operation registry and one executor. Each call freshly resolves the
 configured root theory. Retained built-in operations are tools, run_tool and
 check_context; descendant theories may register further operations.

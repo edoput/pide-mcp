@@ -325,8 +325,9 @@ The connection kernel owns:
 
 The application maps an accepted MCP operation to tools and
 Isabelle behavior.  It sees an application request and cancellation handle,
-but never a JSON-RPC request ID, output stream, lifecycle state, scheduler, or
-completion token.  Isabelle `Not_Ready`, `Ready`, and `Failed` remain an
+the text of the request ID, but never the typed ID, output stream, lifecycle state,
+scheduler, or completion token. The text only names the request: the application
+cannot answer or cancel with it.  Isabelle `Not_Ready`, `Ready`, and `Failed` remain an
 application state machine independent from the MCP connection phases.
 
 Scala packages and visibility provide the compile-time enforcement needed for

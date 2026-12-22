@@ -110,7 +110,7 @@ list_theories#T3        scala-unit                The returned names match the c
 list_theories#T4        e2e                       Public list_theories uses the requested session and returns its theory names.
 mcp_tool_registry#T1    ml-unit                   HOL-safe MCP registration permits ordinary datatype declarations and simplifier proofs with MCP both before and after another HOL theory in the import
 mcp_tool_registry#T2    ml-unit                   Capture-form tools return printed output, join output with failures, expose all validated declared arguments including defaults, reject undeclared arg
-pide_bridge#A1          scala-unit                A bridge call ID is generated independently, is never derived from or deliberately reused as a client JSON-RPC request ID, and is never exposed throug
+pide_bridge#A1          bridge,scala-unit         A bridge call ID is the origin of the call, a colon and a counter of the bridge. The origin is the printed ID of the client request, or a server name
 pide_bridge#I1          bridge,scala-unit         The same PideBridge runs over scripted and production PideTransport implementations, while application services depend only on the typed bridge port.
 pide_bridge#D1          unstated                  The internal bridge revision is independent of the negotiated public MCP protocol revision and is present in every request, cancellation, and result e
 pide_bridge#D2          unstated                  One revision-1 bridge command and result function serve typed operations. Every hello/call requires root_node, root_command and root_exec beside theor
