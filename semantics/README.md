@@ -180,8 +180,8 @@ Open questions:
 ## One `verify` call
 
 This is the expected behaviour. On 2026-12-22 `verify` takes one theory,
-`expected_revision` is optional, there is no range, `verify` loads theories and takes
-in changes from disk, and the deadline stops the prover.
+`expected_revision` is optional, there is no range, and `verify` loads theories and
+takes in changes from disk.
 
 ```mermaid
 stateDiagram-v2
