@@ -179,7 +179,6 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       .contains("theory Main"), "an image theory's source did not come back")
     expect_error(session.write_theory(ctx, "HOL.Main", "theory Main end"),
       containing = "heap image")
-    expect_error(session.unload_theory("HOL.Main"), containing = "heap image")
     assertEquals(version_id, before,
       "a refused edit on an image theory still moved the document")
   }

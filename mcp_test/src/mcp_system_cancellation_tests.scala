@@ -101,7 +101,6 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       val cases = List(
         "read_theory" -> args,
         "verify" -> args,
-        "unload_theory" -> args,
         "edit_theory" -> (args ::: List("expected_revision" -> rev,
           "old_string" -> "begin end", "new_string" -> "begin\nend")),
         "write_theory" -> (args ::: List("expected_revision" -> rev, "content" -> original)),

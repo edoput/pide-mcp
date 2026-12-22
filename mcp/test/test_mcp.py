@@ -24,7 +24,7 @@ ISABELLE = list(ISABELLE_INVOCATION.argv)
 ISABELLE_ENV = ISABELLE_INVOCATION.environment
 TIMEOUT = float(os.environ.get("MCP_TEST_TIMEOUT", "600"))
 HANDSHAKE_TIMEOUT = float(os.environ.get("MCP_HANDSHAKE_TIMEOUT", "60"))
-BUILTINS = {"verify", "read_theory", "edit_theory", "write_theory", "unload_theory",
+BUILTINS = {"verify", "read_theory", "edit_theory", "write_theory",
             "list_sessions", "list_theories", "search_sources", "find_theories",
             "doc_list", "doc_read"}
 failures = 0
@@ -193,8 +193,6 @@ declare [[mcp_tools del: doc_list]]
             write_draft('ML \\<open>writeln "fixed"\\<close>')
             reply = call(client, "verify", file_path=str(draft_path))
             verdict("verify accepts repaired file", not is_err(reply) and "fixture-error" not in text_of(reply), reply)
-            verdict("unload_theory removes loaded document", not is_err(call(client, "unload_theory", file_path=str(draft_path))))
-            verdict("unload_theory rejects image theory", is_err(call(client, "unload_theory", file_path=theory)))
 
             # the editing loop over the public protocol: read what the prover
             # holds, change one occurrence of it, and check the result

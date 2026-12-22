@@ -140,8 +140,7 @@ object MCP_Server {
     pass_arg(args, key) == "true"
 
   val builtins: List[Builtin_Tool] =
-    List(tools.UnloadTheory.unload_theory_tool,
-      tools.Verify.verify_tool,
+    List(tools.Verify.verify_tool,
       tools.ReadTheory.read_theory_tool, tools.EditTheory.edit_theory_tool,
       tools.WriteTheory.write_theory_tool, tools.ListSessions.list_sessions_tool,
       tools.ListTheories.list_theories_tool, tools.SearchSources.search_sources_tool,

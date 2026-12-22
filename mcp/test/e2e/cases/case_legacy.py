@@ -19,7 +19,6 @@ from mcp.test.e2e.registry import e2e_test
         "planning_gate#T8",
         "python_e2e#T4",
         "search_sources#T6",
-        "unload_theory#T5",
     ),
     timeout_seconds=3600,
 )

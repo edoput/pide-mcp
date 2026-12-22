@@ -3,7 +3,7 @@ Retained tool evaluations
 
 These task prompts assess whether an agent selects and reads the retained tools
 correctly. They complement executable tests and do not establish runtime
-acceptance. Retained cases cover load/check/unload, session/theory discovery and
+acceptance. Retained cases cover session/theory discovery and
 theory-name substring search. Documentation and user-declared ML tool behavior
 can be evaluated with small fixtures using the same prompt/success format.
 

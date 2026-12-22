@@ -42,7 +42,6 @@ trait MCP_Backend {
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result
   /* Declaration events trigger tools/list_changed notifications. */
   def set_changed_handler(handler: String => Unit): Unit = ()
-  def unload_theory(file_path: String, progress: Progress = new Progress): MCP_Session.Result
   /* The theory-editing surface, taking the arguments of the agent's own
      Read/Edit/Write with one difference: they address the theory as the prover
      holds it, not the file. The two need not agree on line endings or on how a
@@ -134,8 +133,8 @@ object MCP_Session {
     *
     * It therefore has to stay in the document, and so do the theories it imports:
     * remove one and the root no longer parses, so the selector has no command to
-    * name and every ML call fails.  `owns` is what prevents that, and
-    * `unload_theory` is the only thing that can remove a node.
+    * name and every ML call fails.  No tool removes a theory; `release` removes
+    * the root at shutdown.
     */
   private[mcp] final class MCP_Root_Document(
     val models: MCP_Document_Models,
@@ -214,14 +213,6 @@ object MCP_Session {
       }
       available = true
     }
-
-    /** Whether `candidate` is the root or one of the theories it imports,
-      * transitively -- computed from the dependency graph rather than recorded,
-      * so it follows the root's imports as they change.
-      *
-      * unload_theory consults this and refuses rather than removing. */
-    def owns(candidate: Document.Node.Name, progress: Progress = new Progress): Boolean =
-      session.resources.dependencies(List(node -> Position.none), progress = progress).check_errors.theories.contains(candidate)
 
     def release(): Unit = models.transaction { _ =>
       if (!released) {
@@ -1144,32 +1135,6 @@ class MCP_Session private(
             " was built and is not part of the document")
         }
         else verify_result(ctx, file_path, node, expected_revision)
-      }
-    }
-
-  /* unlike verify, unload_theory needs an actual document-level removal.
-     The registry computes it from the text it holds, which by construction is
-     the text the document holds, so the removal covers exactly what is there --
-     the property the old purge path could not offer, since it updated its own
-     bookkeeping without pushing the edits and left the two to drift. */
-  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result =
-    capture_theory("unload", file_path) {
-      serialized_theory_mutation(progress, file_path) { node =>
-        image_refusal("unload", file_path, node) match {
-          case Some(message) => MCP_Session.Error(message)
-          case None =>
-            if (rootDocument.owns(node, progress)) {
-              MCP_Session.Error("Cannot unload " + quote(node.theory) +
-                ": it is required by the MCP root")
-            }
-            else if (models.transaction(_.remove(node))) {
-              MCP_Session.Ok("Unloaded " + quote(node.theory))
-            }
-            else {
-              MCP_Session.Error("Cannot unload " + quote(file_path) +
-                ": the document does not hold it")
-            }
-        }
       }
     }
 

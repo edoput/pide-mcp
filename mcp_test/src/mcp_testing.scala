@@ -73,16 +73,6 @@ class Fake_Backend extends MCP_Backend {
      point -- it stands in for the backend at the handler boundary, where the
      address is still just the string the client sent. */
   var loaded_theories: Set[String] = Set("Loaded")
-  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result =
-    if (file_path == "Image") {
-      MCP_Session.Error(
-        "Cannot unload " + quote(file_path) + ": it is part of a heap image")
-    }
-    else if (loaded_theories.contains(file_path)) {
-      loaded_theories -= file_path
-      MCP_Session.Ok("Unloaded " + quote(file_path))
-    }
-    else MCP_Session.Error("Cannot unload " + quote(file_path) + ": it was not loaded")
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = {
     loaded_theories += file_path
     MCP_Session.Ok(file_path + ": ok")
@@ -178,7 +168,6 @@ class Throwing_Backend extends MCP_Backend {
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
-  def unload_theory(file_path: String, progress: Progress): MCP_Session.Result = boom
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = boom
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
     limit: String): MCP_Session.Result = boom

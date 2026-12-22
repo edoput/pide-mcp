@@ -30,7 +30,6 @@ sources = \
   src/verify_report.scala \
   src/tools/mcp_tool_context.scala \
   src/tools/source_search.scala \
-  src/tools/unload_theory.scala \
   src/tools/verify.scala \
   src/tools/read_theory.scala \
   src/tools/edit_theory.scala \

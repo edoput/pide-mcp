@@ -387,7 +387,7 @@ class MCP_Tools_Tests extends MCP_Suite {
 
   test("builtin catalogue contains exactly the public tools") {
     assertEquals(MCP_Server.builtins.map(_.name).toSet,
-      Set("verify", "read_theory", "edit_theory", "write_theory", "unload_theory",
+      Set("verify", "read_theory", "edit_theory", "write_theory",
         "list_sessions", "list_theories", "search_sources", "find_theories",
         "doc_list", "doc_read"))
   }
@@ -445,10 +445,9 @@ class MCP_Tools_Tests extends MCP_Suite {
     }
   }
 
-  test("tools/list includes unload_theory/verify") {
+  test("tools/list includes verify") {
     val tools = get_list(rpc("tools/list"), "result", "tools")
     val names = tools.map(t => get_string(t, "name")).toSet
-    assert(names.contains("unload_theory"), "missing unload_theory")
     assert(names.contains("verify"), "missing verify")
     assertEquals(required_args(tool_row("verify")), List("file_path"))
   }
@@ -459,8 +458,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     assertEquals(required_args(tool_row("write_theory")), List("file_path", "content"))
     assertEquals(required_args(tool_row("edit_theory")),
       List("file_path", "old_string", "new_string", "expected_revision"))
-    assertEquals(required_args(tool_row("unload_theory")), List("file_path"))
-    for (name <- List("read_theory", "write_theory", "edit_theory", "verify", "unload_theory")) {
+    for (name <- List("read_theory", "write_theory", "edit_theory", "verify")) {
       assert(!required_args(tool_row(name)).contains("name"),
         name + " still declares a `name` argument")
     }
@@ -514,21 +512,6 @@ class MCP_Tools_Tests extends MCP_Suite {
     val names = tools.map(t => get_string(t, "name")).toSet
     assert(names.contains("search_sources"), "missing search_sources")
     assert(names.contains("find_theories"), "missing find_theories")
-  }
-
-  /* T2 (plans/unload_theory): both error paths -- never loaded, and
-     baked into the base image -- are clean isError, not a crash. */
-  test("tools/call unload_theory on a never-loaded theory is a clean isError") {
-    assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "NeverLoaded")))
-  }
-
-  test("tools/call unload_theory on an image theory is a clean isError naming the image tier") {
-    val text = assert_is_error(call_tool("unload_theory", JSON.Object("file_path" -> "Image")))
-    assert(text.contains("heap image"), "error should name the heap image: " + text)
-  }
-
-  test("tools/call unload_theory on a loaded theory succeeds") {
-    assert_no_error(call_tool("unload_theory", JSON.Object("file_path" -> "Loaded")))
   }
 
   test("tools/list includes list_sessions with readOnlyHint and idempotentHint") {

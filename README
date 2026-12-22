@@ -112,9 +112,8 @@ Tools
   earlier names for the same body and are removed, not aliased.
 - read_theory, edit_theory and write_theory are the editing loop. They address
   the theory as the prover holds it, not the file.
-- unload_theory removes a loaded theory; image theories cannot be unloaded.
 
-verify, read_theory, edit_theory, write_theory and unload_theory take the
+verify, read_theory, edit_theory and write_theory take the
 arguments of the agent's own Read, Edit and Write -- file_path, old_string,
 new_string, content, replace_all, offset and limit -- so the contract is one an
 agent already knows. file_path is an absolute path to a theory file, or a

@@ -118,8 +118,8 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
   /* The wrapper is an ordinary model held for the server's lifetime.  There is
      no pinning and no purge to defend it against: those existed to survive
      Headless's use_theories, which is not called any more (plans/edit_theory
-     INV1).  What replaces them is `owns`, which refuses to unload an ancestor,
-     and `release`, which removes the node from the document explicitly. */
+     INV1).  No tool removes a theory, and `release` removes the node from the
+     document explicitly. */
 
   private def root_session(): (MCP_Pide_Resources, MCP_Document_Models) = {
     val resources = MCP_Pide_Resources.make(MCP_Test_Config.options, "MCP-Tools",
@@ -143,7 +143,6 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       assert(File.read(root.node.path).contains("imports \"MCP-Tools.MCP_Tools\""))
       root.load(MCP_Test_Config.progress)
       assert(models.transaction(_.is_modelled(root.node)), "a loaded root is not held as a model")
-      assert(root.owns(root.node))
       assert(root.selector().isRight, "a loaded root has no selector")
       other.load(MCP_Test_Config.progress)
       root.release()
@@ -177,7 +176,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       try {
         assert(File.read(root.node.path).contains(Outer_Syntax.quote_string(File.standard_path(source.drop_ext))))
         root.load(MCP_Test_Config.progress)
-        assert(root.owns(imported), "root does not claim its source ancestor")
+        assert(models.transaction(_.is_modelled(imported)), "root does not load its source ancestor")
         assert(models.transaction(_.is_modelled(imported)), "the source ancestor is not held as a model")
         /* An edit to the ancestor on disk must reach the root: load refreshes the
            closure before waiting, which is the path an external writer takes. */
@@ -201,7 +200,7 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
     }
   }
 
-  spec_test("a root claims its imports and gives them up only on release",
+  spec_test("a root loads its imports and leaves the document only on release",
       covers = List("edit_theory#T12")) {
     Isabelle_System.with_tmp_dir("mcp-root-owner") { dir =>
       File.write(dir + Path.basic("OwnerAncestor.thy"),
@@ -216,10 +215,6 @@ class MCP_Root_Ownership_Tests extends MCP_Suite {
       val root = new MCP_Session.MCP_Root_Document(models, node, master)
       try {
         root.load(MCP_Test_Config.progress)
-        /* `owns` is what unload_theory consults, so both the root and everything
-           it imports are protected without any pinning. */
-        assert(root.owns(node))
-        assert(root.owns(ancestor), "root does not claim its ancestor")
         assert(models.transaction(txn => txn.is_modelled(node) && txn.is_modelled(ancestor)))
         /* Removing an unrelated node leaves the root's closure alone. */
         assert(!models.transaction(_.remove(resources.import_name(
@@ -312,10 +307,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
           assert(session.ml_tools(Tool_Context.detached).rows.exists(_.name == "MCP_Tools.shout"))
           expect_ok(loading.join)
         }
-        finally {
-          loading.join_result
-          expect_ok(session.unload_theory(thy_path(dir, name)))
-        }
+        finally loading.join_result
       }
     }
     finally session.set_changed_handler(_ => ())
@@ -442,8 +434,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
 class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   "MCP-HOL", "MCP", McpBridgeProfile.base) {
 
-  test("image theories cannot be unloaded and discovery remains usable") {
-    expect_error(session.unload_theory("HOL.Main"), containing = "heap image")
+  test("discovery works on the image session") {
     assert(expect_ok(session.list_sessions_info()).contains("MCP-HOL"))
     assert(expect_ok(session.list_theories_info("MCP-HOL")).contains("MCP"))
     assert(expect_ok(session.search_sources("MCP")).contains("MCP"))
@@ -572,15 +563,6 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
   }
 
-  spec_test("wave 2: load, unload, and load fresh again all succeed",
-      covers = List("unload_theory#T1")) {
-    with_fixture_dir("Wave2Unl1" -> wave2_theory("Wave2Unl1", wave2_good)) { dir =>
-      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Unl1")), "load before unload")
-      expect_ok(session.unload_theory(thy_path(dir, "Wave2Unl1")), "unload")
-      expect_ok(session.verify(Tool_Context.detached, thy_path(dir, "Wave2Unl1")), "load after unload")
-    }
-  }
-
   spec_test("composed direct builtins serialize theory mutation and cancel a lock waiter",
       covers = List("connection_kernel#T12")) {
     with_fixture_dir("SerializedMutation" -> wave2_theory("SerializedMutation", wave2_good)) {
@@ -667,10 +649,6 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
             JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
           eventually("verify did not run after cancelled waiter", Time.seconds(5.0)) {
             successful("check")
-          }
-          call("unload", "unload_theory", JSON.Object("file_path" -> thy_path(dir, "SerializedMutation")))
-          eventually("unload_theory did not run after verify", Time.seconds(5.0)) {
-            successful("unload")
           }
           assert(response("cancelled-check").isEmpty,
             "client-cancelled verify emitted a response")
