@@ -8,7 +8,7 @@
     #_verifier  PIDE and the prover
 
   This is what we expect, not all of it exists yet. On 2026-12-22 verify takes one
-  theory, expected_revision is optional, and there is no range.
+  theory, and there is no range.
 
   The preconditions P0 to P6 and the postconditions Q0 to Q5 are in README.md.
   verify does not change the MCP document model: it never loads a theory, and it

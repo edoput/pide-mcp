@@ -80,8 +80,8 @@ Writes sync to the file. The document perspective is constant, required and full
 range, because the server has no viewport and a perspective change is itself an
 edit that causes prover work.
 
-Files are reconciled at document request boundaries; there is no file watcher.
-One document lock is held through reconciliation, edits and bounded verification.
+Only read_theory adopts text from disk; there is no file watcher. One document lock
+is held through each tool call, including the bounded wait of verify.
 PIDE processing and cancellation do not take that lock. Physical-file writers
 remain outside it: the server detects conflicts, while ordering belongs to the
 agent harness, which may disallow general Read/Write/Edit and other file writers
@@ -99,16 +99,21 @@ exclusion.
 read_theory, edit_theory and write_theory load the imports of the theory that are
 not in memory yet, so a new revision can be verified without reading again. Loading
 is not verification: a header that is wrong, or an import that cannot be found, is
-accepted, and verify reports it. The preconditions and postconditions are in
+accepted, and verify refuses it with the reason. The preconditions and postconditions are in
 semantics/README.md.
 
-verify optionally accepts expected_revision and refuses a mismatch. Results name
-the captured text revision and a verification_revision composed of a prover-session
+verify checks its preconditions and never loads a theory, adopts text from disk or
+changes the document model. The theory must be in memory, at the required
+expected_revision. Every ancestor must be in memory or in a heap image. The file of
+the theory and of each ancestor in memory must have the same text as the memory. A
+precondition that is false refuses the call before any prover work and says what to
+do. Otherwise the pending edits are sent, so the prover has the text in memory, and
+the wait starts. Results name the captured text revision and a verification_revision composed of a prover-session
 identifier and PIDE version id. Imports and diagnostics come from that version.
 An unchanged text revision does not imply unchanged dependencies or verification.
-The configured root is reconciled before capture; there is no postflight root
-reload or detached wait that could replace the captured verdict. PIDE evaluates
-an unrelated required root asynchronously.
+verify does not reload the configured root: read_theory adopts a change of its
+source, and a root that a cancelled request stopped is recovered by the next request
+that needs the root. PIDE evaluates an unrelated required root asynchronously.
 Heap-image verification does not verify source revisions and rejects an expectation.
 Identifiers do not provide historical checkout or a guarantee about disk at return.
 

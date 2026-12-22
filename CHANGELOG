@@ -1,3 +1,18 @@
+2026-12-22 — verify checks its preconditions and no longer loads
+================================================================
+
+verify answers a question about the text in memory, so it no longer changes that
+text. It does not load a theory, does not adopt text from disk and does not reload
+the configured root. read_theory loads a theory and adopts a changed file;
+edit_theory and write_theory change it.
+
+verify refuses, before any prover work, when the theory was not read, when
+expected_revision is missing or old, when an import is not in memory or cannot be
+found, and when the file of the theory or of an import changed on disk. One
+read_theory of the theory repairs the last two for all its imports.
+expected_revision is now required, except for a theory of a heap image, which has no
+revision to check. Refines D-2026-09-14-mcp-document-model.
+
 2026-12-22 — unload_theory is removed
 =====================================
 

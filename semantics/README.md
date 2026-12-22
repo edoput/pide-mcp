@@ -15,8 +15,8 @@ states and transitions.
 The first three machines were read from the Isabelle2025-2 sources. Each file lists
 its source references.
 
-This file also has the contracts of the theory tools. They describe what we expect. On
-2026-12-22 the code does not do all of it yet.
+This file also has the contracts of the theory tools. They describe what we expect. The
+code does not have the range and several theories (P4, P6) yet.
 
 ## Command
 
@@ -179,9 +179,8 @@ Open questions:
 
 ## One `verify` call
 
-This is the expected behaviour. On 2026-12-22 `verify` takes one theory,
-`expected_revision` is optional, there is no range, and `verify` loads theories and
-takes in changes from disk.
+This is the expected behaviour. On 2026-12-22 `verify` takes one theory, and there is
+no range.
 
 ```mermaid
 stateDiagram-v2
