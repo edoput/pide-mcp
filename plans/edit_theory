@@ -31,7 +31,8 @@ invariants:
     change is itself an edit and causes prover work, and the server has no viewport
     to justify one.
 - id: INV4
-  statement: Files are reconciled at request boundaries by normalized content.
+  statement: read_theory and verify reconcile files at request entry by normalized
+    content. edit_theory and write_theory compare and never adopt the text on disk.
     Server document operations are serialized through the prover wait. External
     filesystem writes are not excluded; revision checks detect conflicts best effort.
 - id: INV5
@@ -45,6 +46,10 @@ invariants:
   statement: read_theory returns adopted normalized text and its full-text revision.
     Edits and overwrites require the expected revision. The file is compared again
     immediately before writing; a detected mismatch refuses without overwriting it.
+- id: INV8
+  statement: Every ancestor of a modelled theory is modelled or in a heap image, unless
+    it cannot be found. read_theory, edit_theory and write_theory keep this true.
+    Loading is not verification, so a wrong header or a missing import is accepted.
 claims:
 - id: D1
   kind: design
@@ -181,6 +186,27 @@ claims:
     that changes when an import changes despite unchanged target text.
   layers:
   - bridge
+- id: T16
+  kind: test
+  state: active
+  statement: An edit or a write that adds an import loads that import before it returns.
+  layers:
+  - bridge
+- id: T17
+  kind: test
+  state: active
+  statement: A new theory whose import does not exist is accepted and can be read,
+    verify reports the missing import, and the theory verifies once the import is
+    written.
+  layers:
+  - bridge
+- id: T18
+  kind: test
+  state: active
+  statement: An edit or a write refused because the file changed on disk leaves the text
+    in memory unchanged.
+  layers:
+  - bridge
 spec_refinements:
 - id: R1
   state: folded
@@ -211,7 +237,7 @@ read_theory returns a SHA-256 revision of full normalized text, also for a line
 window. edit_theory and overwriting write_theory require expected_revision.
 Missing or stale expectations refuse; creations omit the expectation and use
 exclusive file creation. A second content comparison immediately before a write
-catches external changes since reconciliation. It cannot exclude a write after
+catches external changes since the first comparison. It cannot exclude a write after
 that comparison. The harness must restrict all other theory-file writers if it
 requires exclusion. No filesystem lock or automatic merge is provided.
 

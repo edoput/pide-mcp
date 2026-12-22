@@ -89,6 +89,9 @@ edit_theory#T12         bridge                    The root wrapper yields a vali
 edit_theory#T13         e2e                       The public tools read, edit and re-check a filesystem fixture.
 edit_theory#T14         bridge,scala-unit         Text revisions normalize spelling, reject stale and missing write expectations, preserve external edits, and serialize conflicting server writes.
 edit_theory#T15         bridge                    Verification reports the requested text revision and a document identity that changes when an import changes despite unchanged target text.
+edit_theory#T16         bridge                    An edit or a write that adds an import loads that import before it returns.
+edit_theory#T17         bridge                    A new theory whose import does not exist is accepted and can be read, verify reports the missing import, and the theory verifies once the import is wr
+edit_theory#T18         bridge                    An edit or a write refused because the file changed on disk leaves the text in memory unchanged.
 find_theories#T1        scala-unit                Matches are session-qualified theory names, sorted deterministically.
 find_theories#T2        scala-unit                No matching name returns a successful no-matches report.
 find_theories#T3        scala-unit                Search sees theory_map entries contributed by the configured session catalogue.
@@ -247,3 +250,4 @@ verify#T12              bridge,scala-unit         The prover wait bound is deriv
 verify#T13              scala-unit                load_theory is absent from the builtin catalogue and is not served under any alias.
 verify#T14              bridge                    A theory with no final end reports incomplete without consuming the whole request deadline.
 verify#T15              scala-unit                check_theory is absent from the builtin catalogue and is not served under any alias.
+verify#T16              bridge                    A theory that needs more time than one call is verified by calling again, and no command runs twice.

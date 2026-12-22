@@ -38,6 +38,10 @@ invariants:
     A theory still being written has no final end and never consolidates, so waiting
     for consolidation alone spends the whole request deadline on every intermediate
     edit. This bounds the wait, not the verdict.
+- id: INV8
+  statement: A wait that runs out of time ends only the wait. The prover continues and
+    the document is unchanged, so repeated calls finish a theory that needs more time
+    than one call.
 - id: INV7
   statement: The tool is named verify. check_theory was named from an implementation
     verb rather than from the agent's question; it is removed, not aliased.
@@ -145,6 +149,13 @@ claims:
     any alias.
   layers:
   - scala-unit
+- id: T16
+  kind: test
+  state: active
+  statement: A theory that needs more time than one call is verified by calling again,
+    and no command runs twice.
+  layers:
+  - bridge
 spec_refinements:
 - id: R1
   state: folded
