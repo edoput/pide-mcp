@@ -1,4 +1,10 @@
-/*  Built-in MCP tool: write_theory. */
+/*  Built-in MCP tool: write_theory.
+
+    ASSUMPTION: this tool is developed for one agent at a time.  Concurrent
+    edits from other agents are not supported.  Concurrent edits from
+    external tools (for example git checkout) are supported: they show up as
+    a new text revision, and a stale expected_revision is rejected.
+*/
 
 package isabelle.mcp.tools
 
