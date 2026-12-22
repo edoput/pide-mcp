@@ -45,6 +45,13 @@ def test_named_profiles_select_native_desktop_and_codex_routes(tmp_path: Path) -
     assert codex.command == ("host-spawn", "--no-pty", "flatpak", "run", "--command=isabelle", "app.codex")
 
 
+def test_flatpak_branch_is_passed_before_the_application(tmp_path: Path) -> None:
+    root = project(tmp_path, SETTINGS.replace(
+        '"app_id": "app.desktop"', '"app_id": "app.desktop", "branch": "2026"'))
+    assert resolve_launcher({}, project=root).command == (
+        "flatpak", "run", "--command=isabelle", "--branch=2026", "app.desktop")
+
+
 def test_flatpak_env_is_forwarded_dynamically_after_private_state_exists(tmp_path: Path) -> None:
     root = project(tmp_path, SETTINGS)
     launcher = resolve_launcher({}, project=root, profile="codex")

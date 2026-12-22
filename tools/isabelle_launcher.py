@@ -180,12 +180,17 @@ def resolve_launcher(environment: Mapping[str, str] | None = None, *, project: P
                         selected_project, settings_path, selected_profile, server)
     installation = settings.get("installation", ["isabelle"])
     if isinstance(installation, dict):
-        unknown = set(installation) - {"kind", "command", "app_id"}
+        unknown = set(installation) - {"kind", "command", "app_id", "branch"}
         if unknown: raise LauncherError(
             f"flatpak installation has unknown keys: {', '.join(sorted(unknown))}")
         if installation.get("kind") != "flatpak" or not isinstance(installation.get("app_id"), str):
             raise LauncherError("flatpak installation requires kind='flatpak' and app_id")
         prefix = _checked_strings(installation.get("command", ["flatpak", "run", "--command=isabelle"]), "flatpak command")
+        branch = installation.get("branch")
+        if branch is not None:
+            if not isinstance(branch, str) or not branch or "\0" in branch:
+                raise LauncherError("flatpak branch must be a non-empty string without NUL bytes")
+            prefix = (*prefix, f"--branch={branch}")
         return Launcher("flatpak", (*prefix, installation["app_id"]), f"profile {selected_profile}",
                         selected_project, settings_path, selected_profile, server)
     command = _checked_strings(installation, "profile installation"); executable = shutil.which(command[0], path=environment.get("PATH"))
