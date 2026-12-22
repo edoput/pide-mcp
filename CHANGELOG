@@ -4,7 +4,8 @@
 The server ships its own preferences in mcp/etc/preferences: auto_quickcheck and
 auto_nitpick are on, so verify can report a counterexample as a hint. They win over the
 preferences of the user, and the option -o of mcp_server wins over them. The other
-automatic tools keep Isabelle's defaults.
+automatic tools keep Isabelle's defaults. editor_output_state is off, so that the
+user's own preference cannot add proof states to the entries of verify.
 
 2026-12-22 — verify reports one entry for each command
 ======================================================
