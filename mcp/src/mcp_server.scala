@@ -23,10 +23,12 @@ object MCP_Server {
   val default_protocol_version = ProtocolRevision.V2025_03_26.value
 
   /* The prover options the server runs with.  The preferences source is named
-     here, in one place, so that the server can later ship its own preferences
-     and ignore the user's (plans/verify R12).  Today it is still the user's
-     $ISABELLE_HOME_USER/etc/preferences, exactly as Options.init() reads it. */
-  def preferences(): String = Options.read_prefs()
+     here, in one place.  The server ships its own preferences, and they win over
+     the user's $ISABELLE_HOME_USER/etc/preferences.  The user's file still counts
+     for the rest: the private state of a checkout sets system_heaps there. */
+  val PREFS: Path = Path.explode("$ISABELLE_MCP_HOME/etc/preferences")
+
+  def preferences(): String = Options.read_prefs() + "\n" + File.read(PREFS)
 
   def init_options(): Options = Options.init(prefs = preferences())
 

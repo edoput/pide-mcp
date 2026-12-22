@@ -75,6 +75,14 @@ updates later catalogues. There is no source/image split or heap-root fallback.
 The bridge identifies the current wrapper evaluation on every hello/call; invalid
 or stale selections fail without falling back to an earlier catalogue.
 
+Preferences
+-----------
+mcp/etc/preferences holds the Isabelle preferences that ship with the server. It
+turns on Auto Quickcheck and Auto Nitpick, which look for a counterexample to
+each stated goal; verify reports what they find as a hint. These preferences win
+over the user's $ISABELLE_HOME_USER/etc/preferences, which still counts for every
+other option. `mcp_server -o NAME=VAL` wins over both.
+
 Startup diagnostics
 -------------------
 Run with -v to include Isabelle-resolved heap inputs on stderr:

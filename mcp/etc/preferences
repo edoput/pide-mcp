@@ -1,0 +1,5 @@
+(* The Isabelle preferences of the MCP server.  They win over the preferences of
+   the user, and "isabelle mcp_server -o" wins over them. *)
+
+auto_quickcheck = true
+auto_nitpick = true
