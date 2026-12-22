@@ -13,13 +13,21 @@ package isabelle.mcp
 import isabelle._
 
 import java.lang.management.ManagementFactory
+import java.nio.channels.{FileChannel, OverlappingFileLockException}
+import java.nio.file.{Files, LinkOption, NoSuchFileException, StandardOpenOption}
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import javax.management.ObjectName
 import jdk.jfr.Recording
 
 
-final class MCP_Recording private(recording: Recording, val file: Path, progress: Progress) {
+/** @param channel holds the lock on the file while the server runs */
+final class MCP_Recording private(
+  recording: Recording,
+  val file: Path,
+  channel: FileChannel,
+  progress: Progress
+) {
   /** Write the recording to its file, and end it. */
   def save(): Unit =
     MCP_Recording.attempt("save", progress) {
@@ -29,18 +37,56 @@ final class MCP_Recording private(recording: Recording, val file: Path, progress
         recording.setDestination(null)
         recording.dump(file.java_path)
       }
-      finally recording.close()
+      finally { recording.close(); channel.close() }
     }
 }
 
 object MCP_Recording {
   val name = "mcp"
   val max_size: Long = 20L * 1000 * 1000
+  val max_files = 20
   def directory: Path = Path.explode("$ISABELLE_HOME_USER/mcp/recordings")
 
   private def file_name(): Path =
     Path.basic("mcp-" + LocalDateTime.now().nn.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) +
       "-" + ProcessHandle.current().nn.pid()).ext("jfr")
+
+  private val file_pattern = """mcp-\d{8}-\d{6}-\d{3}-\d+\.jfr""".r
+
+  /* A running server is known by its lock.  Its process number says nothing: servers
+     in different sandboxes have the same one.  The system releases the lock when the
+     process ends, in whatever way. */
+  private def lock(file: Path): (FileChannel, Boolean) = {
+    val channel = FileChannel.open(file.java_path, StandardOpenOption.WRITE).nn
+    try {
+      val locked =
+        try channel.tryLock() != null
+        catch { case _: OverlappingFileLockException => false }
+      (channel, locked)
+    }
+    catch { case exn: Throwable => channel.close(); throw exn }
+  }
+
+  private def delete_unused(file: Path): Unit =
+    try {
+      val (channel, locked) = lock(file)
+      try { if (locked) Files.delete(file.java_path) }
+      finally channel.close()
+    }
+    catch { case _: NoSuchFileException => /* another server deleted it */ }
+
+  /** Keep the newest files, and those of running servers. */
+  def prune(directory: Path, progress: Progress, max_files: Int = max_files): Unit =
+    attempt("delete an old file of", progress) {
+      val files =
+        for {
+          name <- File.read_dir(directory).filter(file_pattern.matches).sorted.reverse
+          file = directory + Path.basic(name)
+          if Files.isRegularFile(file.java_path, LinkOption.NOFOLLOW_LINKS)
+        } yield file
+      val results = files.drop(max_files).map(file => Exn.capture(delete_unused(file)))
+      results.foreach(Exn.release)
+    }
 
   /* The server works without a recording. */
   private def attempt[A](what: String, progress: Progress)(body: => A): Option[A] =
@@ -80,8 +126,10 @@ object MCP_Recording {
         recording.setDestination(file.java_path)
         recording.setDumpOnExit(true)
         recording.start()
+        /* The lock comes last: when JFR closes the file, it is lost. */
+        val (channel, _) = lock(file)
+        new MCP_Recording(recording, file, channel, progress)
       }
       catch { case exn: Throwable => recording.close(); throw exn }
-      new MCP_Recording(recording, file, progress)
     }
 }

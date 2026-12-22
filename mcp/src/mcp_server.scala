@@ -558,6 +558,7 @@ object MCP_Server {
        The recording starts before the first state and is saved after the last one.
     */
     val recording = MCP_Recording.start(MCP_Recording.directory, progress)
+    if (recording.isDefined) MCP_Recording.prune(MCP_Recording.directory, progress)
     val startup = new Startup_Readiness("configuration",
       "Session " + quote(session_name) + ", requested root " + quote(theory))
     val result = Exn.capture {

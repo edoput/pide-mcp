@@ -135,4 +135,43 @@ class MCP_Server_State_Tests extends MCP_Suite {
       assertEquals(messages, Nil)
     }
   }
+
+  spec_test("only old recordings that no server uses are deleted",
+      covers = List("server_state#T6")) {
+    def name(day: Int): String = "mcp-202001" + "%02d".format(day) + "-120000-000-149.jfr"
+    Isabelle_System.with_tmp_dir("recordings") { dir =>
+      def touch(name: String): Unit = File.write(dir + Path.basic(name), "")
+      val others = List("notes.txt", "mcp-old.jfr", "x" + name(1), name(1) + ".bak")
+      (others ::: (1 to 5).toList.map(name)).foreach(touch)
+      Isabelle_System.make_directory(dir + Path.basic(name(6)))
+
+      val messages = warnings { progress =>
+        /* The clock of this server is later than the names of the other files. */
+        val recording = MCP_Recording.start(dir, progress).getOrElse(fail("no recording"))
+        val own = recording.file.file_name
+        MCP_Recording.prune(dir, progress, max_files = 3)
+        assertEquals(File.read_dir(dir).toSet, (own :: name(6) :: name(5) :: name(4) :: others).toSet)
+        MCP_Recording.prune(dir, progress, max_files = 0)
+        assertEquals(File.read_dir(dir).toSet, (own :: name(6) :: others).toSet,
+          "the file of a running server was deleted")
+        recording.save()
+        MCP_Recording.prune(dir, progress, max_files = 0)
+        assertEquals(File.read_dir(dir).toSet, (name(6) :: others).toSet)
+      }
+      assertEquals(messages, Nil)
+    }
+  }
+
+  spec_test("a failed delete gives one warning and does not stop the others",
+      covers = List("server_state#T6")) {
+    Isabelle_System.with_tmp_dir("recordings") { dir =>
+      val names = List(1, 2, 3).map(day => "mcp-2020010" + day + "-120000-000-149.jfr")
+      names.foreach(name => File.write(dir + Path.basic(name), ""))
+      names.drop(1).foreach(name => (dir + Path.basic(name)).file.setWritable(false))
+      val messages = warnings(MCP_Recording.prune(dir, _, max_files = 0))
+      assertEquals(File.read_dir(dir).sorted, names.drop(1))
+      assertEquals(messages.length, 1, messages.toString)
+      assert(messages.head.contains("cannot delete an old file of the JFR recording"), messages.head)
+    }
+  }
 }

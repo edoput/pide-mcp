@@ -90,7 +90,8 @@ Recording
 Each server records its changes of state with Java Flight Recorder: the stages of the
 start, ready, quitting and stopped. When it stops, also on SIGTERM and SIGINT, it saves
 the recording in $ISABELLE_HOME_USER/mcp/recordings. The file is empty while the server
-runs, and stays empty after SIGKILL. Nothing deletes old files. The JDK of Isabelle
+runs, and stays empty after SIGKILL. A server that starts deletes old recordings,
+except the newest 20 and those of running servers. The JDK of Isabelle
 prints a recording, and copies the one of a running server:
 
     jfr print --events isabelle.mcp.ServerState FILE.jfr
