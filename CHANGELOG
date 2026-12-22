@@ -1,3 +1,11 @@
+2026-12-22 — the server turns on Auto Quickcheck and Auto Nitpick
+=================================================================
+
+The server ships its own preferences in mcp/etc/preferences: auto_quickcheck and
+auto_nitpick are on, so verify can report a counterexample as a hint. They win over the
+preferences of the user, and the option -o of mcp_server wins over them. The other
+automatic tools keep Isabelle's defaults.
+
 2026-12-22 — verify reports one entry for each command
 ======================================================
 
