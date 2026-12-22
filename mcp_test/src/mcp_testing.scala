@@ -74,7 +74,8 @@ class Fake_Backend extends MCP_Backend {
      point -- it stands in for the backend at the handler boundary, where the
      address is still just the string the client sent. */
   var loaded_theories: Set[String] = Set("Loaded")
-  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = {
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+      show: Set[Verify_Report.Show]): MCP_Session.Result = {
     loaded_theories += file_path
     MCP_Session.Ok(file_path + ": ok")
   }
@@ -169,7 +170,8 @@ class Throwing_Backend extends MCP_Backend {
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result = boom
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result = boom
-  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result = boom
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+    show: Set[Verify_Report.Show]): MCP_Session.Result = boom
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
     limit: String): MCP_Session.Result = boom
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
@@ -203,9 +205,10 @@ abstract class MCP_Suite extends munit.FunSuite with MCP_Spec_Tests {
   /** Verify never loads: read the theory, then verify the revision it returned.
     * The context is only for verify, the read has no deadline. */
   def read_and_verify(backend: MCP_Backend, file_path: String,
-      ctx: Tool_Context = Tool_Context.detached): MCP_Session.Result =
+      ctx: Tool_Context = Tool_Context.detached,
+      show: Set[Verify_Report.Show] = Set.empty): MCP_Session.Result =
     backend.read_theory(Tool_Context.detached, file_path, "", "") match {
-      case MCP_Session.Ok(text) => backend.verify(ctx, file_path, revision(text))
+      case MCP_Session.Ok(text) => backend.verify(ctx, file_path, revision(text), show)
       case error => error
     }
 

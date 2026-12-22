@@ -12,6 +12,7 @@ import scala.language.unsafeNulls
 import isabelle.document._
 import isabelle.mcp.connection._
 import isabelle.mcp.control.ManualDeadlineScheduler
+import isabelle.mcp.Verify_Report.Show
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.pide.PideBridgeV1
@@ -446,7 +447,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
 
   private val wave2_good = "lemma wave2_good: \"True\" by simp"
   private val wave2_bad = "lemma wave2_bad: \"False\"\n  by simp"
-  private val wave2_warn = "lemma wave2_warn: \"False\"\n  sorry"
+  private val wave2_warn = "ML \\<open>val _ = warning \"wave2 warning\"\\<close>"
 
   private def with_fixture_dir(files: (String, String)*)(body: Path => Unit): Unit =
     Isabelle_System.with_tmp_dir("wave2") { dir =>
@@ -699,11 +700,114 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       "Wave2Warn" -> wave2_theory("Wave2Warn", wave2_warn),
       "Wave2Err" -> wave2_theory("Wave2Err", wave2_bad)
     ) { dir =>
-      val warn_text = expect_ok(read_and_verify(session, thy_path(dir, "Wave2Warn")),
-        "a sorry-only fixture must be ok, not isError")
-      assert(warn_text.contains("warning"),
-        "verify ok reply on a sorry fixture should still mention the warning: " + warn_text)
+      val warn_text = expect_ok(
+        read_and_verify(session, thy_path(dir, "Wave2Warn"), show = Set(Show.warnings)),
+        "a theory with only a warning must be ok, not isError")
+      assert(warn_text.endsWith("\n  line 5 (ML, warning): wave2 warning"), warn_text)
       expect_error(read_and_verify(session, thy_path(dir, "Wave2Err")))
+    }
+  }
+
+
+  /* the entries of the report */
+
+  /** Bound to _, so that ML does not print a value of its own. */
+  private def ml(command: String, source: String): String =
+    command + " \\<open>val _ = (" + source + ")\\<close>\n"
+
+  /* True, but not an instance of one theorem: the automatic tools find nothing, so
+     no hint can appear in these replies. */
+  private val no_hint = "length (rev xs @ ys) = length ys + length xs"
+
+  /** The reply below the verdict of the theory. */
+  private def entries(reply: String): String =
+    reply.linesIterator.drop(2).mkString("\n")
+
+  spec_test("a skipped proof is a placeholder, without a request and next to a warning",
+      covers = List("verify#T20")) {
+    val stated = "length (rev ?xs @ ?ys) = length ?ys + length ?xs"
+    val skipped = "Output.report [Markup.markup (Markup.bad ()) \"Skipped proof\"]"
+    with_fixture_dir("Placeholders" -> wave2_theory("Placeholders",
+      "lemma a: \"" + no_hint + "\"\n  sorry\n" +
+      "lemma b: \"" + no_hint + "\"\n  \\<proof>\n" +
+      ml("ML", skipped + "; warning \"careful\"") +
+      ml("ML", "Output.report [Markup.markup (Markup.bad ()) \"Other text\"]"))) { dir =>
+      val reply = expect_ok(read_and_verify(session, thy_path(dir, "Placeholders")))
+      assertEquals(entries(reply),
+        "  line 6 (sorry, placeholder): theorem a: " + stated + "\n" +
+        "  line 8 (" + Symbol.decode("\\<proof>") + ", placeholder): theorem b: " + stated + "\n" +
+        "  line 9 (ML, placeholder, warning): careful")
+    }
+  }
+
+  spec_test("a failed command of every group is reported in one entry",
+      covers = List("verify#T21")) {
+    with_fixture_dir("Failures" -> wave2_theory("Failures",
+      "lemma \"" + no_hint + "\"\n  by (rule refl)\n" +
+      "term \"True + (1::nat)\"\n" +
+      ml("ML", "warning \"first\\nsecond\"; error \"third\"") +
+      "section \\<open>@{term \"True + (1::nat)\"}\\<close>")) { dir =>
+      val text = entries(expect_error(read_and_verify(session, thy_path(dir, "Failures"))))
+      val heads = text.linesIterator.filter(_.startsWith("  line ")).toList
+      assertEquals(heads.map(_.takeWhile(_ != ':')),
+        List("  line 6 (by, error)", "  line 7 (term, error)", "  line 8 (ML, error)",
+          "  line 9 (section, error)"))
+      assert(text.contains("  line 8 (ML, error): first\n    second\n    third"), text)
+    }
+  }
+
+  spec_test("each word of show adds its own commands", covers = List("verify#T22")) {
+    val texts =
+      List("theory output", "theory warning", "diagnostic output", "diagnostic warning",
+        "proof output", "proof warning")
+    with_fixture_dir("Shown" -> wave2_theory("Shown",
+      ml("ML", "writeln \"theory output\"") +
+      ml("ML", "warning \"theory warning\"") +
+      ml("ML_val", "writeln \"diagnostic output\"") +
+      ml("ML_val", "warning \"diagnostic warning\"") +
+      "lemma \"" + no_hint + "\"\n" +
+      ml("ML_prf", "writeln \"proof output\"") +
+      ml("ML_prf", "warning \"proof warning\"") +
+      "  by (simp add: add.commute)")) { dir =>
+      def reply(show: Show*): String =
+        expect_ok(read_and_verify(session, thy_path(dir, "Shown"), show = show.toSet))
+      def shown(show: Show*): List[String] = texts.filter(reply(show*).contains(_))
+
+      assertEquals(entries(reply()), "")
+      assertEquals(shown(Show.warnings), List("theory warning", "proof warning"))
+      assertEquals(shown(Show.output), List("theory output", "proof output"))
+      assertEquals(entries(reply(Show.diagnostics)),
+        "  line 7 (ML_val): diagnostic output\n" +
+        "  line 8 (ML_val, warning): diagnostic warning")
+      assertEquals(shown(Show.values*), texts)
+    }
+  }
+
+  spec_test("the text of one reply does not appear in the next",
+      covers = List("verify#T24")) {
+    with_fixture_dir(
+      "ReplyShort" -> wave2_theory("ReplyShort", ml("ML_val", "writeln \"short\"")),
+      "ReplyLong" -> wave2_theory("ReplyLong",
+        ml("ML_val", "writeln (implode (replicate 400000 \"x\"))"))
+    ) { dir =>
+      def reply(name: String): String =
+        expect_ok(read_and_verify(session, thy_path(dir, name), show = Set(Show.diagnostics)))
+      val short = reply("ReplyShort")
+      assertEquals(entries(short), "  line 5 (ML_val): short")
+      assert(reply("ReplyLong").length > 400000)
+      assertEquals(reply("ReplyShort"), short)
+    }
+  }
+
+  spec_test("a command that still runs is unfinished, and its error is not lost",
+      covers = List("verify#T25")) {
+    with_fixture_dir("StillRunning" -> wave2_theory("StillRunning",
+      ml("ML", "Output.error_message \"early error\"; OS.Process.sleep (Time.fromSeconds 15)")
+    )) { dir =>
+      val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(6))
+      val reply = expect_error(read_and_verify(session, thy_path(dir, "StillRunning"), ctx),
+        containing = "StillRunning: incomplete")
+      assertEquals(entries(reply), "  line 5 (ML, unfinished): early error")
     }
   }
 

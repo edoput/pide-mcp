@@ -59,7 +59,8 @@ trait MCP_Backend {
     content: String, expected_revision: String = ""): MCP_Session.Result
   /* One question -- is this theory, as the prover holds it, verified? --
      so one tool. load_theory was a second name for this same body. */
-  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+    show: Set[Verify_Report.Show] = Set.empty): MCP_Session.Result
   def list_sessions_info(progress: Progress = new Progress): MCP_Session.Result
   def list_theories_info(session: String, progress: Progress = new Progress): MCP_Session.Result
   /* grep: substring match over theory source text. */
@@ -625,7 +626,9 @@ class MCP_Session private(
   private[mcp] def set_theory_registration_probe(probe: () => Unit): Unit =
     theory_registration_probe.change(_ => probe)
 
-  private val verification_session = java.util.UUID.randomUUID().toString
+  /* The memory of the verify reply, reused by every call.  Only verify_result uses
+     it, under the document lock. */
+  private val verify_buffer = new java.lang.StringBuilder
 
   private def revision_line(text: String): String =
     "revision: " + MCP_Document_Model.revision(text) + "\n"
@@ -860,7 +863,7 @@ class MCP_Session private(
     * request, so the prover has the text in memory before the wait starts. */
   private def verify_result(
     ctx: Tool_Context, node: Document.Node.Name,
-      expected_revision: String): MCP_Session.Result = {
+      expected_revision: String, show: Set[Verify_Report.Show]): MCP_Session.Result = {
     models.transaction { txn =>
       txn.require_revision(node, expected_revision)
       txn.require_ancestors(node, ctx.progress)
@@ -869,7 +872,7 @@ class MCP_Session private(
     // The enclosing document transaction remains held during the wait.
     val awaited = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
     val checked = awaited.snapshot(node).node.source
-    val text = Verify_Report.text(awaited, revision_line(checked), verification_session)
+    val text = Verify_Report.text(verify_buffer, awaited, revision_line(checked), show)
     if (Verify_Report.verified(awaited)) MCP_Session.Ok(text) else MCP_Session.Error(text)
   }
 
@@ -1091,8 +1094,9 @@ class MCP_Session private(
      write_theory put the theory and its imports in the document. The wait returns
      once each node has consolidated or stopped running.
      PIDE reuses evaluations where their command and dependency state permit.
-     The result identifies the captured text and document version, not live disk. */
-  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
+     The result identifies the captured text, not live disk. */
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+      show: Set[Verify_Report.Show]): MCP_Session.Result =
     capture_theory("verify", file_path) {
       serialized_theory_mutation(ctx.progress, file_path) { node =>
         if (is_image_node(node)) {
@@ -1104,7 +1108,7 @@ class MCP_Session private(
             "  this theory is part of a heap image; it was checked when the image" +
             " was built and is not part of the document")
         }
-        else verify_result(ctx, node, expected_revision)
+        else verify_result(ctx, node, expected_revision, show)
       }
     }
 

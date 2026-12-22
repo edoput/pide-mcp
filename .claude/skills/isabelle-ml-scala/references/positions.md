@@ -145,9 +145,9 @@ resources.get_file_content(resources.node_name(file)) match {
 Note it **reads the target file** — a `def_offset` into `HOL.thy` is
 meaningless without `HOL.thy`'s text.
 
-In this repo: `mcp_session.scala` `render_messages` currently reports only
-`Position.Line` from the synthesised position (correct as far as it goes,
-and it wisely discards the raw offsets); `mcp_config.scala` `Site.location`
+In this repo: `verify_report.scala` reports only the line of the command keyword,
+from `Command_Span.Span.keyword_pos` (correct as far as it goes, and it wisely
+discards the raw offsets); `mcp_config.scala` `Site.location`
 formats `Position.File` + `Position.Line` for ROOT diagnostics.
 
 ## Rules of thumb

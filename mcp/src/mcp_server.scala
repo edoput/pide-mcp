@@ -134,6 +134,10 @@ object MCP_Server {
   def pass_arg(args: List[(String, String)], key: String): String =
     args.collectFirst({ case (`key`, v) => v }).getOrElse("")
 
+  /* json_args repeats the key for each element of a JSON array. */
+  def pass_list(args: List[(String, String)], key: String): List[String] =
+    args.collect({ case (`key`, v) => v })
+
   /* json_args stringifies every non-string value through JSON.Format, so a JSON
      boolean arrives as "true"/"false" and an absent one as "". */
   def pass_flag(args: List[(String, String)], key: String): Boolean =
@@ -195,7 +199,7 @@ object MCP_Server {
      Symbol.decode is idempotent on already-unicode text (its recoder
      only rewrites \-initiated sequences, and its own output contains
      none), so text that DID come through the decoded channel --
-     render_messages over snapshot messages -- is unharmed.
+     Verify_Report over command results -- is unharmed.
 
      Consequence, recorded with the decision: the client-edge property
      is identity up to symbol normalization, not byte identity. Text

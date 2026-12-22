@@ -375,7 +375,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       assert(current != original)
       val checked = expect_ok(session.verify(ctx, thy, current))
       assertEquals(revision(checked), current)
-      assert(checked.contains("verification_revision: "), checked)
+      assertEquals(checked.linesIterator.drop(1).toList, List("Draft.RevisionConflict: ok"))
     }
   }
 
@@ -431,7 +431,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     }
   }
 
-  spec_test("verification identity changes when an import changes but target text does not",
+  spec_test("a changed import is checked again when the target text is the same",
       covers = List("edit_theory#T15")) {
     Isabelle_System.with_tmp_dir("revision-imports") { dir =>
       val base = dir + Path.basic("RevisionBase.thy")
@@ -440,15 +440,13 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       File.write(top, "theory RevisionTop imports RevisionBase begin\nend\n")
       val thy = File.standard_path(top)
       val a = revision(expect_ok(session.read_theory(ctx, thy)))
-      val before = expect_ok(session.verify(ctx, thy, a))
-      File.write(base, theory_text("RevisionBase", "lemma base: \"True\" by blast"))
+      expect_ok(session.verify(ctx, thy, a))
+      File.write(base, theory_text("RevisionBase", "lemma base: \"False\" by blast"))
       expect_error(session.verify(ctx, thy, a), containing = "RevisionBase")
       assertEquals(revision(expect_ok(session.read_theory(ctx, thy))), a)
-      val after = expect_ok(session.verify(ctx, thy, a))
+      val after =
+        expect_error(session.verify(ctx, thy, a), containing = "RevisionBase: error")
       assertEquals(revision(after), a)
-      def verification(text: String): String =
-        text.linesIterator.find(_.startsWith("verification_revision:")).get
-      assert(verification(before) != verification(after))
     }
   }
 

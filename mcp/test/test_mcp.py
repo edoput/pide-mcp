@@ -54,10 +54,10 @@ def revision_of(reply):
                  if line.startswith("revision: ")), "")
 
 
-def read_and_verify(client, path):
+def read_and_verify(client, path, **arguments):
     """verify never loads: read the theory, then verify the revision it returned."""
     revision = revision_of(call(client, "read_theory", file_path=str(path)))
-    return call(client, "verify", file_path=str(path), expected_revision=revision)
+    return call(client, "verify", file_path=str(path), expected_revision=revision, **arguments)
 
 
 def initialize(client):
@@ -194,7 +194,7 @@ declare [[mcp_tools del: doc_list]]
                         'for input \\<open>input\\<close> :: "string" '
                         '= run \\<open>fn _ => fn {input} => input\\<close>')
             client.notifications.clear()
-            reply = read_and_verify(client, draft_path)
+            reply = read_and_verify(client, draft_path, show=["warnings"])
             verdict("verify reports warning", not is_err(reply) and "fixture-warning" in text_of(reply), reply)
             verdict("declaration emits tools notification while load is pending",
                     client.await_notification("notifications/tools/list_changed"))
@@ -226,7 +226,7 @@ declare [[mcp_tools del: doc_list]]
                          old_string='writeln "before"', new_string='writeln "after"', expected_revision=revision)
             verdict("edit_theory applies a unique match", not is_err(reply), reply)
             reply = call(client, "verify", file_path=str(edit_path),
-                         expected_revision=revision_of(reply))
+                         expected_revision=revision_of(reply), show=["output"])
             verdict("the edited theory re-checks and reports the new output",
                     not is_err(reply) and "after" in text_of(reply), reply)
             revision = revision_of(reply)

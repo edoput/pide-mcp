@@ -33,6 +33,7 @@ sources = \
   src/mcp_document_model_tests.scala \
   src/mcp_edit_theory_tests.scala \
   src/mcp_source_search_tests.scala \
+  src/mcp_verify_report_tests.scala \
   src/mcp_handler_tests.scala \
   src/mcp_bridge_tests.scala \
   src/mcp_system_cancellation_tests.scala \

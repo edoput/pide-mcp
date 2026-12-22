@@ -475,7 +475,8 @@ class MCP_Tools_Tests extends MCP_Suite {
           content: String, expected_revision: String): MCP_Session.Result =
         MCP_Session.Ok(expected_revision)
       override def verify(ctx: Tool_Context, file_path: String,
-          expected_revision: String): MCP_Session.Result = MCP_Session.Ok(expected_revision)
+          expected_revision: String, show: Set[Verify_Report.Show]): MCP_Session.Result =
+        MCP_Session.Ok(expected_revision)
     }
     for (tool <- List("edit_theory", "write_theory", "verify")) {
       val reply = call_tool(tool, JSON.Object("file_path" -> "/tmp/T.thy",
@@ -493,6 +494,29 @@ class MCP_Tools_Tests extends MCP_Suite {
     assert_no_error(reply)
   }
 
+  spec_test("tools/call verify passes the words of show, and refuses an unknown one",
+      covers = List("verify#T23")) {
+    var asked: List[Set[Verify_Report.Show]] = Nil
+    val backend = new Fake_Backend {
+      override def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+          show: Set[Verify_Report.Show]): MCP_Session.Result = {
+        asked ::= show
+        MCP_Session.Ok("")
+      }
+    }
+    def call(args: (String, JSON.T)*): JSON.T =
+      call_tool("verify", JSON.Object("file_path" -> "/tmp/Foo.thy") ++ args, backend)
+
+    assertEquals(property_type(tool_row("verify"), "show"), "array")
+    assert_no_error(call())
+    assert_no_error(call("show" -> List()))
+    assert_no_error(call("show" -> List("warnings", "output")))
+    val refused = assert_is_error(call("show" -> List("warnings", "errors")))
+    assert(refused.contains("unknown word \"errors\""), refused)
+    assertEquals(asked.reverse,
+      List(Set.empty, Set.empty, Set(Verify_Report.Show.warnings, Verify_Report.Show.output)))
+  }
+
   /* pass_arg turns a missing key into "", so an omitted address reaches the
      backend as the empty string rather than as a protocol error.  The backend
      has to be the one to refuse it -- silently resolving "" is how a caller
@@ -501,7 +525,8 @@ class MCP_Tools_Tests extends MCP_Suite {
   test("tools/call verify without file_path is refused, not resolved") {
     assert_is_error(call_tool("verify", JSON.Object("old_argument" -> "Bare"),
       new Fake_Backend {
-        override def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
+        override def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
+            show: Set[Verify_Report.Show]): MCP_Session.Result =
           if (file_path.isEmpty) MCP_Session.Error("No theory given")
           else MCP_Session.Ok(file_path + ": ok")
       }))
@@ -1131,7 +1156,7 @@ class MCP_Symbol_Tests extends MCP_Suite {
 
   /* the property text_result's placement relies on: decoding text that
      is ALREADY unicode must not change it, so content that arrived via
-     the non-protocol channel (render_messages over snapshot messages,
+     the non-protocol channel (Verify_Report over command results,
      which Isabelle decoded upstream) survives a second decode intact */
   test("Symbol.decode is idempotent on already-decoded text") {
     assertEquals(Symbol.decode(unicode), unicode)
