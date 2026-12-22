@@ -82,8 +82,9 @@ Failed commands, running commands, placeholders and hints are always shown: the 
 says what is wrong and what is still to do. The automatic tools start after a delay, so
 a hint can be missing from the first reply; verify does not wait for it. The optional argument show adds more: warnings
 for warned theory and proof commands, diagnostics for warned and finished diagnostic
-commands, output for finished theory and proof commands. The default adds nothing. An
-unknown word is an argument error. A command without text and without a problem has
+commands, output for finished theory and proof commands. The default adds nothing. Whatever is
+neither proof nor diagnostic, for example section, counts as theory, so every warning can
+be asked for. An unknown word is an argument error. A command without text and without a problem has
 no entry. The text of the prover is not rewritten. The verdicts do not depend on show.
 
 MCP document model
