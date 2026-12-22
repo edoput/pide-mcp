@@ -33,7 +33,7 @@ connection_kernel#T8    scala-unit                Contract suites run unchanged 
 connection_kernel#T9    e2e,scala-unit            MCP Ready can coexist with Isabelle NotReady, Ready, or Failed; lifecycle acceptance is unchanged while application results truthfully report backend
 connection_kernel#T10   e2e,scala-unit            Batch fixtures cover mixed requests and notifications, notification-only and empty batches, initialize-in-batch rejection, per-element admission limit
 connection_kernel#T11   bridge,scala-unit         Concurrent tool catalogues, tool execution and context checks retain request-unique routes; distinguishable replies cannot cross, and cancellation lea
-connection_kernel#T12   bridge                    Concurrent load, check, and unload operations are serialized around PIDE document mutation, cancellation while waiting is interruptible, and backend s
+connection_kernel#T12   bridge                    Concurrent theory operations are serialized around PIDE document mutation, cancellation while waiting is interruptible, and backend shutdown joins any
 context_locator#A1      ml-unit                   Theory_Data attached to a registry-root theory inherits resolver declarations from its theory imports and can safely store the resolver functions need
 context_locator#A2      bridge,ml-unit            A loaded theory produces a global Proof.context when its target is resolved.
 context_locator#A3      bridge                    The server can bootstrap a private live PIDE wrapper importing exactly the -T selected theory, hold its document requirement until shutdown, and obser
@@ -217,11 +217,8 @@ session_structure#A1    scala-unit                Session structure and dependen
 session_structure#A2    scala-unit                Session discovery uses the existing startup catalogue and does not repeatedly rebuild it per query.
 session_structure#A3    bridge,scala-unit         [scala-unit] Theory resolution preserves image, loaded and filesystem precedence for retained callers.
 session_structure#A6    bridge                    verify resolves session-qualified theory names through the session structure, with no directory supplied.
-session_structure#A7    bridge,scala-unit         [scala-unit] Image-name lookup and image-unload rejection remain correct.
-session_structure#A8    bridge,scala-unit         [scala-unit] The loaded tier follows document loading and unloading.
-unload_theory#T1        bridge                    Load a filesystem fixture, unload it, then load it again successfully.
-unload_theory#T2        scala-unit                Unloading an unavailable or image theory returns a clean error without damaging the session.
-unload_theory#T5        e2e                       Exercise load, unload and reload through the public tools.
+session_structure#A7    bridge,scala-unit         [scala-unit] Image-name lookup and image-edit rejection remain correct.
+session_structure#A8    bridge,scala-unit         [scala-unit] The loaded tier follows document loading.
 verification_matrix#A1  tooling-unit              The verification matrix is static coverage metadata, not proof that any test executed or passed.
 verification_matrix#A2  tooling-unit              Discovery does not start the theorem prover, spawn a server, or evaluate test bodies.
 verification_matrix#I1  tooling-unit              All producers use one versioned relation and test-record contract, so the planning gate does not special-case claim semantics per language.

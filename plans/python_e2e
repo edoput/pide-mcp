@@ -106,6 +106,6 @@ done_command:
 - done
 ---
 
-Keep the Python black-box runner and cases for retained server behavior: initialization, tool listing/calling, readiness, declaration notifications, cancellation, EOF/shutdown, theory load/check/unload, discovery and documentation.
+Keep the Python black-box runner and cases for retained server behavior: initialization, tool listing/calling, readiness, declaration notifications, cancellation, EOF/shutdown, theory read/edit/verify, discovery and documentation.
 
 Use tiny ML fixture tools for concurrency/output checks. Remove cases whose asserted contract is retired. Run the e2e blocking layer through `tools/isabelle`; the parent project context carries the named installation profile, checkout, and private state to every worker and server child. Do not report source inspection as a live pass.

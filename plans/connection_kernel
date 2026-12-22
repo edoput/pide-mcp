@@ -207,8 +207,8 @@ claims:
 - id: T12
   kind: test
   state: active
-  statement: Concurrent load, check, and unload operations are serialized around PIDE
-    document mutation, cancellation while waiting is interruptible, and backend shutdown
+  statement: Concurrent theory operations are serialized around PIDE document mutation,
+    cancellation while waiting is interruptible, and backend shutdown
     joins any admitted direct operation before stopping the Isabelle session.
   layers:
   - bridge

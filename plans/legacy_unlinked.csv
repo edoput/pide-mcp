@@ -37,4 +37,3 @@ session_structure,A7,verifies,bridge,374faa1784e1baffc3314cf26259f7effde1ca6b
 session_structure,A7,verifies,scala-unit,374faa1784e1baffc3314cf26259f7effde1ca6b
 session_structure,A8,verifies,bridge,374faa1784e1baffc3314cf26259f7effde1ca6b
 session_structure,A8,verifies,scala-unit,374faa1784e1baffc3314cf26259f7effde1ca6b
-unload_theory,T2,covers,scala-unit,374faa1784e1baffc3314cf26259f7effde1ca6b

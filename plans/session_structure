@@ -3,7 +3,7 @@ session_structure — retained server obligations
 
 Status: retained contract; current carve-out verification pending.
 
-Retain Sessions.load_structure/deps, theory_map and name resolution for load/check and discovery. Image, loaded and filesystem distinctions remain useful for theory discovery and the image-unload guard. Delete source navigation and resource snapshot readers.
+Retain Sessions.load_structure/deps, theory_map and name resolution for load/check and discovery. Image, loaded and filesystem distinctions remain useful for theory discovery and the image-edit guard. Delete source navigation and resource snapshot readers.
 
 Verification obligations
 ------------------------
@@ -16,6 +16,6 @@ A3 [bridge] [scala-unit] Theory resolution preserves image, loaded and filesyste
 
 A6 [bridge] verify resolves session-qualified theory names through the session structure, with no directory supplied.
 
-A7 [bridge] [scala-unit] Image-name lookup and image-unload rejection remain correct.
+A7 [bridge] [scala-unit] Image-name lookup and image-edit rejection remain correct.
 
-A8 [bridge] [scala-unit] The loaded tier follows document loading and unloading.
+A8 [bridge] [scala-unit] The loaded tier follows document loading.
