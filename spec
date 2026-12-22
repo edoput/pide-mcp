@@ -63,6 +63,29 @@ deadline on every intermediate edit, which is the ordinary case in an editing
 loop. This bounds the wait, not the verdict: such a node remains incomplete and
 is not verified.
 
+What verify reports about a command
+-----------------------------------
+id: D-2026-12-22-verify-command-entries
+Each command gives at most one entry, which holds all text of the command:
+"line N (command, problem): text", with further lines indented. Two things decide.
+The end state of the command, as PIDE defines it (semantics/command.scxml), decides
+how the entry reads: failed is error, or canceled when it was canceled and has no
+error; warned is warning; running is unfinished; finished has no problem word; an
+unprocessed command has no entry. A command whose proof was skipped, for example with
+sorry, is a placeholder. A command that states a goal and has an information message
+has a hint: this is how the automatic tools, such as Auto Quickcheck, report what they
+found. Both are said in addition to the end state, in the order placeholder, hint, end
+state. The group of the command, theory,
+proof or diagnostic, decides together with the request if there is an entry.
+
+Failed commands, running commands, placeholders and hints are always shown: the reply
+says what is wrong and what is still to do. The automatic tools start after a delay, so
+a hint can be missing from the first reply; verify does not wait for it. The optional argument show adds more: warnings
+for warned theory and proof commands, diagnostics for warned and finished diagnostic
+commands, output for finished theory and proof commands. The default adds nothing. An
+unknown word is an argument error. A command without text and without a problem has
+no entry. The text of the prover is not rewritten. The verdicts do not depend on show.
+
 MCP document model
 ------------------
 id: D-2026-09-14-mcp-document-model
@@ -108,14 +131,14 @@ expected_revision. Every ancestor must be in memory or in a heap image. The file
 the theory and of each ancestor in memory must have the same text as the memory. A
 precondition that is false refuses the call before any prover work and says what to
 do. Otherwise the pending edits are sent, so the prover has the text in memory, and
-the wait starts. Results name the captured text revision and a verification_revision composed of a prover-session
-identifier and PIDE version id. Imports and diagnostics come from that version.
+the wait starts. Results name the captured text revision. Imports, verdicts and
+messages come from the one document version that the wait ended with.
 An unchanged text revision does not imply unchanged dependencies or verification.
 verify does not reload the configured root: read_theory adopts a change of its
 source, and a root that a cancelled request stopped is recovered by the next request
 that needs the root. PIDE evaluates an unrelated required root asynchronously.
 Heap-image verification does not verify source revisions and rejects an expectation.
-Identifiers do not provide historical checkout or a guarantee about disk at return.
+A revision does not provide historical checkout or a guarantee about disk at return.
 
 The private root wrapper is an ordinary model. Its lifetime requirement and selector
 contract are unchanged.

@@ -1,3 +1,23 @@
+2026-12-22 — verify reports one entry for each command
+======================================================
+
+verify listed every message of every command, and called each one a warning when it was
+not an error: the result of value read as a warning, and sorry, which has no message,
+was not reported at all. Now each command gives at most one entry with all its text.
+The end state of the command decides the problem word: error, canceled, warning,
+unfinished, or placeholder for a skipped proof. What the automatic tools, such as Auto
+Quickcheck, found about a goal is a hint. It can be missing from the first reply: the
+tools start after a delay and verify does not wait for them.
+
+By default only these are listed: failed commands, running commands, placeholders and
+hints. The new optional argument show adds warnings, diagnostics and output.
+Callers that relied on warnings or on the output of diagnostic commands have to ask for
+them. The verdicts and isError are unchanged.
+
+The line verification_revision is removed from the reply. The revision of the text
+stays. New decision D-2026-12-22-verify-command-entries; refines
+D-2026-09-14-mcp-document-model.
+
 2026-12-22 — verify checks its preconditions and no longer loads
 ================================================================
 
