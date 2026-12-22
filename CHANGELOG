@@ -6,8 +6,9 @@ there is one: Starting(stage), Ready, Start failed, Quitting(cause), Stopped(exi
 Clients see the same replies, and the exit codes are the same.
 
 Each change is a Java Flight Recorder event. The recording is saved in
-$ISABELLE_HOME_USER/mcp/recordings when the server stops by itself, one file for each
-server; nothing deletes old files. A signal ends the server without a saved file.
+$ISABELLE_HOME_USER/mcp/recordings when the server stops, also on SIGTERM and SIGINT.
+There is one file for each server; nothing deletes old files. The file is empty while
+the server runs, and stays empty after SIGKILL.
 
 The log of the JVM now goes to stderr. Before, a warning of the JVM went to stdout,
 into the messages for the client. New decision D-2026-12-23-server-state, new plan
