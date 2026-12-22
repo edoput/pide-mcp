@@ -11,6 +11,7 @@ manifest for tools/spec_gate.py.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Paths, StandardCopyOption}

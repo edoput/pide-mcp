@@ -10,6 +10,7 @@ MCP_Heap_Suite with the heap under test.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.document._
 
 /* the registry pivot's heap claim (plans/mcp_tool_registry): tools are

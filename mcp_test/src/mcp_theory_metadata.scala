@@ -37,6 +37,7 @@ processing: parallel or failed builds could leave partial, misleading files.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Paths, StandardCopyOption}

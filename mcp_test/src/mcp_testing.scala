@@ -1,6 +1,7 @@
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 import scala.concurrent.duration.{Duration, DurationInt}
 import scala.jdk.CollectionConverters._

@@ -8,6 +8,7 @@ Fake_Backend cannot cover.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.document._
 import isabelle.mcp.connection._
 import isabelle.mcp.control.ManualDeadlineScheduler

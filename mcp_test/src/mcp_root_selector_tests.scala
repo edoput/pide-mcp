@@ -2,6 +2,7 @@
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.mcp.pide._
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 import scala.concurrent.duration.{Duration, DurationInt}

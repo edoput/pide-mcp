@@ -8,6 +8,7 @@ Reconciliation, revision conflicts, and command reuse against a live prover.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.document._
 import isabelle.mcp.application.McpApplication
 

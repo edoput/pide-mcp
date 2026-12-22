@@ -8,6 +8,7 @@ aggregation, and shutdown without Isabelle.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.control.{DeadlineScheduler, ManualDeadlineScheduler}

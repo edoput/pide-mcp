@@ -8,6 +8,7 @@ dispatch through backend handlers), and the pure codecs.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 import java.io.{BufferedReader, ByteArrayOutputStream, PipedReader, PipedWriter, PrintStream, StringReader}
 import java.nio.charset.StandardCharsets

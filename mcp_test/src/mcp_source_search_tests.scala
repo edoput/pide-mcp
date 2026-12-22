@@ -7,6 +7,7 @@ NAMES. Each test proves the tool is not the other one.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 
 class MCP_Source_Search_Tests extends MCP_Suite {

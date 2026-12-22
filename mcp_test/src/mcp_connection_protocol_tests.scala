@@ -6,6 +6,7 @@ Focused contracts for the JSON-RPC/data-plane seam.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.transport.{DataPlane, ScriptedDataPlane, StdioDataPlane}
 

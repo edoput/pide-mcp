@@ -1,6 +1,7 @@
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.mcp.application.McpApplication
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 

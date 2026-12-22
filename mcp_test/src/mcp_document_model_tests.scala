@@ -10,6 +10,7 @@ edit, and a target either has one location or is refused.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.document._
 
 

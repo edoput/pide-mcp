@@ -10,6 +10,7 @@ against the same loaded snapshot. tools/spec_gate.py consumes the same file.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

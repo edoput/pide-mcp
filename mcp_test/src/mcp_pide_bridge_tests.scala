@@ -6,6 +6,7 @@ Deterministic contracts for the extracted PIDE bridge boundary.
 package isabelle.mcp.pide
 
 import isabelle.{Bytes, Future, JSON, Markup, Path, Properties, XML, YXML}
+import scala.language.unsafeNulls
 import isabelle.mcp.{MCP_Pide_Payload_Measure, MCP_Session, MCP_Suite, McpBridgeOperations, McpBridgeProfile}
 import isabelle.mcp.control.ManualDeadlineScheduler
 

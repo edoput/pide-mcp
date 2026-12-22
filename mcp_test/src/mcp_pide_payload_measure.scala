@@ -6,6 +6,7 @@ Deterministic, fixture-backed measurements for the PIDE bridge envelopes.
 package isabelle.mcp
 
 import isabelle._
+import scala.language.unsafeNulls
 import isabelle.mcp.pide.{BridgeOperation, PideBridgeV1, PideRootSelector}
 
 import java.nio.charset.StandardCharsets
