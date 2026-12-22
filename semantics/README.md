@@ -163,7 +163,7 @@ Postconditions, when every precondition holds:
 | Q0 | A named theory in H is `ok`: "part of the heap image, already checked". Nothing is sent to the verifier for it. |
 | Q1 | The reply gives the revision of each named theory in M: the text that was checked. |
 | Q2 | Each named theory in M has one verdict from its state machine: `ok`, `error` or `incomplete`. |
-| Q3 | `sorry` is reported next to the verdict and does not change it. |
+| Q3 | `sorry` is reported as a `placeholder` entry below the verdict and does not change it. |
 | Q4 | The call succeeds only when each named theory, and each ancestor in M, is `ok`. |
 | Q5 | The prover's text of `t` is the text in M, also when the time ran out. The prover continues with a theory that is `incomplete`, and the next `verify` goes on from the work already done. |
 
@@ -248,6 +248,41 @@ sequenceDiagram
 | theory consolidated, no failed command | `ok` | yes |
 | theory consolidated, a failed command | `error` | yes |
 | theory not consolidated | `incomplete` | yes |
-| markup `bad` with the text "Skipped proof" | `admitted`, next to the verdict; the theory is still verified | no |
-| messages of the named theories | shown in the order of the prover (an assumption) | yes |
-| an ancestor that is not ok | one line for each failing ancestor | no: every ancestor is listed, with its messages |
+| commands of the named theories | at most one entry for each command, see below | yes |
+| an ancestor that is not ok | one line for each failing ancestor | no: every ancestor is listed, with its entries |
+
+### The entry of a command
+
+An entry is `line N (command, problem): text`. It has all text of the command, in the
+order of the prover, with further lines indented. The end state of the
+[command](#command) decides how the entry reads:
+
+| End state | Problem word |
+| --- | --- |
+| `running` | `unfinished` |
+| `failed` | `error`, or `canceled` when it was canceled and has no error |
+| `warned` | `warning` |
+| `finished` | none |
+| `unprocessed` | no entry |
+
+Two more words come from what the command left behind. They do not change the state or
+the verdict:
+
+| Word | When |
+| --- | --- |
+| `placeholder` | the command ended, and its markup has `bad` with the text "Skipped proof" |
+| `hint` | the command states a goal (`lemma`, `theorem`, ...) and has an `information` message: an automatic tool found something |
+
+The words combine in the order `placeholder`, `hint`, end state: `placeholder, warning`.
+
+The group of the command and the argument `show` decide if there is an entry. The group
+is the kind of the command keyword.
+
+| | theory | proof | diagnostic | no group |
+| --- | --- | --- | --- | --- |
+| `failed`, `running`, `placeholder`, `hint` | always | always | always | always |
+| `warned` | `warnings` | `warnings` | `diagnostics` | never |
+| `finished` | `output` | `output` | `diagnostics` | never |
+
+The commands of no group are the document commands, for example `section` and `text`,
+and text that is not a command. A command with no text and no problem word has no entry.

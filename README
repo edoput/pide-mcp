@@ -107,8 +107,8 @@ The selected session's own build checks and PIDE preparation still run at startu
 
 Tools
 -----
-- verify checks a theory with its dependencies and reports positioned errors
-  and warnings. It is the only such tool: load_theory and check_theory were
+- verify checks a theory with its dependencies and reports positioned errors,
+  unfinished commands and placeholders, and more on request. It is the only such tool: load_theory and check_theory were
   earlier names for the same body and are removed, not aliased.
 - read_theory, edit_theory and write_theory are the editing loop. They address
   the theory as the prover holds it, not the file.
@@ -130,6 +130,27 @@ as verified only when nothing failed AND it consolidated -- "nothing failed" is
 also true of a theory that never ran, so that half alone would report an
 unchecked theory as verified. "incomplete" means checking stopped before
 finishing; it is not a weaker form of "ok".
+
+Below the verdict, each command gives at most one entry with all its text:
+
+    line 8 (lemma, hint): Auto Quickcheck found a counterexample:
+      ...
+    line 9 (sorry, placeholder): theorem b: ...
+    line 12 (by, error): Failed to finish proof:
+      ...
+
+The word after the command is the problem: error, canceled, warning, unfinished
+(still running), placeholder (a skipped proof: sorry), or hint (an automatic
+tool found something about the goal). All of these except warning are always
+listed. A hint can be missing from the first reply, because the tools start
+after a delay and verify does not wait for them. The optional argument `show` is a
+list of words that adds more:
+
+- "warnings": theory and proof commands with a warning
+- "diagnostics": the output of diagnostic commands such as value, term and thm
+- "output": the output of theory and proof commands without a problem
+
+A placeholder does not change the verdict: a theory with sorry can be ok.
 
 The editing loop
 ----------------
@@ -154,11 +175,9 @@ expectation refuses the mutation. A partial read still reports the full revision
 verify requires expected_revision too, except for a theory of a heap image. It
 checks the text in memory and never loads anything, so read or write the theory
 first. It refuses when the file of the theory or of an import changed on disk;
-one read_theory of the theory picks up both. verify reports both `revision` and
-`verification_revision` (prover session plus PIDE document version). The latter
-also distinguishes changed imports. It identifies captured input, not the
-contents of disk at response time; old revisions are not retained for historical
-requests.
+one read_theory of the theory picks up both. verify reports the `revision` of the
+text it checked. It identifies captured input, not the contents of disk at
+response time; old revisions are not retained for historical requests.
 
 External edits are adopted only by read_theory, without a watcher. Before a
 write, the server compares disk against the adopted text again. This detects
