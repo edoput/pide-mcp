@@ -558,7 +558,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     try {
       val slow = revision(expect_ok(session.read_theory(ctx, path)))
       val started = Time.now()
-      val result = session.verify(new Tool_Context(
+      val result = session.verify(new Tool_Context("test",
         McpApplication.Cancellation.Never, Time.seconds(0.5)), path, slow)
       val elapsed = Time.now() - started
       expect_error(result, containing = "incomplete")
@@ -691,7 +691,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val a = revision(expect_ok(session.read_theory(ctx, thy)))
       val deadline = Time.seconds(120.0)
       val start = Time.now()
-      val result = session.verify(new Tool_Context(
+      val result = session.verify(new Tool_Context("test",
         McpApplication.Cancellation.Never, deadline), thy, a)
       val elapsed = Time.now() - start
       val text = result match {

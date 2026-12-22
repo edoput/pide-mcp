@@ -38,7 +38,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       cancellation: McpApplication.Cancellation = McpApplication.Cancellation.Never,
       deadline: Double = 30): MCP_Session.Result =
     MCP_Server.builtins.find(_.name == name).get.handler(session,
-      new Tool_Context(cancellation, Time.seconds(deadline)), args)
+      new Tool_Context("test", cancellation, Time.seconds(deadline)), args)
 
   /** The arguments of a verify that follows a read. */
   private def read_args(file: Path): List[(String, String)] = {
@@ -251,7 +251,7 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
           "ML \\<open>Time.sleep (Time.fromSeconds 2)\\<close>\nend\n")
         val rev = revision(expect_ok(backend.read_theory(Tool_Context.detached, file.implode, "", "")))
         val args = List("file_path" -> file.implode, "expected_revision" -> rev)
-        val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.15))
+        val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(0.15))
         val started = Time.now()
         val result = MCP_Server.builtins.find(_.name == "verify").get.handler(backend, ctx, args)
         val elapsed = Time.now() - started

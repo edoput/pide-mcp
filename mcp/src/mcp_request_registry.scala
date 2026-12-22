@@ -15,6 +15,13 @@ import scala.util.control.NonFatal
 
 sealed trait RequestId {
   def json: JSON.T
+
+  /** The ID as JSON text: 5 and "5" stay different.  The text goes through ML and
+    * back, where a non-ASCII character or a backslash with '<' can be read as an
+    * Isabelle symbol, so these are written as JSON escapes. */
+  def print: String =
+    JSON.Format(json).flatMap(c =>
+      if (c > '~' || c == '<') "\\u%04x".format(c.toInt) else c.toString)
 }
 
 

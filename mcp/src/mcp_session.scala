@@ -552,7 +552,6 @@ class MCP_Session private(
   def deps: Sessions.Deps = deps_cache.get(new Progress)
 
   private final class DirectOperation {
-    val id: String = UUID.random().toString
     val thread: Thread = Thread.currentThread().nn
     val done: Promise[Unit] = Future.promise[Unit]
     private var active = true
@@ -575,7 +574,7 @@ class MCP_Session private(
 
   private case class DirectState(
     closing: Boolean = false,
-    operations: Map[String, DirectOperation] = Map.empty)
+    operations: Set[DirectOperation] = Set.empty)
 
   private val direct_state = Synchronized(DirectState())
 
@@ -585,7 +584,7 @@ class MCP_Session private(
     val admitted = direct_state.change_result { state =>
       if (state.closing) (false, state)
       else
-        (true, state.copy(operations = state.operations + (operation.id -> operation)))
+        (true, state.copy(operations = state.operations + operation))
     }
     if (!admitted) throw Exn.Interrupt()
     cancellation.onCancel(() => operation.interrupt())
@@ -596,14 +595,14 @@ class MCP_Session private(
     finally {
       operation.finish()
       direct_state.change(state =>
-        state.copy(operations = state.operations - operation.id))
+        state.copy(operations = state.operations - operation))
       operation.done.fulfill(())
     }
   }
 
   private def begin_direct_shutdown(): List[DirectOperation] =
     direct_state.change_result(state =>
-      (state.operations.values.toList, state.copy(closing = true)))
+      (state.operations.toList, state.copy(closing = true)))
 
   private val theory_mutation_probe = Synchronized[() => Unit](() => ())
 
@@ -755,7 +754,7 @@ class MCP_Session private(
         if (!result.ready_for_recovery) error("MCP root recovery is incomplete or failed")
       }
     }
-    bridge_result(bridge.call(McpBridgeOperations.checkContext(None), ctx.cancellation))
+    bridge_result(bridge.call(ctx.origin, McpBridgeOperations.checkContext(None), ctx.cancellation))
   }
 
   private def root_context_value(ctx: Tool_Context): String =
@@ -768,7 +767,7 @@ class MCP_Session private(
     ml_tools(ctx, root_context_value(ctx))
 
   def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply =
-    bridge_value(bridge.call(McpBridgeOperations.tools(context), ctx.cancellation))
+    bridge_value(bridge.call(ctx.origin, McpBridgeOperations.tools(context), ctx.cancellation))
 
   def ml_run(ctx: Tool_Context, name: String,
       args: JSON.Object.T): MCP_Session.Result =
@@ -777,7 +776,7 @@ class MCP_Session private(
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =
     try {
-      bridge_result(bridge.call(
+      bridge_result(bridge.call(ctx.origin,
         McpBridgeOperations.runTool(context, name, args), ctx.cancellation))
     }
     catch {
@@ -787,7 +786,7 @@ class MCP_Session private(
 
   /* Validate and canonicalize an opaque context locator in ML. */
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result =
-    bridge_result(bridge.call(
+    bridge_result(bridge.call(ctx.origin,
       McpBridgeOperations.checkContext(Some(context)), ctx.cancellation))
 
   private[mcp] def current_root_selector(): BridgeResult[PideRootSelector] =

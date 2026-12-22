@@ -355,6 +355,33 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     }
   }
 
+  test("a printed request id keeps numbers and strings apart and has no Isabelle symbol") {
+    assertEquals(RequestId.number(5).print, "5")
+    assertEquals(RequestId.string("5").print, "\"5\"")
+    val odd = "a\nb \u0005 \\<forall> \u2200 =\""
+    val printed = RequestId.string(odd).print
+    assert(printed.forall(c => ' ' <= c && c <= '~' && c != '<'), printed)
+    assertEquals(RequestId.fromJson(JSON.parse(printed, strict = false)), Right(RequestId.string(odd)))
+  }
+
+  test("the application gets the printed id of the client request") {
+    val plane = new ScriptedDataPlane(Nil)
+    val scheduler = new ManualSequentialScheduler
+    var origins = List.empty[String]
+    val connection = kernelWith(plane, scheduler, maxInFlight = 1, new McpApplication {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        origins ::= ctx.origin
+        McpApplication.Outcome.InvalidParams("done")
+      }
+    })
+    ready(connection)
+    for (id <- List(RequestId.number(5), RequestId.string("5"))) {
+      connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, id))
+      assert(scheduler.runPending())
+    }
+    assertEquals(origins.reverse, List("5", "\"5\""))
+  }
+
   test("request registry owns terminal dispositions and releases ordinary capacity once") {
     import RequestRegistry.{AdmissionKind, TerminalDisposition, WorkerDisposition}
 

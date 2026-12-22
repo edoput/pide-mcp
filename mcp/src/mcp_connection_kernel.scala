@@ -432,6 +432,7 @@ final class ConnectionKernel private (
 
   private def requestToolContext(request: RequestRegistry.Admitted): Tool_Context =
     new Tool_Context(
+      request.id.print,
       request.cancellation,
       Time.seconds(ConnectionPolicy.RequestTimeout.seconds(policy.timing.requestTimeout)))
 

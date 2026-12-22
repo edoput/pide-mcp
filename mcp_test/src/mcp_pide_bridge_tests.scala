@@ -235,16 +235,28 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
         "maxReplyBytes must be positive"))
   }
 
-  test("bridge call ids come from an independent per-bridge string generator") {
-    val clientId = "client-request-0"
-    val generator = BridgeCallIdGenerator.test("bridge-instance")
-    val first = BridgeCallId.value(generator.next())
-    val second = BridgeCallId.value(generator.next())
-
-    assertEquals(first, "bridge-instance:0")
-    assertEquals(second, "bridge-instance:1")
-    assertNotEquals(first, clientId)
-    assertNotEquals(second, clientId)
+  spec_test("bridge call ids name the origin and stay different for one origin",
+      verifies = List("pide_bridge#A1")) {
+    val transport = new ScriptedTransport
+    val control = bridge(transport)
+    def id_of(origin: String): String = {
+      transport.clearOutbound()
+      transport.onNextSend(message =>
+        deliverResult(transport, requestProperty(message, "id"), "op", "done"))
+      assertEquals(control.call(origin, TextOperation("op", "request"), NeverCancelled), Right("done"))
+      requestProperty(transport.sent.head, "id")
+    }
+    try {
+      /* the startup hello has taken 0 */
+      assertEquals(id_of("5"), "5:1")
+      assertEquals(id_of("5"), "5:2")
+      assertEquals(id_of("\"5\""), "\"5\":3")
+      for (origin <- List("", "\\<forall>", "\u2200", "a\nb"))
+        intercept[IllegalArgumentException](id_of(origin))
+      assertEquals(control.pendingCount, 0)
+    }
+    finally { control.beginStop(); control.sessionStopped() }
+    assertEquals(requestProperty(transport.sent.last, "id"), "server:shutdown:4")
   }
 
   spec_test("heterogeneous pending calls resolve reverse-order replies by internal id",
@@ -371,7 +383,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     try {
       assertEquals(selections, 1)
       selected = Left(BridgeFailure.ProtocolError("root unavailable"))
-      assertEquals(control.call(TextOperation("op", "request"), NeverCancelled),
+      assertEquals(control.call("test", TextOperation("op", "request"), NeverCancelled),
         Left(BridgeFailure.ProtocolError("root unavailable")))
       assertEquals(transport.sent.length, 0)
       selected = Right(testRoot.copy(exec = 108L))
@@ -379,7 +391,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
         assertEquals(requestProperty(message, "root_exec"), "108")
         deliverResult(transport, requestProperty(message, "id"), "op", "fresh")
       })
-      assertEquals(control.call(TextOperation("op", "request"), NeverCancelled), Right("fresh"))
+      assertEquals(control.call("test", TextOperation("op", "request"), NeverCancelled), Right("fresh"))
       assertEquals(selections, 3)
     }
     finally { control.beginStop(); control.sessionStopped() }
@@ -479,12 +491,13 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
   spec_test("reply size limit admits exact envelopes and rejects raw oversized replies before decoding",
       covers = List("pide_bridge#T12")) {
     val limit = 4096L
-    val empty = PideBridgeV1.result("x" * 38, "op", "ok", reply(""))
+    /* the startup hello has taken 0 */
+    val empty = PideBridgeV1.result("test:1", "op", "ok", reply(""))
     val accepted = "x" * (limit - empty.body.size).toInt
     val exactTransport = new ScriptedTransport
     val decoded = collection.mutable.ListBuffer.empty[String]
     val exact = bridge(exactTransport, maxReplyBytes = limit)
-    val exactCall = Future.fork(exact.call(new BridgeOperation[String] {
+    val exactCall = Future.fork(exact.call("test", new BridgeOperation[String] {
       val name = "op"
       val requestPayload = reply("request")
       def decodeReply(payload: XML.Body): Either[String, String] = {
@@ -504,7 +517,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val transport = new ScriptedTransport
     val control = bridge(transport, maxPending = 2, deadlines = deadlines, maxReplyBytes = 4096)
     var oversizedDecoderCalled = false
-    val first = Future.fork(control.call(new BridgeOperation[String] {
+    val first = Future.fork(control.call("test", new BridgeOperation[String] {
       val name = "op"
       val requestPayload = reply("first")
       def decodeReply(payload: XML.Body): Either[String, String] = {
@@ -513,11 +526,11 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     }, NeverCancelled))
     // Identify the first call by an observed dispatch, not Future scheduling order.
     transport.awaitSent(1)
-    val second = Future.fork(control.call(TextOperation("op", "second"), NeverCancelled))
+    val second = Future.fork(control.call("test", TextOperation("op", "second"), NeverCancelled))
     transport.awaitSent(2)
     val firstId = requestProperty(transport.sent(0), "id")
     val secondId = requestProperty(transport.sent(1), "id")
-    val oversizedEmpty = PideBridgeV1.result("x" * 38, "op", "ok", reply(""))
+    val oversizedEmpty = PideBridgeV1.result("test:1", "op", "ok", reply(""))
     val oversizedPayload = "x" * (4097L - oversizedEmpty.body.size).toInt
     val oversizedReply = PideBridgeV1.result(firstId, "op", "ok", reply(oversizedPayload))
     assertEquals(oversizedReply.body.size, 4097L)
@@ -540,7 +553,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val transport = new ScriptedTransport
     val control = bridge(transport, maxReplyBytes = 4096,
       diagnostics = message => diagnostics.synchronized { diagnostics += message })
-    val call = Future.fork(control.call(TextOperation("op", "request"), NeverCancelled))
+    val call = Future.fork(control.call("test", TextOperation("op", "request"), NeverCancelled))
     transport.awaitSent(1)
     val id = requestProperty(transport.sent.head, "id")
     transport.deliverInbound(PideTransport.Inbound(PideBridgeV1.ResultFunction,
@@ -584,7 +597,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     var decoderCalled = false
     val ordinaryTransport = new ScriptedTransport
     val ordinary = bridge(ordinaryTransport)
-    val call = Future.fork(ordinary.call(new BridgeOperation[String] {
+    val call = Future.fork(ordinary.call("test", new BridgeOperation[String] {
       val name = "op"
       val requestPayload = reply("request")
       def decodeReply(payload: XML.Body): Either[String, String] = {
@@ -619,7 +632,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       val deadlines = new ManualDeadlineScheduler
       val transport = new ScriptedTransport
       val control = bridge(transport, deadlines = deadlines)
-      val call = Future.fork(control.call(TextOperation("op", "request"), NeverCancelled))
+      val call = Future.fork(control.call("test", TextOperation("op", "request"), NeverCancelled))
       transport.awaitSent(1)
       val id = requestProperty(transport.sent.head, "id")
       val result = PideBridgeV1.result(id, "op", "ok", XML.Encode.string("wrong"))
@@ -647,10 +660,10 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val control = bridge(transport, maxPending = 2, deadlines = deadlines,
       drainTimeoutSeconds = 1.0)
 
-    val first = Future.fork(control.call(TextOperation("op", "first"), NeverCancelled))
+    val first = Future.fork(control.call("test", TextOperation("op", "first"), NeverCancelled))
     transport.awaitSent(1)
     val firstId = requestProperty(transport.sent(0), "id")
-    val second = Future.fork(control.call(TextOperation("op", "second"), NeverCancelled))
+    val second = Future.fork(control.call("test", TextOperation("op", "second"), NeverCancelled))
     transport.awaitSent(2)
     val secondId = requestProperty(transport.sent(1), "id")
 
@@ -674,7 +687,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     assertEquals(deadlines.pendingCount, 0)
 
     val emptyInner = Future.fork(
-      control.call(TextOperation("op", "empty-inner"), NeverCancelled))
+      control.call("test", TextOperation("op", "empty-inner"), NeverCancelled))
     transport.awaitSent(4)
     val emptyInnerId = requestProperty(transport.sent.last, "id")
     val emptyInnerReply = PideBridgeV1.result("", "op", "ok", XML.Encode.string("wrong"))
@@ -699,7 +712,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val bodyTransport = new ScriptedTransport
     val bodyControl = bridge(bodyTransport, deadlines = bodyDeadlines)
     val malformedBody = Future.fork(
-      bodyControl.call(TextOperation("op", "body"), NeverCancelled))
+      bodyControl.call("test", TextOperation("op", "body"), NeverCancelled))
     bodyTransport.awaitSent(1)
     val malformedBodyId = requestProperty(bodyTransport.sent.head, "id")
     bodyTransport.deliver(PideBridgeV1.ResultFunction, malformedBodyId, "not an envelope",
@@ -734,7 +747,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       covers = List("pide_bridge#T10")) {
     val transport = new ScriptedTransport
     val control = startupBridge(transport, McpBridgeProfile.base)
-    assertEquals(control.call(TextOperation("tools", "request"), NeverCancelled),
+    assertEquals(control.call("test", TextOperation("tools", "request"), NeverCancelled),
       Left(BridgeFailure.ProtocolError("PIDE bridge is not ready")))
 
     val ready = Future.fork(control.awaitReady(positiveDuration(1.0)))
@@ -819,7 +832,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       operations = McpBridgeOperations.baseOperationNames.toList.sorted)
     assertEquals(ready.join, Right(()))
 
-    assertEquals(control.call(TextOperation("fixture_extension", "request"), NeverCancelled),
+    assertEquals(control.call("test", TextOperation("fixture_extension", "request"), NeverCancelled),
       Left(BridgeFailure.ProtocolError("bridge operation was not advertised by ML: fixture_extension")))
     assertEquals(transport.sent.length, 1)
     control.beginStop()
@@ -882,10 +895,10 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
 
     deliverHello(transport, helloId,
       operations = McpBridgeOperations.baseOperationNames.toList.sorted)
-    assertEquals(control.call(TextOperation("tools", "request"), NeverCancelled),
+    assertEquals(control.call("test", TextOperation("tools", "request"), NeverCancelled),
       Left(BridgeFailure.SessionStopped))
     control.sessionStopped()
-    assertEquals(control.call(TextOperation("tools", "request"), NeverCancelled),
+    assertEquals(control.call("test", TextOperation("tools", "request"), NeverCancelled),
       Left(BridgeFailure.SessionStopped))
   }
 
@@ -928,8 +941,8 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       covers = List("pide_bridge#T1")) {
     val transport = new ScriptedTransport
     val control = bridge(transport)
-    val first = Future.fork(control.call(TextOperation("first", "request-1"), NeverCancelled))
-    val second = Future.fork(control.call(TextOperation("second", "request-2"), NeverCancelled))
+    val first = Future.fork(control.call("test", TextOperation("first", "request-1"), NeverCancelled))
+    val second = Future.fork(control.call("test", TextOperation("second", "request-2"), NeverCancelled))
     transport.awaitSent(2)
 
     val sends = transport.sent
@@ -954,7 +967,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val pre = bridge(preTransport)
     val already = new TestCancellation
     already.cancel()
-    assertEquals(pre.call(TextOperation("op", "request"), already),
+    assertEquals(pre.call("test", TextOperation("op", "request"), already),
       Left(BridgeFailure.Cancelled))
     assertEquals(preTransport.sent, Vector.empty)
     pre.beginStop()
@@ -963,7 +976,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val markedTransport = new ScriptedTransport
     val markedBridge = bridge(markedTransport)
     assertEquals(
-      markedBridge.call(
+      markedBridge.call("test",
         TextOperation("op", "request"), new MarkedBeforeDispatchCancellation),
       Left(BridgeFailure.Cancelled))
     assertEquals(markedTransport.sent, Vector.empty)
@@ -975,7 +988,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val cancelBridge = bridge(cancelTransport)
     val cancellation = new TestCancellation
     val cancelled = Future.fork(
-      cancelBridge.call(TextOperation("op", "request"), cancellation))
+      cancelBridge.call("test", TextOperation("op", "request"), cancellation))
     cancelTransport.awaitSent(1)
     val cancelId = requestProperty(cancelTransport.sent.head, "id")
     cancellation.cancel()
@@ -989,7 +1002,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val replyBridge = bridge(replyTransport)
     val replyCancellation = new TestCancellation
     val completed = Future.fork(
-      replyBridge.call(TextOperation("op", "request"), replyCancellation))
+      replyBridge.call("test", TextOperation("op", "request"), replyCancellation))
     replyTransport.awaitSent(1)
     val replyId = requestProperty(replyTransport.sent.head, "id")
     deliverResult(replyTransport, replyId, "op", "reply")
@@ -1009,7 +1022,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val sendTransport = new ScriptedTransport
     val sendBridge = bridge(sendTransport, deadlines = sendDeadlines)
     sendTransport.failNextSend("send boom")
-    sendBridge.call(TextOperation("op", "request"), NeverCancelled) match {
+    sendBridge.call("test", TextOperation("op", "request"), NeverCancelled) match {
       case Left(BridgeFailure.TransportFailed(message)) => assert(message.contains("send boom"))
       case result => fail("expected send TransportFailed, got " + result)
     }
@@ -1020,7 +1033,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val terminationDeadlines = new ManualDeadlineScheduler
     val deadTransport = new ScriptedTransport
     val deadBridge = bridge(deadTransport, deadlines = terminationDeadlines)
-    val waiting = Future.fork(deadBridge.call(TextOperation("op", "request"), NeverCancelled))
+    val waiting = Future.fork(deadBridge.call("test", TextOperation("op", "request"), NeverCancelled))
     deadTransport.awaitSent(1)
     deadTransport.failTransport("link lost")
     waiting.join match {
@@ -1044,7 +1057,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val control = bridge(transport, deadlines = deadlines, drainTimeoutSeconds = 1.0,
       diagnostics = message => diagnostics.synchronized { diagnostics += message })
 
-    val call = Future.fork(control.call(TextOperation("op", "request"), NeverCancelled))
+    val call = Future.fork(control.call("test", TextOperation("op", "request"), NeverCancelled))
     transport.awaitSent(1)
     val callId = requestProperty(transport.sent.head, "id")
 
@@ -1073,7 +1086,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     assert(control.isStopped)
     assert(transport.isClosed)
     assertEquals(transport.sent.count(requestProperty(_, "kind") == "drain"), 1)
-    assertEquals(control.call(TextOperation("op", "post-stop"), NeverCancelled),
+    assertEquals(control.call("test", TextOperation("op", "post-stop"), NeverCancelled),
       Left(BridgeFailure.SessionStopped))
     assertEquals(control.beginStop(), BridgeDrainOutcome.Acknowledged)
     assertEquals(transport.sent.length, 3)
@@ -1209,7 +1222,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       val deadlines = new ManualDeadlineScheduler
       val transport = new ScriptedTransport
       val control = bridge(transport, deadlines = deadlines)
-      val call = Future.fork(control.call(TextOperation("op", "request"), NeverCancelled))
+      val call = Future.fork(control.call("test", TextOperation("op", "request"), NeverCancelled))
       transport.awaitSent(1)
       val id = requestProperty(transport.sent.head, "id")
       deliver(transport, id)
@@ -1266,7 +1279,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val control = bridge(transport, maxPending = 1, deadlines = deadlines,
       diagnostics = message => diagnostics.synchronized { diagnostics += message })
 
-    val timedOut = Future.fork(control.call(TextOperation("op", "first"), NeverCancelled))
+    val timedOut = Future.fork(control.call("test", TextOperation("op", "first"), NeverCancelled))
     transport.awaitSent(1)
     val firstId = requestProperty(transport.sent.head, "id")
     assertEquals(control.pendingCount, 1)
@@ -1288,7 +1301,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       diagnostics.exists(_.contains("Unowned PIDE bridge reply"))
     })
 
-    val replyWins = Future.fork(control.call(TextOperation("op", "second"), NeverCancelled))
+    val replyWins = Future.fork(control.call("test", TextOperation("op", "second"), NeverCancelled))
     transport.awaitSent(3)
     val secondId = requestProperty(transport.sent(2), "id")
     deliverResult(transport, secondId, "op", "reply")
@@ -1309,7 +1322,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val cancellationBridge = bridge(cancellationTransport, deadlines = cancellationDeadlines)
     val cancellation = new TestCancellation
     val cancelled = Future.fork(
-      cancellationBridge.call(TextOperation("op", "request"), cancellation))
+      cancellationBridge.call("test", TextOperation("op", "request"), cancellation))
     cancellationTransport.awaitSent(1)
     assertEquals(cancellationDeadlines.pendingCount, 1)
     cancellation.cancel()
@@ -1323,7 +1336,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val stopDeadlines = new ManualDeadlineScheduler
     val stopTransport = new ScriptedTransport
     val stopBridge = bridge(stopTransport, deadlines = stopDeadlines)
-    val stopped = Future.fork(stopBridge.call(TextOperation("op", "request"), NeverCancelled))
+    val stopped = Future.fork(stopBridge.call("test", TextOperation("op", "request"), NeverCancelled))
     stopTransport.awaitSent(1)
     assertEquals(stopDeadlines.pendingCount, 1)
     stopBridge.beginStop()
@@ -1343,7 +1356,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
       deliverResult(transport, id, "op", "bad: malformed")
     }
 
-    control.call(TextOperation("op", "request"), NeverCancelled) match {
+    control.call("test", TextOperation("op", "request"), NeverCancelled) match {
       case Left(BridgeFailure.ProtocolError(message)) => assert(message.contains("malformed"))
       case result => fail("expected synchronous ProtocolError, got " + result)
     }
@@ -1363,7 +1376,7 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     val control = bridge(transport, deadlines = deadlines, diagnostics = message => diagnostics.synchronized {
       diagnostics += message
     })
-    val waiting = Future.fork(control.call(TextOperation("op", "request"), NeverCancelled))
+    val waiting = Future.fork(control.call("test", TextOperation("op", "request"), NeverCancelled))
     transport.awaitSent(1)
     val id = requestProperty(transport.sent.head, "id")
 

@@ -239,7 +239,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     val app = McpApplication.isabelle(() => McpApplication.Ready(backend), "", Nil, "")
     val result =
       try Exn.capture(app.execute(McpApplication.Operation.ToolsList,
-        new Tool_Context(cancellation, Time.seconds(10))))
+        new Tool_Context("test", cancellation, Time.seconds(10))))
       catch { case exn: Throwable if Exn.is_interrupt(exn) => Exn.Exn[McpApplication.Outcome](exn) }
     assert(Exn.is_interrupt_exn(result))
     assert(!listed, "the cancelled production program entered its next bridge step")
@@ -251,7 +251,7 @@ class MCP_Tools_Tests extends MCP_Suite {
       // Building the production program must not call the backend.
       val program: Tool[MCP_Session.Result] = tool.handler_fn(backend, Nil)
       val cancellation = new Test_Cancellation
-      val ctx = new Tool_Context(cancellation, Time.seconds(10))
+      val ctx = new Tool_Context("test", cancellation, Time.seconds(10))
       cancellation.cancel()
       assert(Exn.is_interrupt_exn(program.run(ctx)), tool.name)
       assertEquals(tool.handler(backend, ctx, Nil), MCP_Session.Error("Cancelled"), tool.name)
@@ -314,7 +314,7 @@ class MCP_Tools_Tests extends MCP_Suite {
     val backend = new Cancellable_Backend
     val application = McpApplication.isabelle(
       () => McpApplication.Ready(backend), "TEST", Nil, "MCP_Tools")
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     application.execute(
       McpApplication.Operation.ToolsCall("shout", JSON.Object("input" -> "hello")),
       ctx)

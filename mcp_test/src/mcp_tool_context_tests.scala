@@ -43,7 +43,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
 
   test("cancelling the request stops the derived Progress") {
     val cancellation = new Test_Cancellation
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     assert(!ctx.progress.stopped, "progress stopped before cancellation")
     cancellation.cancel()
     assert(ctx.progress.stopped, "progress did not observe the cancellation")
@@ -52,7 +52,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
   test("a Progress derived after cancellation is already stopped") {
     val cancellation = new Test_Cancellation
     cancellation.cancel()
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     assert(ctx.progress.stopped,
       "registration must be safe on either side of the cancellation race")
   }
@@ -64,7 +64,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
      clear the flag. */
   test("expose_interrupt throws once the request is cancelled") {
     val cancellation = new Test_Cancellation
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     ctx.progress.expose_interrupt()
     cancellation.cancel()
     val outcome =
@@ -89,7 +89,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
 
   spec_test("check_limit is derived from the deadline, under it by the margin",
       covers = List("verify#T12")) {
-    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(60))
+    val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(60))
     val limit = ctx.check_limit(Time.seconds(0.5))
     assert(limit >= 95 && limit <= 96)  // Allow elapsed time before sampling the budget.
     assert(limit * 0.5 < 60.0, "derived bound must stay inside the request deadline")
@@ -97,19 +97,19 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
 
   spec_test("no deadline means Isabelle's unlimited, not a zero-poll bound",
       covers = List("verify#T12")) {
-    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.zero)
+    val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.zero)
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 0)
   }
 
   test("a sub-poll deadline retains an independent absolute wait budget") {
-    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.1))
+    val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(0.1))
     assertEquals(ctx.check_limit(Time.seconds(0.5)), 1)
     assert(ctx.wait_budget.get <= Time.seconds(0.08))
     assert(ctx.wait_budget.get > Time.zero)
   }
 
   test("a later prover wait uses the remaining request budget") {
-    val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(2))
+    val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(2))
     val before = ctx.check_limit(Time.seconds(0.01))
     Thread.sleep(100)
     assert(ctx.check_limit(Time.seconds(0.01)) < before)
@@ -136,7 +136,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
 
   test("flatMap stops at the bind once cancelled") {
     val cancellation = new Test_Cancellation
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     var second_ran = false
     val tool =
       Tool.capture { _ => cancellation.cancel(); 1 }
@@ -172,7 +172,7 @@ class MCP_Tool_Context_Tests extends MCP_Suite {
 
   test("the tool receives the context's derived Progress, not a fresh one") {
     val cancellation = new Test_Cancellation
-    val ctx = new Tool_Context(cancellation, Time.seconds(60))
+    val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
     val seen = Tool.pide { progress =>
       assert(progress eq ctx.progress)
       cancellation.cancel()

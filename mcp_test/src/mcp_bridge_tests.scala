@@ -263,6 +263,33 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
         "Optional target context URL; defaults to the startup root", false))))
   }
 
+  spec_test("every bridge call of one tools/call carries the id of the request through ML",
+      verifies = List("pide_bridge#A1")) {
+    val origin = RequestId.string("call \\<forall> \u2200 \n \u0005 =\"").print
+    val replies = Synchronized(List.empty[String])
+    val replied = Session.Consumer[Prover.Message]("request id test") {
+      case message: Prover.Protocol_Output =>
+        if (Properties.get(message.properties, Markup.FUNCTION).contains(PideBridgeV1.ResultFunction))
+          replies.change(_ ++ Properties.get(message.properties, "id"))
+      case _ =>
+    }
+    val application = McpApplication.isabelle(() => McpApplication.Ready(session),
+      "MCP-Tools", Nil, "MCP_Tools")
+    session.session.all_messages += replied
+    try {
+      val outcome = application.execute(
+        McpApplication.Operation.ToolsCall("shout", JSON.Object("input" -> "id")),
+        new Tool_Context(origin, McpApplication.Cancellation.Never, Time.seconds(60)))
+      assertEquals(outcome, McpApplication.Outcome.Result(MCP_Server.text_result("ID")))
+      /* root context, catalogue, tool */
+      val ids = replies.guarded_access(ids => if (ids.length >= 3) Some((ids, ids)) else None)
+      assertEquals(ids.length, 3)
+      assertEquals(ids.distinct.length, 3)
+      assert(ids.forall(_.startsWith(origin + ":")), ids.toString)
+    }
+    finally session.session.all_messages -= replied
+  }
+
   spec_test("base bridge accepts an exact reply limit, reports correlated TooLarge, and recovers",
       covers = List("pide_bridge#T12")) {
     val options = MCP_Test_Config.options + "mcp_bridge_max_reply_bytes=1024"
@@ -271,7 +298,7 @@ class MCP_Bridge_Tests extends MCP_Session_Suite(
     try {
       val limit = 1024L
       // Hello is :0; the first two ordinary calls have equally sized :1/:2 ids.
-      val id = "00000000-0000-0000-0000-000000000000:1"
+      val id = Tool_Context.detached.origin + ":1"
       def status(text: String): XML.Body =
         XML.Encode.pair(XML.Encode.string, XML.Encode.self)(("ok", List(XML.Text(text))))
       val empty = PideBridgeV1.result(id, "run_tool", "ok", status(""))
@@ -511,7 +538,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     with_fixture_dir("SlowIncomplete" -> slow_theory("SlowIncomplete", 20)) { dir =>
       /* The absolute remaining budget expires before a full polling interval,
          long before the theory consolidates. */
-      val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(0.001))
+      val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(0.001))
       val result = read_and_verify(session, thy_path(dir, "SlowIncomplete"), ctx)
       assert(!result.ok,
         "an unconsolidated theory must not be reported as verified: " + result)
@@ -533,7 +560,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       val a = revision(
         expect_ok(session.read_theory(Tool_Context.detached, thy_path(dir, "SlowContinued"))))
       def check(): MCP_Session.Result =
-        session.verify(new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(6)),
+        session.verify(new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(6)),
           thy_path(dir, "SlowContinued"), a)
 
       expect_error(check(), containing = "incomplete")
@@ -552,7 +579,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       /* Test_Cancellation (mcp_tool_context_tests.scala) is the same
          connection-shaped signal: push via onCancel, pull via isCancelled. */
       val cancellation = new Test_Cancellation
-      val ctx = new Tool_Context(cancellation, Time.seconds(60))
+      val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
       val started = Time.now()
       val checking =
         Future.fork(read_and_verify(session, thy_path(dir, "SlowCancel"), ctx))
@@ -804,7 +831,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     with_fixture_dir("StillRunning" -> wave2_theory("StillRunning",
       ml("ML", "Output.error_message \"early error\"; Time.sleep (Time.fromSeconds 15)")
     )) { dir =>
-      val ctx = new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(6))
+      val ctx = new Tool_Context("test", McpApplication.Cancellation.Never, Time.seconds(6))
       val reply = expect_error(read_and_verify(session, thy_path(dir, "StillRunning"), ctx),
         containing = "StillRunning: incomplete")
       assertEquals(entries(reply), "  line 5 (ML, unfinished): early error")
@@ -972,7 +999,7 @@ class MCP_Run_Tool_Async_Tests
       case other => fail("could not admit live run-tool cancellation fixture: " + other)
     }
     val slow = Future.fork(session.ml_run(
-      new Tool_Context(admitted.cancellation, Time.seconds(60)),
+      new Tool_Context("test", admitted.cancellation, Time.seconds(60)),
       "MCP_Tools_Tests.capture_slow", JSON.Object.empty, test_theory))
     assertEquals(run("capture_ok", JSON.Object("x" -> "before-cancel")),
       MCP_Session.Ok("got:before-cancel"))

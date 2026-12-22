@@ -3,8 +3,8 @@
 The execution environment a built-in tool runs in, and the encoding that
 threads it.
 
-Tool_Context carries what a tool may observe about its request: the
-cancellation signal and the remaining time budget.  Tool[A] is a Reader over
+Tool_Context carries what a tool may observe about its request: the text of
+its ID, the cancellation signal and the remaining time budget.  Tool[A] is a Reader over
 Isabelle's Exn.Result that passes that context along and checks cancellation
 between steps.
 */
@@ -36,7 +36,7 @@ object Tool_Context {
   /** Context for work that is not driven by a client request (bootstrap,
     * shutdown).  Nothing cancels it. */
   def detached: Tool_Context =
-    new Tool_Context(McpApplication.Cancellation.Never, Time.zero)
+    new Tool_Context("server:detached", McpApplication.Cancellation.Never, Time.zero)
 
   /** Fraction of the remaining deadline a prover wait may consume, leaving the
     * rest for rendering the reply and for the control plane to observe its own
@@ -46,12 +46,16 @@ object Tool_Context {
 
 /** Per-request execution environment.
   *
+  * @param origin the ID of the request, as RequestId.print gives it, or a name
+  *   such as server:detached for work without a request.  It says for whom work is
+  *   done; nothing can be answered or cancelled with it.
   * @param cancellation the connection-owned signal; the single source of truth
   *   from which the Progress view is derived
   * @param deadline remaining time this request may spend; Time.zero means
   *   unbounded (detached work)
   */
 final class Tool_Context(
+  val origin: String,
   val cancellation: McpApplication.Cancellation,
   val deadline: Time
 ) {
