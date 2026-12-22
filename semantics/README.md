@@ -171,7 +171,11 @@ When the client cancels the call, the postconditions do not hold: there is no re
 and the prover stops and drops the work on `t`. M does not change, and the next `verify`
 sends the text again.
 
-Open question: whether the timeout is for the range only, or also for the prefix.
+Open questions:
+
+- Whether the timeout is for the range only, or also for the prefix.
+- How to stop the prover after the deadline. The call has ended, so the client can no
+  longer cancel it. Until then, only an edit of the theory stops the old work.
 
 ## One `verify` call
 
