@@ -27,6 +27,7 @@ sources = \
   src/mcp_connection_kernel.scala \
   src/mcp_connection_runtime.scala \
   src/mcp_session.scala \
+  src/verify_report.scala \
   src/tools/mcp_tool_context.scala \
   src/tools/source_search.scala \
   src/tools/unload_theory.scala \

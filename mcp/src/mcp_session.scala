@@ -856,26 +856,6 @@ class MCP_Session private(
   private def is_image_node(node: Document.Node.Name): Boolean =
     session.resources.loaded_theory(node)
 
-  private def render_messages(messages: List[(XML.Elem, Position.T)]): List[String] =
-    messages.map({ case (tree, pos) =>
-      val line = Position.Line.get(pos)
-      val kind = if (Protocol.is_error(tree)) "error" else "warning"
-      "line " + line + " (" + kind + "): " + XML.content(List(tree))
-    })
-
-  /* A theory counts as verified only when nothing failed AND it consolidated.
-     Nothing failed is also true of a theory that never ran, so that half alone
-     would report an unchecked theory as verified.
-     "incomplete" is kept distinct from "error": the first means we stopped
-     waiting, the second means the prover rejected something. */
-  private def node_verdict(status: Document_Status.Node_Status): String =
-    if (!status.consolidated) "incomplete"
-    else if (status.ok) "ok"
-    else "error"
-
-  private def node_verified(status: Document_Status.Node_Status): Boolean =
-    status.ok && status.consolidated
-
   /* Render a per-node verdict report; isError only on genuine errors
      (server_commands.scala's Use_Theories reference idiom for messages and
      positions), never on warnings alone -- pinned as the warning policy
@@ -914,19 +894,9 @@ class MCP_Session private(
       }
     result match {
       case Exn.Res(awaited) =>
-        val lines =
-          for ((node_name, status) <- awaited.nodes) yield {
-            val snapshot = awaited.snapshot(node_name)
-            val msgs = render_messages(snapshot.messages)
-            val header = node_name.theory + ": " + node_verdict(status)
-            if (msgs.isEmpty) header else header + "\n" + msgs.map("  " + _).mkString("\n")
-          }
-        val verified = awaited.nodes.forall({ case (_, status) => node_verified(status) })
         val checked = awaited.snapshot(node).node.source
-        val text = revision_line(checked) +
-          "verification_revision: " + verification_session + ":" + awaited.version.id + "\n" +
-          lines.mkString("\n")
-        if (verified) MCP_Session.Ok(text) else MCP_Session.Error(text)
+        val text = Verify_Report.text(awaited, revision_line(checked), verification_session)
+        if (Verify_Report.verified(awaited)) MCP_Session.Ok(text) else MCP_Session.Error(text)
       case Exn.Exn(exn) if Exn.is_interrupt(exn) =>
         MCP_Session.Error("Cancelled while checking " + quote(address))
       case Exn.Exn(exn) =>
