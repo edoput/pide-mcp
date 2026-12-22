@@ -51,6 +51,13 @@ claims:
     be saved gives one warning, and the server continues.
   layers:
   - scala-unit
+- id: T6
+  kind: test
+  state: active
+  statement: Pruning deletes only files with the name pattern of the server, keeps the
+    newest and the one of a running server, and reports failures in one warning.
+  layers:
+  - scala-unit
 - id: T5
   kind: test
   state: active

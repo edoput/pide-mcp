@@ -210,6 +210,7 @@ server_state#T1         scala-unit                A normal session records each 
 server_state#T2         scala-unit                After a failed start the state stays Start failed until the server quits, and a backend that is ready too late is stopped.
 server_state#T3         scala-unit                A start that fails after the server began to quit reports the stage that it was in, and changes no state.
 server_state#T4         scala-unit                A recording is saved as one new file. A recording that cannot start or be saved gives one warning, and the server continues.
+server_state#T6         scala-unit                Pruning deletes only files with the name pattern of the server, keeps the newest and the one of a running server, and reports failures in one warning.
 server_state#T5         scala-unit                The runtime reports one cause before it drains, and tells a closed input, a connection that closed itself and a failed connection apart.
 session_dirs_errors#A1  unstated                  Root entries can be inspected for duplicates before constructing the complete session structure.
 session_dirs_errors#T1  scala-unit                fixture with two colliding roots; assert check() returns a Collision naming both root paths and lines, and does not throw.
