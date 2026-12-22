@@ -144,23 +144,27 @@ endings or on how a symbol is spelled, so reading the file with another tool and
 pasting from it may fail to match. Strip the line-number prefix before matching.
 old_string must occur exactly once unless replace_all is given; otherwise nothing
 is applied and the number of matches is reported. Edits are written through to
-the file, and a file changed by something else is picked up again.
+the file. When something else changed the file, read_theory picks it up.
 
 Each read, edit and write reports `revision: sha256:...`, identifying the full
 normalized theory text. Pass it as `expected_revision` to edit_theory or when
 overwriting with write_theory. Creation omits the expectation. A stale or missing
 expectation refuses the mutation. A partial read still reports the full revision.
 
-verify optionally accepts expected_revision and reports both `revision` and
+verify requires expected_revision too, except for a theory of a heap image. It
+checks the text in memory and never loads anything, so read or write the theory
+first. It refuses when the file of the theory or of an import changed on disk;
+one read_theory of the theory picks up both. verify reports both `revision` and
 `verification_revision` (prover session plus PIDE document version). The latter
-also distinguishes changed imports. It identifies captured input, not the contents
-of disk at response time; old revisions are not retained for historical requests.
+also distinguishes changed imports. It identifies captured input, not the
+contents of disk at response time; old revisions are not retained for historical
+requests.
 
-External edits are reconciled at request boundaries, without a watcher. Before a
+External edits are adopted only by read_theory, without a watcher. Before a
 write, the server compares disk against the adopted text again. This detects
-conflicts but cannot exclude a write after the comparison. The agent harness must
-restrict general Read/Write/Edit and other theory-file writers when ordering is
-required. There are no filesystem locks or automatic merges.
+conflicts but cannot exclude a write after the comparison. The agent harness
+must restrict general Read/Write/Edit and other theory-file writers when
+ordering is required. There are no filesystem locks or automatic merges.
 
 A theory that is part of a heap image has no copy in the document -- the prover
 took it from the image. read_theory reports its source from disk, since the

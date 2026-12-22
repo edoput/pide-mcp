@@ -57,9 +57,9 @@ trait MCP_Backend {
     new_string: String, replace_all: Boolean = false, expected_revision: String = ""): MCP_Session.Result
   def write_theory(ctx: Tool_Context, file_path: String,
     content: String, expected_revision: String = ""): MCP_Session.Result
-  /* One question -- is this theory, as it now stands on disk, verified? --
+  /* One question -- is this theory, as the prover holds it, verified? --
      so one tool. load_theory was a second name for this same body. */
-  def verify(ctx: Tool_Context, file_path: String, expected_revision: String = ""): MCP_Session.Result
+  def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result
   def list_sessions_info(progress: Progress = new Progress): MCP_Session.Result
   def list_theories_info(session: String, progress: Progress = new Progress): MCP_Session.Result
   /* grep: substring match over theory source text. */
@@ -167,8 +167,8 @@ object MCP_Session {
       * registered yet, then wait for the document to settle -- which is what
       * makes the selector's command and exec identities assigned.
       *
-      * This detached wait is for bootstrap. Client verification reconciles at
-      * entry and has only its own request-bounded wait. */
+      * This detached wait is for bootstrap. Client verification loads nothing
+      * and has only its own request-bounded wait. */
     def load(progress: Progress): Unit = models.transaction { _ =>
       if (released) error("MCP root ownership has been released")
       available = false
@@ -852,55 +852,25 @@ class MCP_Session private(
   private def is_image_node(node: Document.Node.Name): Boolean =
     session.resources.loaded_theory(node)
 
-  /* Render a per-node verdict report; isError only on genuine errors
-     (server_commands.scala's Use_Theories reference idiom for messages and
-     positions), never on warnings alone -- pinned as the warning policy
-     (plans/verify step 1).
-
-     Exn.capture alone is not enough: it deliberately rethrows interrupts so
-     that Isabelle's own code propagates cancellation, and a cancelled wait
-     raises exactly that. A tool has to answer its caller, so the interrupt is
-     captured here and rendered as a cancellation. */
+  /** Check the text in memory and render one verdict per theory; isError unless
+    * everything is verified.  Warnings alone are never an error.
+    *
+    * The preconditions come first and change nothing (semantics/README.md, P0 to
+    * P5).  The flush then sends what is still pending, for example after a cancelled
+    * request, so the prover has the text in memory before the wait starts. */
   private def verify_result(
-    ctx: Tool_Context, address: String, node: Document.Node.Name,
+    ctx: Tool_Context, node: Document.Node.Name,
       expected_revision: String): MCP_Session.Result = {
-    val result =
-      try {
-        Exn.capture {
-          /* Refresh before registering, not after: registration reads a theory
-             it does not yet model straight from disk, so refreshing first leaves
-             each file read once. */
-          models.transaction { txn =>
-            // Adopt root-tool source changes at entry, never after capturing a
-            // verdict. PIDE evaluates the required root asynchronously; verifying
-            // a different theory need not wait for that unrelated evaluation.
-            txn.require_imports(rootDocument.node, ctx.progress)
-            txn.refresh(rootDocument.node, ctx.progress)
-            txn.register(rootDocument.node, ctx.progress)
-            txn.require_imports(node, ctx.progress)
-            txn.refresh(node, ctx.progress)
-            txn.register(node, ctx.progress)
-            if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
-          }
-          // The enclosing document transaction remains held during the wait.
-          models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
-        }
-      }
-      catch {
-        case exn: Throwable if Exn.is_interrupt(exn) =>
-          Exn.Exn[MCP_Document_Models.Await_Result](exn)
-      }
-    result match {
-      case Exn.Res(awaited) =>
-        val checked = awaited.snapshot(node).node.source
-        val text = Verify_Report.text(awaited, revision_line(checked), verification_session)
-        if (Verify_Report.verified(awaited)) MCP_Session.Ok(text) else MCP_Session.Error(text)
-      case Exn.Exn(exn) if Exn.is_interrupt(exn) =>
-        MCP_Session.Error("Cancelled while checking " + quote(address))
-      case Exn.Exn(exn) =>
-        MCP_Session.Error(
-          "Failed to load theory " + quote(address) + ": " + MCP_Server.plain_message(exn))
+    models.transaction { txn =>
+      txn.require_revision(node, expected_revision)
+      txn.require_ancestors(node, ctx.progress)
+      txn.flush()
     }
+    // The enclosing document transaction remains held during the wait.
+    val awaited = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
+    val checked = awaited.snapshot(node).node.source
+    val text = Verify_Report.text(awaited, revision_line(checked), verification_session)
+    if (Verify_Report.verified(awaited)) MCP_Session.Ok(text) else MCP_Session.Error(text)
   }
 
   /* the editing surface (plans/edit_theory) */
@@ -1115,11 +1085,11 @@ class MCP_Session private(
       }
     }
 
-  /* Answer "is this theory, as it now stands on disk, verified?".
+  /* Answer "is this theory, as the prover holds it, verified?".
 
-     The document model does the work: the theory and every source theory it
-     imports become models, anything that changed on disk is pushed as an edit,
-     and the wait returns once each node has consolidated or stopped running.
+     It loads nothing and adopts nothing from disk: read_theory, edit_theory and
+     write_theory put the theory and its imports in the document. The wait returns
+     once each node has consolidated or stopped running.
      PIDE reuses evaluations where their command and dependency state permit.
      The result identifies the captured text and document version, not live disk. */
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String): MCP_Session.Result =
@@ -1134,7 +1104,7 @@ class MCP_Session private(
             "  this theory is part of a heap image; it was checked when the image" +
             " was built and is not part of the document")
         }
-        else verify_result(ctx, file_path, node, expected_revision)
+        else verify_result(ctx, node, expected_revision)
       }
     }
 

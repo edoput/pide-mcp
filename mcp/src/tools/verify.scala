@@ -16,15 +16,19 @@ object Verify {
     MCP_Server.Builtin_Tool(
       name = "verify",
       description =
-        "Returns a text revision. Pass expected_revision from read_theory or a previous write; " +
-        "a mismatch is a conflict, not an implicit overwrite. " +
-        "It is optional when checking the current disk contents. Verification also returns a session-scoped PIDE verification_revision. \n\n" +
         "Check a theory in the prover and report diagnostics about its " +
         "proofs.\n\n" +
+        "- It checks the text the prover holds and never loads a file. Call " +
+        "read_theory first, and again when the theory or one of its imports " +
+        "changed on disk.\n" +
+        "- `expected_revision` is the revision that read_theory, edit_theory or " +
+        "write_theory returned last. It is required, except for a theory that is " +
+        "part of a heap image, where it must be left out.\n" +
         "- `file_path` must be an absolute path to a .thy file, or a " +
         "session-qualified theory name (\"HOL-Library.Multiset\").\n" +
         "- Each theory in the closure reports ok, error, or incomplete. " +
-        "Incomplete means checking did not finish, so it is not verified.\n" +
+        "Incomplete means checking did not finish, so it is not verified. The " +
+        "prover continues, so calling again can finish it.\n" +
         "- Only what changed since the last check is re-checked.",
       input_schema =
         JSON.Object(

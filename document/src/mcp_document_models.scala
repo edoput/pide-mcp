@@ -197,7 +197,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
        an error that says what to do, and changes nothing. */
 
     def require_modelled(name: Document.Node.Name): MCP_Document_Model =
-      get(name).getOrElse(error("Theory is not modelled"))
+      get(name).getOrElse(
+        error(quote(name.theory) + " is not in memory; read_theory first"))
 
     def require_revision(name: Document.Node.Name, expected: String): Unit = {
       val current = require_modelled(name)
@@ -207,7 +208,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     }
 
     def require_same_on_disk(name: Document.Node.Name): Unit =
-      if (read_file(name) != require_modelled(name).text)
+      if (!name.path.is_file || read_file(name) != require_modelled(name).text)
         error("Revision conflict: " + quote(name.theory) + " changed on disk; read_theory again")
 
     /** Every import can be found and every header is right. */
@@ -217,6 +218,28 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       // before interpreting dependency diagnostics as ordinary source errors.
       progress.expose_interrupt()
       dependencies.check_errors
+    }
+
+    /** `name` and each modelled ancestor have the same text on disk, and every
+      * ancestor is modelled or in the heap image.  The disk comes first: after it,
+      * the headers on disk are the headers in memory. */
+    def require_ancestors(name: Document.Node.Name, progress: Progress = new Progress): Unit = {
+      def closure(todo: List[Document.Node.Name], seen: List[Document.Node.Name])
+          : List[Document.Node.Name] = todo match {
+        case Nil => seen
+        case node :: rest if seen.contains(node) || resources.loaded_theory(node) => closure(rest, seen)
+        case node :: rest =>
+          closure(get(node).toList.flatMap(_.node_header.imports) ::: rest, node :: seen)
+      }
+      val (modelled, missing) = closure(List(name), Nil).partition(is_modelled)
+      for (node <- modelled) {
+        progress.expose_interrupt()
+        require_same_on_disk(node)
+      }
+      require_imports(name, progress)
+      if (missing.nonEmpty)
+        error("Not in memory: " + commas_quote(missing.map(_.theory)) + "; read_theory " +
+          quote(name.theory) + " again to load its imports")
     }
 
     def set_text(name: Document.Node.Name, text: String): Unit =
