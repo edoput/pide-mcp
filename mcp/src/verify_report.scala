@@ -58,14 +58,18 @@ object Verify_Report {
       Keyword.proof.toList.map(_ -> Group.proof) :::
       Keyword.diag.toList.map(_ -> Group.diagnostic)).toMap
 
+  /** Whatever is neither proof nor diagnostic counts as theory, for example a
+    * section heading or text that is not a command: no warning is unreachable. */
+  private def group_of(command: Command): Group =
+    command.span.kind.keyword_kind.flatMap(groups.get).getOrElse(Group.theory)
+
 
   /* which commands are shown */
 
   private val always_shown: Set[State] = Set(State.running, State.failed)
 
-  /** The word that asks for the ended commands of a group.  A command of no
-    * group, for example a section heading, is shown only for a problem that is
-    * always shown.  A rule for one single command goes before this table. */
+  /** The word that asks for the ended commands of a group.  A rule for one single
+    * command goes before this table. */
   private val shown_by: Map[(Group, State), Show] =
     Map(
       (Group.theory, State.warned) -> Show.warnings,
@@ -141,7 +145,7 @@ object Verify_Report {
   sealed case class Entry(
     line: Int,
     name: String,
-    group: Option[Group],
+    group: Group,
     state: State,
     problems: List[String],
     shown: Boolean)
@@ -160,7 +164,7 @@ object Verify_Report {
     val state = end_state(status)
     if (state == State.unprocessed) None
     else {
-      val group = command.span.kind.keyword_kind.flatMap(groups.get)
+      val group = group_of(command)
       val placeholder = state != State.running && is_placeholder(command, states)
       val hint = is_hint(command, states)
       val problem =
@@ -169,7 +173,7 @@ object Verify_Report {
         else problems.get(state)
       val shown =
         always_shown(state) || placeholder || hint ||
-          group.flatMap(g => shown_by.get((g, state))).exists(show)
+          shown_by.get((group, state)).exists(show)
 
       val entry =
         Entry(

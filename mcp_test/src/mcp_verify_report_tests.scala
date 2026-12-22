@@ -69,13 +69,26 @@ class MCP_Verify_Report_Tests extends MCP_Suite {
       "  line 1 (by, error): wrong")
   }
 
+  spec_test("a command outside the groups counts as theory", covers = List("verify#T28")) {
+    val warned = List(ended, message(1, Markup.WARNING, "careful"))
+    val finished = List(ended, message(1, Markup.WRITELN, "done"))
+    for (kind <- List(Keyword.DOCUMENT_HEADING, Keyword.DOCUMENT_BODY, "unknown")) {
+      assertEquals(report("section", kind, warned)._2, "")
+      assertEquals(report("section", kind, warned, Set(Show.warnings))._2,
+        "  line 1 (section, warning): careful")
+      assertEquals(report("section", kind, finished, Set(Show.warnings, Show.diagnostics))._2, "")
+      assertEquals(report("section", kind, finished, Set(Show.output))._2,
+        "  line 1 (section): done")
+    }
+  }
+
   spec_test("a command that is not shown is still accounted for",
       covers = List("verify#T27")) {
     val (entry, text) =
       report("definition", Keyword.THY_DEFN, List(ended, message(1, Markup.WARNING, "careful")))
     assertEquals(text, "")
     assertEquals(entry,
-      Some(Verify_Report.Entry(1, "definition", Some(Group.theory), State.warned,
+      Some(Verify_Report.Entry(1, "definition", Group.theory, State.warned,
         List("warning"), shown = false)))
     assertEquals(report("definition", Keyword.THY_DEFN, Nil)._1, None)
   }
