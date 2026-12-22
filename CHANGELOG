@@ -1,3 +1,12 @@
+2026-12-22 — unload_theory is removed
+=====================================
+
+unload_theory took a theory out of the document. Its only use was efficiency: a
+theory that is checked keeps the prover busy. An agent that works on theories has no
+other reason to call it, and unloading an import of another theory broke the rule
+that every ancestor is in memory. It may return if efficiency becomes a problem.
+Refines D-2026-09-10-server-public-surface.
+
 2026-12-22 — the deadline ends the wait, and edits load their imports
 =====================================================================
 
