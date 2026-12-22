@@ -528,6 +528,26 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
   }
 
+  spec_test("a theory slower than one call is verified by calling again",
+      covers = List("verify#T16")) {
+    Isabelle_System.with_tmp_dir("slow-continued") { dir =>
+      val marks = dir + Path.basic("marks")
+      val command =
+        "ML \\<open>File.append (Path.explode " + quote(marks.implode) + ") \"started\\n\"; " +
+          "OS.Process.sleep (Time.fromSeconds 3)\\<close>\n"
+      File.write(dir + Path.basic("SlowContinued.thy"),
+        "theory SlowContinued\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" + command * 4 + "end\n")
+      def check(): MCP_Session.Result =
+        session.verify(new Tool_Context(McpApplication.Cancellation.Never, Time.seconds(6)),
+          thy_path(dir, "SlowContinued"))
+
+      expect_error(check(), containing = "incomplete")
+      val replies = LazyList.continually(check()).take(5)
+      assert(replies.exists(_.ok), "calling again never verified the theory")
+      assertEquals(File.read(marks).linesIterator.length, 4, "a command ran twice")
+    }
+  }
+
   /* Progress derived from the request cancellation is what reaches the prover:
      headless polls progress.stopped every check_delay and converts it into an
      interrupt, so this returns promptly instead of after the full sleep. */

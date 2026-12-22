@@ -387,6 +387,9 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     * request deadline or the watchdog stops us.  A port of Headless's bounded
     * wait, without its load staging: that staging is gated on a commit function
     * we never supply, so it already degenerated to "everything at once".
+    *
+    * Running out of time ends only the wait. The prover continues with the same
+    * document, and the next wait goes on from there (plans/verify INV8).
     */
   def await(
     name: Document.Node.Name,
@@ -452,12 +455,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
     val result =
       try Exn.release(await_state.guarded_access(_.join))
-      catch { case exn: Throwable => cancel_evaluation(name); throw exn }
+      catch {
+        // A cancelled request stops the prover; a wait that ran out of time does not.
+        case exn: Throwable if Exn.is_interrupt(exn) => cancel_evaluation(name); throw exn
+      }
     // Retain recovery ownership after a failed/incomplete closure. In particular
     // root admission must keep reconciling and checking until its whole closure
     // succeeds, rather than accepting a failed but consolidated dependency.
     if (result.ready_for_recovery) recovery.change(_ -- result.nodes.map(_._1))
-    if (result.stopped) cancel_evaluation(name)
     result
   }
 
