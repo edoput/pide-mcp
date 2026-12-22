@@ -1,3 +1,22 @@
+2026-12-22 — one ID follows a request through the server
+=======================================================
+
+A request had a different ID in each part of the server: the client's ID in the
+connection, a random one for direct operations and another random one for each call to
+ML. Now the ID that the client sent goes all the way. The three ML calls of one
+tools/call with ID "a" have the IDs "a":7, "a":8 and "a":9, and the messages that the
+bridge already writes about a call show them. Start-up and shutdown use server:startup
+and server:shutdown.
+
+An ID with other characters than printable ASCII, or with '<', is written with JSON
+escapes in these places. The replies to the client have the ID as it was sent. The ID
+is part of a reply of ML, so a very long ID takes space from mcp_bridge_max_reply_bytes.
+
+This reverses plans/pide_bridge A1, which kept the IDs of the bridge apart from those
+of the client, and the rule in plans/connection_kernel that the application never sees
+a request ID. New decision D-2026-12-22-one-request-id; refines
+D-2026-09-12-tool-context-encoding.
+
 2026-12-22 — a theory with options in its header is refused
 ===========================================================
 

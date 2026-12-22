@@ -162,7 +162,8 @@ One cancellable tool encoding
 -----------------------------
 id: D-2026-09-12-tool-context-encoding
 Every operation that can block takes the request's Tool_Context, which carries
-the connection cancellation signal and the remaining time budget. An absolute
+the ID of the request, the connection cancellation signal and the remaining time
+budget. An absolute
 remaining-budget timer bounds prover waits independently of poll-count rounding,
 including budgets shorter than one poll. Paired
 "_cancellable" operations are not permitted: each plain twin supplied a never-
@@ -185,6 +186,23 @@ the same recovery path. Cancellation is cooperative: arbitrary uninterruptible
 ML or IO cannot be forcibly terminated. A completed disk mutation remains
 committed if cancellation arrives after it; cancellation does not promise
 rollback.
+
+One request ID
+--------------
+id: D-2026-12-22-one-request-id
+Work for a client request is named by the JSON-RPC ID that the client sent, in every
+part of the server and in ML. No part makes an ID of its own for a request. The ID is
+carried as text, its JSON encoding, so that 5 and "5" stay different. The text is
+printable ASCII without '<': on the way through ML, any other text can be read as an
+Isabelle symbol and come back changed.
+
+One request makes several calls to ML. The ID of a call is the request ID, a colon and
+a counter of the bridge, so the calls of one request start the same and no two calls
+have the same ID. A call without a request names its origin in the same place:
+server:startup and server:shutdown. These have no quotes, so no client ID equals them.
+
+The text only says for whom work is done. The connection alone answers and cancels
+requests, with its typed IDs and completion tokens.
 
 Root catalogue and invocation target
 ------------------------------------
