@@ -79,7 +79,8 @@ Preferences
 -----------
 mcp/etc/preferences holds the Isabelle preferences that ship with the server. It
 turns on Auto Quickcheck and Auto Nitpick, which look for a counterexample to
-each stated goal; verify reports what they find as a hint. These preferences win
+each stated goal; verify reports what they find as a hint. It turns off
+editor_output_state, which would add proof states to the entries. These preferences win
 over the user's $ISABELLE_HOME_USER/etc/preferences, which still counts for every
 other option. `mcp_server -o NAME=VAL` wins over both.
 

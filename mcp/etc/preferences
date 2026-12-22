@@ -3,3 +3,6 @@
 
 auto_quickcheck = true
 auto_nitpick = true
+
+(* The proof state is not part of the output of a command. *)
+editor_output_state = false
