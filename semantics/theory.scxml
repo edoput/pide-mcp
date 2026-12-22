@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The life of one theory that PIDE checks in full (Isabelle2025-2).
+  For a theory checked up to a range, see theory_perspective.scxml.
+  Paths are relative to src/Pure/PIDE in the Isabelle distribution.
+
+  Sources:
+    document_status.scala:16-24    the order of the states
+    document_status.scala:275-292  the theory status is the highest one of its commands
+    document.ML:639                initialized
+    command.ML:254-256             finalized
+    document.ML:778-792            consolidating, consolidated
+
+  A failed command does not stop the theory: the commands after it still run,
+  and the theory can still become consolidated.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+    name="theory" initial="theory">
+  <state id="theory" initial="none">
+    <!-- The 'theory' command, or an import, changed: everything runs again. -->
+    <transition event="version.edited.header" target="none"/>
+
+    <state id="none">
+      <transition event="theory.begin" target="initialized"/>
+    </state>
+
+    <state id="begun" initial="initialized">
+      <!-- A later command changed: the result of the 'theory' command is kept. -->
+      <transition event="version.edited.body" target="initialized"/>
+
+      <state id="initialized">
+        <!-- The final 'end' ran and could close the theory. If it could not
+             close it, the theory stays here. -->
+        <transition event="end.ran" target="finalized"/>
+      </state>
+      <state id="finalized">
+        <transition event="commands.all_ended" target="consolidating"/>
+      </state>
+      <state id="consolidating">
+        <transition event="proofs.joined" target="consolidated"/>
+      </state>
+      <state id="consolidated"/>
+    </state>
+  </state>
+
+  <!-- verdict: what verify reports about these states. It is not part of PIDE.
+
+    ok          consolidated, and no command failed
+    error       consolidated, and at least one command failed
+    incomplete  not consolidated. Kept on purpose, also when a command failed:
+                first fix the theory that cannot be closed.
+
+    admitted    the markup "bad" with the text "Skipped proof" is present.
+                Reported next to the verdict. The verdict does not change: a
+                theory with sorry is verified.
+
+    settled     when the server stops waiting: the theory is consolidated, or all
+                its commands terminated and it is not finalized, so it can never
+                become consolidated.
+  -->
+</scxml>

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Semantics kept as of 2026-12-22; the multi-theory rule is decided by Edoardo on
+  2026-12-22.
+
+  The states of the server during one verify call. It talks to two others:
+    #_client    the agent that called verify
+    #_verifier  PIDE and the prover
+
+  This is what we expect, not all of it exists yet. On 2026-12-22 verify takes one
+  theory, expected_revision is optional, and there is no range.
+
+  The two cases:
+    one theory        expected_revision is required, and range is optional. Without a
+                      range, the perspective is the full file.
+    several theories  expected_revision and range are not accepted. The server uses
+                      the revisions in memory without a check, and the full file.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+    name="verify_call" datamodel="ecmascript" initial="idle">
+  <datamodel>
+    <data id="request"/>
+    <data id="reason"/>
+    <data id="perspective"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="verify.request" target="locked">
+      <assign location="request" expr="_event.data"/>
+    </transition>
+  </state>
+
+  <state id="locked">
+    <!-- There is one lock. No other tool can change the document model during the call. -->
+    <transition event="lock.taken" target="reconciling"/>
+  </state>
+
+  <state id="reconciling">
+    <!-- Changes on disk are adopted into the MCP document model. -->
+    <transition event="reconcile.done" target="choosing"/>
+    <transition event="reconcile.failed" target="rejected">
+      <assign location="reason" expr="_event.data"/>
+    </transition>
+  </state>
+
+  <state id="choosing">
+    <transition cond="request.theories.length == 1 &amp;&amp; !request.expected_revision" target="rejected">
+      <assign location="reason" expr="'expected_revision is required, read first'"/>
+    </transition>
+    <transition cond="request.theories.length == 1 &amp;&amp; request.expected_revision != request.revision_in_memory" target="rejected">
+      <assign location="reason" expr="'stale revision, read again'"/>
+    </transition>
+    <transition cond="request.theories.length == 1" target="waiting">
+      <assign location="perspective" expr="request.range || 'full'"/>
+    </transition>
+    <transition cond="request.expected_revision || request.range" target="rejected">
+      <assign location="reason" expr="'expected_revision and range need exactly one theory'"/>
+    </transition>
+    <transition target="waiting">
+      <assign location="perspective" expr="'full'"/>
+    </transition>
+  </state>
+
+  <state id="rejected">
+    <onentry>
+      <send target="#_client" event="verify.rejected"><param name="reason" location="reason"/></send>
+    </onentry>
+    <transition event="lock.released" target="idle"/>
+  </state>
+
+  <state id="waiting">
+    <onentry>
+      <send target="#_verifier" event="document.update"><param name="perspective" location="perspective"/></send>
+    </onentry>
+    <!-- settled: see the verdict blocks of theory.scxml and theory_perspective.scxml.
+         It must hold for the named theories and for their ancestors.
+         The second transition has no target: the server stays here and sends nothing. -->
+    <transition event="verifier.status" cond="_event.data.all_settled" target="reporting"/>
+    <transition event="verifier.status" cond="!_event.data.all_settled"/>
+    <transition event="deadline" target="canceling"/>
+  </state>
+
+  <state id="canceling">
+    <!-- The verifier stops the theories that have not settled. -->
+    <onentry>
+      <send target="#_verifier" event="document.cancel"/>
+    </onentry>
+    <transition event="cancel.sent" target="reporting"/>
+  </state>
+
+  <state id="reporting">
+    <!-- isError = not verified. -->
+    <onentry>
+      <send target="#_client" event="verify.report"/>
+    </onentry>
+    <transition event="lock.released" target="idle"/>
+  </state>
+</scxml>

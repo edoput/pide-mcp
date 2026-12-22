@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DRAFT, pending Edoardo's review. Read from the sources, not observed in a run.
+
+  The life of one theory that PIDE checks up to a range (Isabelle2025-2).
+  Paths are relative to src/Pure in the Isabelle distribution.
+
+  The perspective is: required = false, visible = the range. This machine holds
+  when the range ends before the last command of the file. When it reaches the
+  last command, or when the theory is required, use theory.scxml.
+
+  Sources:
+    PIDE/document.ML:55-59, 148-152  the parts of a perspective
+    Thy/thy_syntax.scala:17-62       range to commands: every command it touches is visible
+    PIDE/document.ML:866-870         commands run from the start of the file up to and
+                                     including the last visible one
+    PIDE/document.ML:873-878         commands after it lose their exec
+    PIDE/document.ML:882-884         no result for the theory while commands remain, so no
+                                     consolidation (:189-198)
+    PIDE/document.ML:514-526         a theory is required too when a theory that imports it,
+                                     directly or not, is required or visible
+    PIDE/document_status.scala:284   a command with no exec counts as unprocessed
+
+  The commands before the range run as well: each one needs the result of the
+  command before it. The commands after the range stay unprocessed, so the theory
+  is never finalized or consolidated.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+    name="theory_perspective" initial="theory">
+  <state id="theory" initial="none">
+    <transition event="version.edited.header" target="none"/>
+
+    <state id="none">
+      <transition event="theory.begin" target="initialized"/>
+    </state>
+
+    <state id="begun" initial="initialized">
+      <!-- A command up to the end of the range changed. An edit after the range
+           is no event here: it changes nothing in this machine. -->
+      <transition event="version.edited.body" target="initialized"/>
+      <!-- A larger range runs more commands. A smaller one drops the results after
+           it, so a later full check runs those commands again. -->
+      <transition event="perspective.changed" target="initialized"/>
+
+      <state id="initialized">
+        <!-- Every command up to the end of the range terminated. PIDE has no mark
+             for this: the server must compute it from the commands. -->
+        <transition event="range.all_ended" target="range_checked"/>
+      </state>
+      <state id="range_checked"/>
+    </state>
+  </state>
+
+  <!-- verdict for a range:
+
+    ok          range_checked, and no command in the range failed
+    error       range_checked, and at least one command in the range failed
+    incomplete  not range_checked
+
+    admitted    as in theory.scxml, for the commands in the range
+    settled     range_checked
+
+    OPEN QUESTION: a command BEFORE the range failed. By the rule above the range
+    can still be ok, although it may depend on what failed. The other choice is
+    error, with that message first.
+  -->
+</scxml>

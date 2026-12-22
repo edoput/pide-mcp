@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The life of one Isar command, as PIDE defines it (Isabelle2025-2).
+  Paths are relative to src/Pure/PIDE in the Isabelle distribution.
+
+  Sources:
+    command.ML:226-259            the command itself: running, failed, canceled, finished
+    execution.ML:148-186          the proofs it forks: forked, running, failed, finished, joined
+    document.ML:657-698, 820-889  which commands get a new exec after an edit
+    document_status.scala:237-245 the predicates over these marks
+
+  A command has several status marks at once. The state is the first that holds
+  (document_status.scala:280-284):
+    running, failed, warned, finished, otherwise unprocessed.
+
+  terminated is not a state. It means that all work of the command ended,
+  including its forked proofs, or that it was canceled (document_status.scala:245).
+
+  sorry ends in finished. The only trace is the markup "bad" with the text
+  "Skipped proof" (skip_proof.ML:22). It produces no message.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+    name="command" datamodel="ecmascript" initial="command">
+  <datamodel>
+    <data id="canceled" expr="false"/>
+  </datamodel>
+
+  <state id="command" initial="unprocessed">
+    <!-- This command, or one before it, was edited: the command gets a new exec. -->
+    <transition event="version.edited" target="unprocessed">
+      <assign location="canceled" expr="false"/>
+    </transition>
+
+    <state id="unprocessed">
+      <!-- The command starts, or a forked proof that was waiting starts. -->
+      <transition event="exec.start" target="running"/>
+    </state>
+
+    <state id="running">
+      <!-- The command itself ended, but a forked proof still waits for its turn. -->
+      <transition event="fork.wait" target="unprocessed"/>
+      <!-- exec.end: the command and all its forked proofs ended. -->
+      <transition event="exec.end" cond="_event.data.error" target="failed"/>
+      <transition event="exec.end" cond="!_event.data.error &amp;&amp; _event.data.warning" target="warned"/>
+      <transition event="exec.end" cond="!_event.data.error &amp;&amp; !_event.data.warning" target="finished"/>
+      <transition event="exec.interrupt" target="failed">
+        <assign location="canceled" expr="true"/>
+      </transition>
+    </state>
+
+    <state id="finished"/>
+    <state id="warned"/>
+    <state id="failed"/>
+  </state>
+</scxml>
