@@ -305,7 +305,7 @@ object MCP_Session {
       val take = count(limit, "limit").filter(_ > 0).getOrElse(lines.length)
       lines.iterator.zipWithIndex.drop(from - 1).take(take)
         .map({ case (line, i) =>
-          String.format(Locale.ROOT, "%" + width + "d", (i + 1): Integer) + "\t" + line })
+          String.format(Locale.ROOT, "%" + width + "d", (i + 1): Integer).nn + "\t" + line })
         .mkString("\n")
     }
   }
@@ -553,7 +553,7 @@ class MCP_Session private(
 
   private final class DirectOperation {
     val id: String = UUID.random().toString
-    val thread: Thread = Thread.currentThread()
+    val thread: Thread = Thread.currentThread().nn
     val done: Promise[Unit] = Future.promise[Unit]
     private var active = true
     private var signalled = false
@@ -780,7 +780,7 @@ class MCP_Session private(
     }
     catch {
       case exn: McpBridgeOperations.InvalidJsonNumber =>
-        MCP_Session.Error(exn.getMessage)
+        MCP_Session.Error(exn.getMessage.nn)
     }
 
   /* Validate and canonicalize an opaque context locator in ML. */
@@ -1008,7 +1008,7 @@ class MCP_Session private(
                       val where =
                         if (offsets.length == 1) {
                           " at line " +
-                            (Library.count_newlines(model.text.substring(0, offsets.head)) + 1)
+                            (Library.count_newlines(model.text.take(offsets.head)) + 1)
                         }
                         else " in " + offsets.length + " places"
                       MCP_Session.Ok(revision_line(txn.get(node).get.text) +

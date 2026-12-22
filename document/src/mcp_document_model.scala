@@ -22,8 +22,8 @@ object MCP_Document_Model {
   /** Content identity, independent of line endings and symbol spelling.
     * This identifies text, not its imports, heap image, or proof result. */
   def revision(text: String): String = {
-    val bytes = java.security.MessageDigest.getInstance("SHA-256")
-      .digest(normalize(text).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    val bytes = java.security.MessageDigest.getInstance("SHA-256").nn
+      .digest(normalize(text).getBytes(java.nio.charset.StandardCharsets.UTF_8)).nn
     "sha256:" + bytes.map(b => f"${b & 0xff}%02x").mkString
   }
 
@@ -51,8 +51,7 @@ object MCP_Document_Model {
     * the faithful reading, since a lone carriage return is itself a line ending.
     */
   def normalize(text: String): String =
-    Symbol.encode(
-      if (text.contains('\r')) text.replace("\r\n", "\n").replace('\r', '\n') else text)
+    Symbol.encode(if (text.contains('\r')) "\r\n?".r.replaceAllIn(text, "\n") else text)
 
   /** Minimal edits turning `old_text` into `new_text`.
     *
@@ -66,8 +65,8 @@ object MCP_Document_Model {
     else {
       val prefix =
         old_text.iterator.zip(new_text.iterator).takeWhile({ case (a, b) => a == b }).length
-      val old_rest = old_text.substring(prefix)
-      val new_rest = new_text.substring(prefix)
+      val old_rest = old_text.drop(prefix)
+      val new_rest = new_text.drop(prefix)
       val suffix =
         old_rest.reverseIterator.zip(new_rest.reverseIterator)
           .takeWhile({ case (a, b) => a == b }).length
@@ -141,7 +140,7 @@ sealed case class MCP_Document_Model(
   def edit_at(offset: Text.Offset, old_string: String, new_string: String): MCP_Document_Model = {
     val insert = MCP_Document_Model.normalize(new_string)
     copy(
-      text = text.substring(0, offset) + insert + text.substring(offset + old_string.length),
+      text = text.patch(offset, insert, old_string.length),
       pending_edits =
         pending_edits ::: Text.Edit.remove(offset, old_string) :: Text.Edit.inserts(offset, insert))
   }

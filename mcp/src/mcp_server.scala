@@ -81,7 +81,7 @@ object MCP_Server {
 
   def sanitize_name(name: String): String = {
     val sanitized =
-      name.replace(".", "__").map(c =>
+      name.replace(".", "__").nn.map(c =>
         if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
             c == '_' || c == '-') c
         else '_')
@@ -380,7 +380,7 @@ object MCP_Server {
   ) extends RuntimeException("Startup failed during " + stage, cause) {
     def diagnostic: String = plain_message(cause)
     def render: String =
-      List(getMessage, context, diagnostic, diagnostics()).filter(_.nonEmpty).mkString("\n")
+      List(getMessage.nn, context, diagnostic, diagnostics()).filter(_.nonEmpty).mkString("\n")
   }
 
   private[mcp] def startup_step[A](stage: String, context: String)(body: => A): A =

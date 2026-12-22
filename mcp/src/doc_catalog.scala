@@ -142,7 +142,7 @@ object Doc_Catalog {
       progress.expose_interrupt()
       line match {
         case heading_line(command, raw_title) =>
-          val title = trailing_label.replaceAllIn(raw_title, "").trim
+          val title = trailing_label.replaceAllIn(raw_title, "").trim.nn
           Some(Heading(heading_level(command), title, file, i + 1))
         case _ => None
       }
@@ -172,8 +172,8 @@ object Doc_Catalog {
   case object No_Match extends Section_Lookup
 
   def find_section(headings: List[Heading], query: String, progress: Progress = new Progress): Section_Lookup = {
-    val q = query.toLowerCase
-    val candidates = headings.filter(h => { progress.expose_interrupt(); h.title.toLowerCase.contains(q) })
+    val q = Word.lowercase(query)
+    val candidates = headings.filter(h => { progress.expose_interrupt(); Word.lowercase(h.title).contains(q) })
     candidates match {
       case List(one) => Unique(one)
       case Nil => No_Match

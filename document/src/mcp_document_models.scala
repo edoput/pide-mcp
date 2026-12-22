@@ -165,7 +165,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
           recovery.change(_ ++ affected)
         }
       }
-      finally { if (interrupted) Thread.currentThread().interrupt() }
+      finally { if (interrupted) Thread.currentThread().nn.interrupt() }
     }
   }
 
@@ -479,7 +479,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     }
 
     val consumer =
-      Session.Consumer[Session.Commands_Changed](getClass.getName) { _ =>
+      Session.Consumer[Session.Commands_Changed]("MCP_Document_Models") { _ =>
         await_state.change(_.touch)
         check_state()
       }

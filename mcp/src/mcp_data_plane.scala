@@ -24,8 +24,8 @@ trait DataPlane {
 
 final class StdioDataPlane(input: InputStream, output: OutputStream) extends DataPlane {
   private val utf8 =
-    StandardCharsets.UTF_8.newDecoder()
-      .onMalformedInput(CodingErrorAction.REPORT)
+    StandardCharsets.UTF_8.nn.newDecoder().nn
+      .onMalformedInput(CodingErrorAction.REPORT).nn
       .onUnmappableCharacter(CodingErrorAction.REPORT)
   private val reader = new BufferedReader(new InputStreamReader(input, utf8))
   private val writer = new PrintStream(output, true, StandardCharsets.UTF_8)
@@ -34,7 +34,7 @@ final class StdioDataPlane(input: InputStream, output: OutputStream) extends Dat
   def receive(): Option[JsonRpc.Inbound] = {
     var line = reader.readLine()
     while (line != null && line.isBlank) line = reader.readLine()
-    Option(line).map(JsonRpc.decode)
+    if (line == null) None else Some(JsonRpc.decode(line))
   }
 
   def send(outbound: JsonRpc.Outbound): Unit =
@@ -55,7 +55,7 @@ final class BufferedDataPlane(input: BufferedReader, output: PrintStream) extend
   def receive(): Option[JsonRpc.Inbound] = {
     var line = input.readLine()
     while (line != null && line.isBlank) line = input.readLine()
-    Option(line).map(JsonRpc.decode)
+    if (line == null) None else Some(JsonRpc.decode(line))
   }
 
   def send(outbound: JsonRpc.Outbound): Unit =
@@ -68,7 +68,7 @@ final class BufferedDataPlane(input: BufferedReader, output: PrintStream) extend
 
 
 object StdioDataPlane {
-  def standard(): StdioDataPlane = new StdioDataPlane(System.in, System.out)
+  def standard(): StdioDataPlane = new StdioDataPlane(System.in.nn, System.out.nn)
 }
 
 
