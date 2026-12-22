@@ -663,7 +663,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
   }
 
-  spec_test("wave 2: THE staleness case: purge-before-reload picks up an on-disk edit",
+  spec_test("reading again picks up a change on disk, and verify checks the new text",
       covers = List("verify#T1")) {
     with_fixture_dir("Wave2Stale" -> wave2_theory("Wave2Stale", wave2_good)) { dir =>
       val file = dir + Path.basic("Wave2Stale.thy")
@@ -672,7 +672,7 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       File.write(file, wave2_theory("Wave2Stale", wave2_bad))
       val err = expect_error(read_and_verify(session, thy_path(dir, "Wave2Stale")))
       assert(err.contains("line"),
-        "verify did not pick up the on-disk edit (purge-before-reload regressed): " + err)
+        "verify did not check the text that was read again: " + err)
 
       File.write(file, wave2_theory("Wave2Stale", wave2_good))
       expect_ok(read_and_verify(session, thy_path(dir, "Wave2Stale")),
@@ -680,10 +680,15 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
   }
 
-  spec_test("wave 2: checking a never-loaded filesystem theory works (purge no-op path)",
+  spec_test("a theory that was never read is refused and not loaded",
       covers = List("verify#T2")) {
     with_fixture_dir("Wave2Fresh" -> wave2_theory("Wave2Fresh", wave2_good)) { dir =>
-      expect_ok(read_and_verify(session, thy_path(dir, "Wave2Fresh")))
+      val thy = thy_path(dir, "Wave2Fresh")
+      val a = MCP_Document_Model.revision(File.read(Path.explode(thy)))
+      for (_ <- 1 to 2)
+        expect_error(session.verify(Tool_Context.detached, thy, a),
+          containing = "not in memory; read_theory first")
+      expect_ok(read_and_verify(session, thy))
     }
   }
 

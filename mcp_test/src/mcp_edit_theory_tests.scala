@@ -441,6 +441,7 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
       val a = revision(expect_ok(session.read_theory(ctx, thy)))
       val before = expect_ok(session.verify(ctx, thy, a))
       File.write(base, theory_text("RevisionBase", "lemma base: \"True\" by blast"))
+      expect_error(session.verify(ctx, thy, a), containing = "RevisionBase")
       assertEquals(revision(expect_ok(session.read_theory(ctx, thy))), a)
       val after = expect_ok(session.verify(ctx, thy, a))
       assertEquals(revision(after), a)
@@ -539,6 +540,74 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     finally {
       File.write(source, original)
       expect_ok(read_and_verify(session, path))
+    }
+  }
+
+  /* the preconditions of verify (semantics/README.md, P0 to P5) */
+
+  spec_test("verify refuses a missing or an old revision",
+      covers = List("verify#T17")) {
+    with_fixture("VerifyRevision", "lemma r: \"True\" by simp") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      expect_error(session.verify(ctx, thy, ""), containing = "expected_revision is required")
+      val b = revision(expect_ok(session.edit_theory(ctx, thy, "simp", "blast", false, a)))
+      expect_error(session.verify(ctx, thy, a), containing = "current " + b)
+      expect_ok(session.verify(ctx, thy, b))
+    }
+  }
+
+  spec_test("verify refuses a file changed on disk, and one read repairs the theory and its import",
+      covers = List("verify#T18")) {
+    Isabelle_System.with_tmp_dir("verify-disk") { dir =>
+      val base = dir + Path.basic("DiskBase.thy")
+      val top = dir + Path.basic("DiskTop.thy")
+      def write_base(proof: String): Unit =
+        File.write(base, theory_text("DiskBase", "lemma base: \"True\" by " + proof))
+      def write_top(proof: String): Unit =
+        File.write(top, theory_text("DiskTop", "lemma top: \"True\" by " + proof)
+          .replace("imports Main", "imports DiskBase"))
+      write_base("simp")
+      write_top("simp")
+      val thy = File.standard_path(top)
+      val base_thy = File.standard_path(base)
+      expect_ok(read_and_verify(session, thy))
+      val a = held_revision(thy)
+      val base_a = held_revision(base_thy)
+      val settled = version_id
+
+      write_base("blast")
+      expect_error(session.verify(ctx, thy, a), containing = "DiskBase\" changed on disk")
+      write_top("blast")
+      expect_error(session.verify(ctx, thy, a), containing = "changed on disk")
+      base.file.delete()
+      expect_error(session.verify(ctx, thy, a), containing = "changed on disk")
+      assertEquals(held_revision(thy), a)
+      assertEquals(held_revision(base_thy), base_a)
+      assertEquals(version_id, settled, "a refused verify sent an edit to the prover")
+
+      write_base("blast")
+      val b = revision(expect_ok(session.read_theory(ctx, thy)))
+      assert(b != a && held_revision(base_thy) != base_a, "one read did not repair both theories")
+      expect_ok(session.verify(ctx, thy, b))
+    }
+  }
+
+  spec_test("verify refuses an import that is missing or not in memory",
+      covers = List("verify#T19")) {
+    Isabelle_System.with_tmp_dir("verify-import") { dir =>
+      val base = dir + Path.basic("LateBase.thy")
+      val top = File.standard_path(dir + Path.basic("LateTop.thy"))
+      val a = revision(expect_ok(write(top,
+        theory_text("LateTop", "").replace("imports Main", "imports Main LateBase"))))
+      expect_error(session.verify(ctx, top, a), containing = "LateBase")
+      // Another program creates the import: it is on disk, but not in memory.
+      File.write(base, theory_text("LateBase", ""))
+      val err = expect_error(session.verify(ctx, top, a), containing = "Not in memory")
+      assert(err.contains("LateBase"), err)
+      assert(!session.models.transaction(_.is_modelled(node_of(File.standard_path(base)))),
+        "verify loaded an import")
+      assertEquals(revision(expect_ok(session.read_theory(ctx, top))), a)
+      expect_ok(session.verify(ctx, top, a))
     }
   }
 
