@@ -215,7 +215,8 @@ these still use the prover.
 
 Each change is one Java Flight Recorder event, isabelle.mcp.ServerState. The recording
 is always on, has the name mcp and at most about 20 MB, and is saved when the server
-stops, also on SIGTERM and SIGINT. It is a diagnostic: without it the server works the same. The JVM
+stops, also on SIGTERM and SIGINT. At its start a server deletes old recordings, except
+the newest 20 and those of running servers. The recording is a diagnostic: without it the server works the same. The JVM
 writes its own warnings to stderr, because stdout belongs to the client.
 
 Root catalogue and invocation target
