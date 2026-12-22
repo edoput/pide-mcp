@@ -127,7 +127,7 @@ The perspective of a theory in M stays as it is until a tool sets it:
 With an empty perspective the prover runs a theory only when another one needs it.
 `verify` always sets the perspective, so its reply does not depend on an earlier one.
 
-`unload_theory` is under discussion and has no contract here.
+`unload_theory` was removed on 2026-12-22. It may return if efficiency becomes a problem.
 
 ## The contract of `verify`
 
@@ -165,15 +165,19 @@ Postconditions, when every precondition holds:
 | Q2 | Each named theory in M has one verdict from its state machine: `ok`, `error` or `incomplete`. |
 | Q3 | `sorry` is reported next to the verdict and does not change it. |
 | Q4 | The call succeeds only when each named theory, and each ancestor in M, is `ok`. |
-| Q5 | When the time ran out, the verifier no longer works on the theories that are `incomplete`. |
+| Q5 | The prover's text of `t` is the text in M, also when the time ran out. The prover continues with a theory that is `incomplete`, and the next `verify` goes on from the work already done. |
+
+When the client cancels the call, the postconditions do not hold: there is no report,
+and the prover stops and drops the work on `t`. M does not change, and the next `verify`
+sends the text again.
 
 Open question: whether the timeout is for the range only, or also for the prefix.
 
 ## One `verify` call
 
 This is the expected behaviour. On 2026-12-22 `verify` takes one theory,
-`expected_revision` is optional, there is no range, and `verify` loads theories and
-takes in changes from disk.
+`expected_revision` is optional, there is no range, `verify` loads theories and takes
+in changes from disk, and the deadline stops the prover.
 
 ```mermaid
 stateDiagram-v2
@@ -188,11 +192,13 @@ stateDiagram-v2
     waiting_prefix --> waiting_prefix: verifier.status [prefix not settled]
     waiting_prefix --> rejected: verifier.status [prefix settled, P6 false]
     waiting_prefix --> waiting: verifier.status [prefix settled, P6 holds]
-    waiting_prefix --> canceling: deadline
+    waiting_prefix --> reporting: deadline
+    waiting_prefix --> canceling: client.cancel
     waiting --> waiting: verifier.status [not all settled]
     waiting --> reporting: verifier.status [all settled]
-    waiting --> canceling: deadline
-    canceling --> reporting: cancel.sent
+    waiting --> reporting: deadline
+    waiting --> canceling: client.cancel
+    canceling --> idle: lock.released
     reporting --> idle: lock.released
 ```
 
@@ -216,17 +222,18 @@ sequenceDiagram
                 V->>S: verifier.status
             end
             break P6 is false
-                S->>V: document.cancel
                 S->>C: verify.rejected (reason)
             end
         end
         loop until all theories settle
             V->>S: verifier.status
         end
-        opt the deadline came first, in either wait
-            S->>V: document.cancel
-        end
+        Note over S,V: at the deadline the server stops waiting, the verifier continues
         S->>C: verify.report (isError = not verified)
+    end
+    opt the client cancels during a wait
+        C->>S: client.cancel
+        S->>V: document.cancel
     end
     Note over S: release the lock
 ```
