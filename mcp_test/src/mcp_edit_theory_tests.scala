@@ -242,18 +242,72 @@ class MCP_Edit_Theory_Tests extends MCP_Session_Suite(
     }
   }
 
-  /* The header is only read when the node is registered, which happens after
-     the file is written, so this refusal arrives with an artefact already on
-     disk unless it is undone. */
-  spec_test("a rejected new theory leaves no file behind",
+  spec_test("a new theory with a wrong header is accepted, and verify reports it",
       covers = List("edit_theory#T11")) {
     Isabelle_System.with_tmp_dir("write-bad-header") { dir =>
       val thy = File.standard_path(dir + Path.basic("WriteMismatch.thy"))
-      val err = expect_error(write(thy,
+      expect_ok(write(thy,
         theory_text("WriteOther", "lemma write_mismatch: \"True\" by simp")))
-      assert(err.contains("WriteOther"), "the refusal does not name the bad header: " + err)
-      assert(!(dir + Path.basic("WriteMismatch.thy")).is_file,
-        "a refused write left its file on disk")
+      expect_error(session.verify(ctx, thy), containing = "WriteOther")
+      expect_ok(write(thy,
+        theory_text("WriteMismatch", "lemma write_mismatch: \"True\" by simp")))
+      assert(expect_ok(session.verify(ctx, thy)).contains("WriteMismatch: ok"))
+    }
+  }
+
+  /* implicit loading: the agent never reads an import it only names */
+
+  spec_test("an edit and a write load the imports they add",
+      covers = List("edit_theory#T16")) {
+    Isabelle_System.with_tmp_dir("implicit-load") { dir =>
+      for (name <- List("ImplicitA", "ImplicitB"))
+        File.write(dir + Path.basic(name + ".thy"),
+          theory_text(name, "lemma " + name + ": \"True\" by simp"))
+      val top = dir + Path.basic("ImplicitTop.thy")
+      File.write(top, theory_text("ImplicitTop", ""))
+      val thy = File.standard_path(top)
+      def modelled(name: String): Boolean =
+        session.models.transaction(
+          _.is_modelled(node_of(File.standard_path(dir + Path.basic(name + ".thy")))))
+
+      expect_ok(session.read_theory(ctx, thy))
+      assert(!modelled("ImplicitA") && !modelled("ImplicitB"))
+      expect_ok(edit(thy, "imports Main", "imports Main ImplicitA"))
+      assert(modelled("ImplicitA"), "the edit did not load the import it added")
+      val b = revision(expect_ok(write(thy,
+        theory_text("ImplicitTop", "").replace("imports Main", "imports ImplicitA ImplicitB"))))
+      assert(modelled("ImplicitB"), "the write did not load the import it added")
+      assert(expect_ok(session.verify(ctx, thy, b)).contains("ImplicitTop: ok"))
+    }
+  }
+
+  spec_test("a new theory may name an import that does not exist yet",
+      covers = List("edit_theory#T17")) {
+    Isabelle_System.with_tmp_dir("missing-import") { dir =>
+      val top = File.standard_path(dir + Path.basic("MissingTop.thy"))
+      val base = File.standard_path(dir + Path.basic("MissingBase.thy"))
+      val text = theory_text("MissingTop", "lemma missing_top: \"True\" by simp")
+        .replace("imports Main", "imports Main MissingBase")
+      val a = revision(expect_ok(write(top, text)))
+      assertEquals(revision(expect_ok(session.read_theory(ctx, top))), a)
+      expect_error(session.verify(ctx, top, a), containing = "MissingBase")
+      expect_ok(write(base, theory_text("MissingBase", "")))
+      assert(expect_ok(session.verify(ctx, top, a)).contains("MissingTop: ok"))
+    }
+  }
+
+  spec_test("a change refused because of the disk leaves the text in memory unchanged",
+      covers = List("edit_theory#T18")) {
+    with_fixture("DiskConflict", "lemma r: \"True\" by simp") { (_, thy) =>
+      val a = revision(expect_ok(session.read_theory(ctx, thy)))
+      val external = theory_text("DiskConflict", "lemma r: \"True\" by blast")
+      File.write(Path.explode(thy), external)
+      expect_error(session.edit_theory(ctx, thy, "simp", "auto", false, a),
+        containing = "changed on disk")
+      expect_error(session.write_theory(ctx, thy, external + "\n", a),
+        containing = "changed on disk")
+      assertEquals(held_revision(thy), a)
+      assertEquals(File.read(Path.explode(thy)), external)
     }
   }
 

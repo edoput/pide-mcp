@@ -192,14 +192,33 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     def edit(name: Document.Node.Name, offsets: List[Text.Offset], old_string: String,
         new_string: String): Unit =
       MCP_Document_Models.this.edit(name, offsets, old_string, new_string)
+
+    /* Preconditions shared by the tools (semantics/README.md). Each one raises
+       an error that says what to do, and changes nothing. */
+
+    def require_modelled(name: Document.Node.Name): MCP_Document_Model =
+      get(name).getOrElse(error("Theory is not modelled"))
+
     def require_revision(name: Document.Node.Name, expected: String): Unit = {
-      val text = read_file(name)
-      if (change_model(name)(_.set_text(text))) flush()
-      val current = get(name).getOrElse(error("Theory is not modelled"))
+      val current = require_modelled(name)
       if (expected.isEmpty) error("expected_revision is required; read_theory first")
       if (expected != current.revision)
         error("Revision conflict: expected " + expected + ", current " + current.revision)
     }
+
+    def require_same_on_disk(name: Document.Node.Name): Unit =
+      if (read_file(name) != require_modelled(name).text)
+        error("Revision conflict: " + quote(name.theory) + " changed on disk; read_theory again")
+
+    /** Every import can be found and every header is right. */
+    def require_imports(name: Document.Node.Name, progress: Progress = new Progress): Unit = {
+      val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+      // Resources records thrown interrupts as bad headers; restore cancellation
+      // before interpreting dependency diagnostics as ordinary source errors.
+      progress.expose_interrupt()
+      dependencies.check_errors
+    }
+
     def set_text(name: Document.Node.Name, text: String): Unit =
       MCP_Document_Models.this.set_text(name, text)
     def remove(name: Document.Node.Name): Boolean =
@@ -293,26 +312,45 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* registration */
 
-  /** Ensure a model exists for `name` and for every source theory it imports.
+  /** The source theories that `name` depends on, itself first.
     *
     * Image theories are skipped: they belong to the prover, not to the document
-    * (separation), and PIDE discards edits to them anyway.
-    */
+    * (separation), and PIDE discards edits to them anyway.  A wrong header or a
+    * missing import is no error here: loading is not verification
+    * (plans/edit_theory INV8). */
+  private def source_closure(
+    name: Document.Node.Name, progress: Progress): List[Document.Node.Name] = {
+    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
+    // Resources records thrown interrupts as bad headers; restore cancellation.
+    progress.expose_interrupt()
+    name :: dependencies.theories.filterNot(node => node == name || resources.loaded_theory(node))
+  }
+
+  /** The text of a member of the closure of `name`.  Only `name` itself must be
+    * readable; an import that cannot be read is left out. */
+  private def closure_text(
+    name: Document.Node.Name, node: Document.Node.Name): Option[String] =
+    if (node == name) Some(read_file(node))
+    else
+      Exn.capture(read_file(node)) match {
+        case Exn.Res(text) => Some(text)
+        case Exn.Exn(_) => None
+      }
+
+  /** Ensure a model exists for `name` and for every source theory it imports,
+    * as far as they can be found. */
   private def register(
     name: Document.Node.Name, progress: Progress = new Progress): Unit = {
     progress.expose_interrupt()
-    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
-    // Resources records thrown interrupts as bad headers; restore cancellation
-    // before interpreting dependency diagnostics as ordinary source errors.
-    progress.expose_interrupt()
-    val closure = dependencies.check_errors.theories.filterNot(resources.loaded_theory)
+    val closure = source_closure(name, progress)
     state.change { models =>
       val fresh = closure.filterNot(models.isDefinedAt)
       val loaded =
-        for (node <- fresh) yield {
-          progress.expose_interrupt()
-          node -> MCP_Document_Model.init(pide_session, node, read_file(node))
-        }
+        for {
+          node <- fresh
+          _ = progress.expose_interrupt()
+          text <- closure_text(name, node)
+        } yield node -> MCP_Document_Model.init(pide_session, node, text)
       models ++ loaded
     }
     flush()
@@ -321,16 +359,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   /** Reconcile the source closure at request entry. No background writer moves
     * the document while a synchronous verification is collecting its result. */
   private def refresh(name: Document.Node.Name, progress: Progress): Unit = {
-    val dependencies = resources.dependencies(List(name -> Position.none), progress = progress)
-    progress.expose_interrupt()
-    val closure = dependencies.check_errors.theories.filter(is_modelled)
+    val closure = source_closure(name, progress).filter(is_modelled)
     val pushed =
-      for (node <- closure) yield {
-        progress.expose_interrupt()
-        val text = read_file(node)
-        progress.expose_interrupt()
-        change_model(node)(_.set_text(text))
-      }
+      for {
+        node <- closure
+        _ = progress.expose_interrupt()
+        text <- closure_text(name, node)
+        _ = progress.expose_interrupt()
+      } yield change_model(node)(_.set_text(text))
     if (pushed.contains(true)) flush()
   }
 
@@ -359,6 +395,10 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* editing */
 
+  /* Both load the imports that the new text adds, and push everything in one
+     update.  The change is already on disk at that point, so the request can no
+     longer interrupt it. */
+
   /** Apply an already-located replacement and push it.  The offset was located
     * against a model read in this same transaction, which is what makes applying
     * it by position safe. */
@@ -366,13 +406,13 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       old_string: String, new_string: String): Unit = {
     change_and_write(name)(model =>
       Some(offsets.reverse.foldLeft(model)((m, offset) => m.edit_at(offset, old_string, new_string))))
-    flush()
+    register(name)
   }
 
   /** Adopt whole text and push only what differs. */
   private def set_text(name: Document.Node.Name, text: String): Unit = {
     change_and_write(name)(_.set_text(text))
-    flush()
+    register(name)
   }
 
 

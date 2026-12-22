@@ -177,7 +177,11 @@ object MCP_Session {
       if (resources.loaded_theory(node.theory))
         error("The MCP root must be a live theory document, not an image theory: " +
           quote(node.theory))
-      models.transaction { txn => txn.refresh(node, progress); txn.register(node, progress = progress) }
+      models.transaction { txn =>
+        txn.require_imports(node, progress)
+        txn.refresh(node, progress)
+        txn.register(node, progress = progress)
+      }
       // The document is fixed while PIDE processes the submitted edits.
       val result = models.await(node, _ => 0, progress)
       val nodes = result.nodes
@@ -749,6 +753,7 @@ class MCP_Session private(
     if (models.needs_recovery(rootDocument.node)) {
       serialized_theory_mutation(ctx.progress, rootDocument.node.node) { node =>
         models.transaction { txn =>
+          txn.require_imports(node, ctx.progress)
           txn.refresh(node, ctx.progress)
           txn.register(node, ctx.progress)
           txn.flush()
@@ -878,8 +883,10 @@ class MCP_Session private(
             // Adopt root-tool source changes at entry, never after capturing a
             // verdict. PIDE evaluates the required root asynchronously; verifying
             // a different theory need not wait for that unrelated evaluation.
+            txn.require_imports(rootDocument.node, ctx.progress)
             txn.refresh(rootDocument.node, ctx.progress)
             txn.register(rootDocument.node, ctx.progress)
+            txn.require_imports(node, ctx.progress)
             txn.refresh(node, ctx.progress)
             txn.register(node, ctx.progress)
             if (expected_revision.nonEmpty) txn.require_revision(node, expected_revision)
@@ -1006,7 +1013,10 @@ class MCP_Session private(
                and edit_at applies it by position without checking what it
                deletes. */
             models.transaction { txn =>
-              if (txn.is_modelled(node)) txn.require_revision(node, expected_revision)
+              if (txn.is_modelled(node)) {
+                txn.require_revision(node, expected_revision)
+                txn.require_same_on_disk(node)
+              }
               txn.get(node) match {
                 case None =>
                   MCP_Session.Error("Cannot edit " + quote(file_path) +
@@ -1071,6 +1081,7 @@ class MCP_Session private(
             models.transaction { txn =>
               if (txn.is_modelled(node)) {
                 txn.require_revision(node, expected_revision)
+                txn.require_same_on_disk(node)
                 txn.set_text(node, content)
                 MCP_Session.Ok(revision_line(txn.get(node).get.text) + "Wrote " + quote(node.theory) + ".")
               }
@@ -1100,7 +1111,7 @@ class MCP_Session private(
                     throw Exn.Interrupt()
                   case exn: Throwable if Exn.is_interrupt(exn) => throw exn
                   case exn: Throwable =>
-                    // Reject invalid new theories before adoption, preserving
+                    // Loading failed before adoption: take the file back, preserving
                     // an external edit and any already-adopted document text.
                     if (!txn.is_modelled(node) && node.path.is_file &&
                         MCP_Document_Model.normalize(File.read(node.path)) ==
