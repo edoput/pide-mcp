@@ -183,8 +183,8 @@ claims:
 - id: T15
   kind: test
   state: active
-  statement: Verification reports the requested text revision and a document identity
-    that changes when an import changes despite unchanged target text.
+  statement: Verification reports the requested text revision, and a changed import is
+    checked again despite unchanged target text.
   layers:
   - bridge
 - id: T16

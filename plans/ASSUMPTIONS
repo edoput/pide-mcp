@@ -88,7 +88,7 @@ edit_theory#T11         bridge                    write_theory creates a new the
 edit_theory#T12         bridge                    The root wrapper yields a valid bridge selector when registered through the document model.
 edit_theory#T13         e2e                       The public tools read, edit and re-check a filesystem fixture.
 edit_theory#T14         bridge,scala-unit         Text revisions normalize spelling, reject stale and missing write expectations, preserve external edits, and serialize conflicting server writes.
-edit_theory#T15         bridge                    Verification reports the requested text revision and a document identity that changes when an import changes despite unchanged target text.
+edit_theory#T15         bridge                    Verification reports the requested text revision, and a changed import is checked again despite unchanged target text.
 edit_theory#T16         bridge                    An edit or a write that adds an import loads that import before it returns.
 edit_theory#T17         bridge                    A new theory whose import does not exist is accepted and can be read, verify reports the missing import, and the theory verifies once the import is wr
 edit_theory#T18         bridge                    An edit or a write refused because the file changed on disk leaves the text in memory unchanged.
@@ -251,3 +251,11 @@ verify#T16              bridge                    A theory that needs more time 
 verify#T17              bridge                    A missing or old expected_revision is refused.
 verify#T18              bridge                    When the file of the theory or of an import changed on disk, checking is refused, the text in memory stays the same and nothing is sent to the prover.
 verify#T19              bridge                    An import that cannot be found, or that is not in memory, refuses the check and is named.
+verify#T20              bridge                    A skipped proof is reported as a placeholder without a request, also together with a warning, and does not change the verdict.
+verify#T21              bridge,scala-unit         A failed command of every group is reported without a request, with all its text in one entry.
+verify#T22              bridge                    Each word of show adds exactly its own commands to the reply.
+verify#T23              scala-unit                An unknown word of show is an argument error and nothing is checked.
+verify#T24              bridge                    The text of one reply does not appear in the next.
+verify#T25              bridge                    A command that still runs when the wait ends is reported as unfinished.
+verify#T26              scala-unit                An information message on a command that states a goal is a hint and is reported without a request. On another command it is ordinary output.
+verify#T27              scala-unit                The outcome of a command is known also when its entry is not shown.

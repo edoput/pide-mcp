@@ -47,6 +47,12 @@ invariants:
     text from disk. Its preconditions are checked before any prover work, and a false
     one refuses the call. When they hold, the prover's text is the text in memory before
     the wait starts.
+- id: INV10
+  statement: A failed command, a running command, a skipped proof and a hint are always
+    reported, whatever the caller asked for. Without a request nothing else is.
+- id: INV11
+  statement: The reply buffer belongs to the session and is used only under the document
+    lock. Only its memory outlives a call; no snapshot, state or command does.
 - id: INV7
   statement: The tool is named verify. check_theory was named from an implementation
     verb rather than from the agent's question; it is removed, not aliased.
@@ -181,6 +187,58 @@ claims:
     and is named.
   layers:
   - bridge
+- id: T20
+  kind: test
+  state: active
+  statement: A skipped proof is reported as a placeholder without a request, also
+    together with a warning, and does not change the verdict.
+  layers:
+  - bridge
+- id: T21
+  kind: test
+  state: active
+  statement: A failed command of every group is reported without a request, with all
+    its text in one entry.
+  layers:
+  - scala-unit
+  - bridge
+- id: T22
+  kind: test
+  state: active
+  statement: Each word of show adds exactly its own commands to the reply.
+  layers:
+  - bridge
+- id: T23
+  kind: test
+  state: active
+  statement: An unknown word of show is an argument error and nothing is checked.
+  layers:
+  - scala-unit
+- id: T24
+  kind: test
+  state: active
+  statement: The text of one reply does not appear in the next.
+  layers:
+  - bridge
+- id: T25
+  kind: test
+  state: active
+  statement: A command that still runs when the wait ends is reported as unfinished.
+  layers:
+  - bridge
+- id: T26
+  kind: test
+  state: active
+  statement: An information message on a command that states a goal is a hint and is
+    reported without a request. On another command it is ordinary output.
+  layers:
+  - scala-unit
+- id: T27
+  kind: test
+  state: active
+  statement: The outcome of a command is known also when its entry is not shown.
+  layers:
+  - scala-unit
 spec_refinements:
 - id: R1
   state: folded
@@ -234,6 +292,13 @@ this plan owns the verdict and the bounds.
 The preconditions and postconditions are in semantics/README.md. verify is close to
 stateless (INV9): the document model is the only state, and other tools own it. The
 checks are functions of the document transaction that every tool can use.
+
+The report is one function over fixed tables (mcp/src/verify_report.scala). The end
+state of a command decides how its entry reads, its group and the argument show decide
+if there is one; semantics/README.md has the tables. A rule for one single command is
+possible later. The function returns the outcome of each command, shown or not, and its
+caller chooses the commands, so that later work can count what was hidden and report a
+range. Formatters for theories are separate later work.
 
 Replacement diagnostic queries, structured reports and finer checking
 composition are deferred.
