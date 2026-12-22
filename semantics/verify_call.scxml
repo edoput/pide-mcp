@@ -10,11 +10,9 @@
   This is what we expect, not all of it exists yet. On 2026-12-22 verify takes one
   theory, expected_revision is optional, and there is no range.
 
-  The two cases:
-    one theory        expected_revision is required, and range is optional. Without a
-                      range, the perspective is the full file.
-    several theories  expected_revision and range are not accepted. The server uses
-                      the revisions in memory without a check, and the full file.
+  The preconditions P0 to P6 and the postconditions Q0 to Q5 are in README.md.
+  verify does not change the MCP document model: it never loads a theory, and it
+  does not take in changes from disk.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
     name="verify_call" datamodel="ecmascript" initial="idle">
@@ -32,32 +30,23 @@
 
   <state id="locked">
     <!-- There is one lock. No other tool can change the document model during the call. -->
-    <transition event="lock.taken" target="reconciling"/>
+    <transition event="lock.taken" target="checking_preconditions"/>
   </state>
 
-  <state id="reconciling">
-    <!-- Changes on disk are adopted into the MCP document model. -->
-    <transition event="reconcile.done" target="choosing"/>
-    <transition event="reconcile.failed" target="rejected">
+  <state id="checking_preconditions">
+    <!-- P0 to P5. The reason names the precondition that is false. -->
+    <transition event="precondition.false" target="rejected">
       <assign location="reason" expr="_event.data"/>
     </transition>
-  </state>
-
-  <state id="choosing">
-    <transition cond="request.theories.length == 1 &amp;&amp; !request.expected_revision" target="rejected">
-      <assign location="reason" expr="'expected_revision is required, read first'"/>
+    <!-- Q0: every named theory is in the heap image. The verifier receives nothing. -->
+    <transition event="preconditions.hold" cond="_event.data.all_in_heap_image" target="reporting"/>
+    <transition event="preconditions.hold" cond="!_event.data.all_in_heap_image &amp;&amp; request.range" target="waiting_prefix">
+      <assign location="perspective" expr="request.range"/>
+      <send target="#_verifier" event="document.update"><param name="perspective" location="perspective"/></send>
     </transition>
-    <transition cond="request.theories.length == 1 &amp;&amp; request.expected_revision != request.revision_in_memory" target="rejected">
-      <assign location="reason" expr="'stale revision, read again'"/>
-    </transition>
-    <transition cond="request.theories.length == 1" target="waiting">
-      <assign location="perspective" expr="request.range || 'full'"/>
-    </transition>
-    <transition cond="request.expected_revision || request.range" target="rejected">
-      <assign location="reason" expr="'expected_revision and range need exactly one theory'"/>
-    </transition>
-    <transition target="waiting">
+    <transition event="preconditions.hold" cond="!_event.data.all_in_heap_image &amp;&amp; !request.range" target="waiting">
       <assign location="perspective" expr="'full'"/>
+      <send target="#_verifier" event="document.update"><param name="perspective" location="perspective"/></send>
     </transition>
   </state>
 
@@ -68,15 +57,25 @@
     <transition event="lock.released" target="idle"/>
   </state>
 
+  <state id="waiting_prefix">
+    <!-- P6: the commands before the range, and the ancestors. The range is already
+         sent, so the verifier can go on with it during this wait. -->
+    <transition event="verifier.status" cond="!_event.data.prefix_settled"/>
+    <transition event="verifier.status" cond="_event.data.prefix_settled &amp;&amp; _event.data.prefix_failed" target="rejected">
+      <assign location="reason" expr="_event.data.prefix_failed"/>
+      <send target="#_verifier" event="document.cancel"/>
+    </transition>
+    <transition event="verifier.status" cond="_event.data.prefix_settled &amp;&amp; !_event.data.prefix_failed" target="waiting"/>
+    <!-- OPEN QUESTION: whether the timeout covers this wait, or the range only. -->
+    <transition event="deadline" target="canceling"/>
+  </state>
+
   <state id="waiting">
-    <onentry>
-      <send target="#_verifier" event="document.update"><param name="perspective" location="perspective"/></send>
-    </onentry>
     <!-- settled: see the verdict blocks of theory.scxml and theory_perspective.scxml.
          It must hold for the named theories and for their ancestors.
-         The second transition has no target: the server stays here and sends nothing. -->
-    <transition event="verifier.status" cond="_event.data.all_settled" target="reporting"/>
+         The first transition has no target: the server stays here and sends nothing. -->
     <transition event="verifier.status" cond="!_event.data.all_settled"/>
+    <transition event="verifier.status" cond="_event.data.all_settled" target="reporting"/>
     <transition event="deadline" target="canceling"/>
   </state>
 

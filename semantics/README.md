@@ -66,24 +66,73 @@ stateDiagram-v2
     end note
 ```
 
+## The contract of `verify`
+
+The states of `verify_call` follow from this contract. Words:
+
+- **M**, the memory: the MCP document model. It maps a theory to its text.
+- **H**, the heap image: the theories the prover already has. They were checked when
+  the image was built. No theory is in both M and H.
+- **Revision**: a hash of the text of a theory in M.
+- **Ancestors**: all theories that a theory imports, directly or not.
+- **Prefix**: the commands before the range.
+
+Preconditions, for each named theory `t`:
+
+| | Statement | When it is false |
+| --- | --- | --- |
+| P0 | One theory: if it is in M, `expected_revision` is given; a range is optional. Several theories: neither is given. | wrong arguments |
+| P1 | `t` is in M or in H. | read it first |
+| P2 | One theory, in M: its revision equals `expected_revision`. | stale revision, read again |
+| P3 | Each ancestor is in M or in H. | read it first |
+| P4 | The range, if given, is inside the text in M. | range outside the text |
+| P5 | For `t` and each ancestor in M, the file on disk has the same text as M. | changed on disk, read again |
+| P6 | With a range: no command in the prefix fails, and each ancestor in M is `ok`. | failed before the range, with the messages |
+
+P0 to P5 are known before any prover work. When one is false, the verifier receives
+nothing. P6 is known only when the prefix and the ancestors have settled, so the
+server waits for them first. When the time runs out during that wait, P6 is unknown
+and the verdict is `incomplete`.
+
+Always true, also when a precondition is false:
+
+- M does not change: same theories, same texts, same revisions. `verify` changes only
+  the perspective. It never loads a theory.
+- No other tool changes M during the call. The server holds the one lock.
+
+Postconditions, when every precondition holds:
+
+| | Statement |
+| --- | --- |
+| Q0 | A named theory in H is `ok`: "part of the heap image, already checked". Nothing is sent to the verifier for it. |
+| Q1 | The reply gives the revision of each named theory in M: the text that was checked. |
+| Q2 | Each named theory in M has one verdict from its state machine: `ok`, `error` or `incomplete`. |
+| Q3 | `sorry` is reported next to the verdict and does not change it. |
+| Q4 | The call succeeds only when each named theory, and each ancestor in M, is `ok`. |
+| Q5 | When the time ran out, the verifier no longer works on the theories that are `incomplete`. |
+
+Open question: whether the timeout is for the range only, or also for the prefix.
+
 ## One `verify` call
 
 This is the expected behaviour. On 2026-12-22 `verify` takes one theory,
-`expected_revision` is optional, and there is no range.
+`expected_revision` is optional, there is no range, and `verify` loads theories and
+takes in changes from disk.
 
 ```mermaid
 stateDiagram-v2
     [*] --> idle
     idle --> locked: verify.request
-    locked --> reconciling: lock.taken
-    reconciling --> choosing: reconcile.done
-    reconciling --> rejected: reconcile.failed
-    choosing --> rejected: [one theory, no expected_revision]
-    choosing --> rejected: [one theory, stale revision]
-    choosing --> waiting: [one theory] / range or full file
-    choosing --> rejected: [several theories, with expected_revision or range]
-    choosing --> waiting: [several theories] / full file
+    locked --> checking_preconditions: lock.taken
+    checking_preconditions --> rejected: precondition.false [P0 to P5]
+    checking_preconditions --> reporting: preconditions.hold [all in the heap image]
+    checking_preconditions --> waiting_prefix: preconditions.hold [range]
+    checking_preconditions --> waiting: preconditions.hold [no range]
     rejected --> idle: lock.released
+    waiting_prefix --> waiting_prefix: verifier.status [prefix not settled]
+    waiting_prefix --> rejected: verifier.status [prefix settled, P6 false]
+    waiting_prefix --> waiting: verifier.status [prefix settled, P6 holds]
+    waiting_prefix --> canceling: deadline
     waiting --> waiting: verifier.status [not all settled]
     waiting --> reporting: verifier.status [all settled]
     waiting --> canceling: deadline
@@ -99,15 +148,26 @@ sequenceDiagram
     participant S as server
     participant V as verifier
     C->>S: verify.request
-    Note over S: take the lock, adopt disk changes
-    alt the request is rejected
+    Note over S: take the lock, check P0 to P5
+    alt one of P0 to P5 is false
         S->>C: verify.rejected (reason)
-    else the request is accepted
-        S->>V: document.update (edits, perspective)
-        loop until all theories settle, or the deadline
+    else all named theories are in the heap image
+        S->>C: verify.report (already checked)
+    else P0 to P5 hold
+        S->>V: document.update (perspective)
+        opt with a range
+            loop until the prefix settles
+                V->>S: verifier.status
+            end
+            break P6 is false
+                S->>V: document.cancel
+                S->>C: verify.rejected (reason)
+            end
+        end
+        loop until all theories settle
             V->>S: verifier.status
         end
-        opt the deadline came first
+        opt the deadline came first, in either wait
             S->>V: document.cancel
         end
         S->>C: verify.report (isError = not verified)
