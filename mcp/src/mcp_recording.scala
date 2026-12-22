@@ -1,7 +1,9 @@
 /*  Title:      mcp/src/mcp_recording.scala
 
 The JFR recording of a server process.  It is always on and has only the events of
-the server.  A running server gives a copy with
+the server.  Its file exists from the start, and is empty until the server ends: the
+server writes it on a normal stop, and the JVM on SIGTERM and SIGINT.  A running
+server gives a copy with
 
   jcmd PID JFR.dump name=mcp filename=FILE
 */
@@ -17,14 +19,15 @@ import javax.management.ObjectName
 import jdk.jfr.Recording
 
 
-final class MCP_Recording private(recording: Recording, progress: Progress) {
-  /** Write the recording to a new file in the directory, and end it. */
-  def save(directory: Path): Unit =
+final class MCP_Recording private(recording: Recording, val file: Path, progress: Progress) {
+  /** Write the recording to its file, and end it. */
+  def save(): Unit =
     MCP_Recording.attempt("save", progress) {
       try {
-        Isabelle_System.make_directory(directory)
-        /* Not setDestination and stop: these do not report a failure. */
-        recording.dump((directory + MCP_Recording.file_name()).java_path)
+        /* Without the destination, close does not write a second time.  That write
+           would not report a failure, unlike dump. */
+        recording.setDestination(null)
+        recording.dump(file.java_path)
       }
       finally recording.close()
     }
@@ -61,17 +64,24 @@ object MCP_Recording {
     vm_log("output=stderr", "what=all=warning")
   }
 
-  def start(progress: Progress, max_size: Long = max_size): Option[MCP_Recording] =
+  def start(
+    directory: Path,
+    progress: Progress,
+    max_size: Long = max_size
+  ): Option[MCP_Recording] =
     attempt("start", progress) {
       log_to_stderr()
+      val file = Isabelle_System.make_directory(directory) + file_name()
       val recording = new Recording()
       try {
         recording.setName(name)
         recording.setMaxSize(max_size)
         recording.enable(classOf[ServerStateEvent])
+        recording.setDestination(file.java_path)
+        recording.setDumpOnExit(true)
         recording.start()
       }
       catch { case exn: Throwable => recording.close(); throw exn }
-      new MCP_Recording(recording, progress)
+      new MCP_Recording(recording, file, progress)
     }
 }

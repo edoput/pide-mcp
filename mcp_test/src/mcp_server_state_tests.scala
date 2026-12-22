@@ -102,13 +102,20 @@ class MCP_Server_State_Tests extends MCP_Suite {
 
   spec_test("a recording that cannot start or be saved gives one warning and no exception",
       covers = List("server_state#T4")) {
-    val start = warnings(progress => assertEquals(MCP_Recording.start(progress, max_size = -1), None))
-    assertEquals(start.length, 1, start.toString)
-    assert(start.head.contains("cannot start the JFR recording"), start.head)
-
     Isabelle_System.with_tmp_file("not-a-directory") { file =>
-      val save = warnings(progress =>
-        MCP_Recording.start(progress).getOrElse(fail("no recording")).save(file + Path.basic("sub")))
+      val start = warnings(progress =>
+        assertEquals(MCP_Recording.start(file + Path.basic("sub"), progress), None))
+      assertEquals(start.length, 1, start.toString)
+      assert(start.head.contains("cannot start the JFR recording"), start.head)
+    }
+
+    Isabelle_System.with_tmp_dir("recordings") { dir =>
+      val gone = dir + Path.basic("gone")
+      val save = warnings { progress =>
+        val recording = MCP_Recording.start(gone, progress).getOrElse(fail("no recording"))
+        Isabelle_System.rm_tree(gone)
+        recording.save()
+      }
       assertEquals(save.length, 1, save.toString)
       assert(save.head.contains("cannot save the JFR recording"), save.head)
     }
@@ -118,16 +125,14 @@ class MCP_Server_State_Tests extends MCP_Suite {
       covers = List("server_state#T4")) {
     Isabelle_System.with_tmp_dir("recordings") { dir =>
       val messages = warnings { progress =>
-        val recording = MCP_Recording.start(progress).getOrElse(fail("no recording"))
+        val recording = MCP_Recording.start(dir, progress).getOrElse(fail("no recording"))
         new MCP_Server.Startup_Readiness("configuration")
-        recording.save(dir + Path.basic("new"))
+        recording.save()
+        assertEquals(File.read_dir(dir), List(recording.file.file_name))
+        val events = RecordingFile.readAllEvents(recording.file.java_path).asScala.toList
+        assertEquals(events.map(_.getEventType.getName), List("isabelle.mcp.ServerState"))
       }
       assertEquals(messages, Nil)
-      val files = File.read_dir(dir + Path.basic("new"))
-      assertEquals(files.length, 1)
-      val events = RecordingFile.readAllEvents(
-        (dir + Path.basic("new") + Path.basic(files.head)).java_path).asScala.toList
-      assertEquals(events.map(_.getEventType.getName), List("isabelle.mcp.ServerState"))
     }
   }
 }

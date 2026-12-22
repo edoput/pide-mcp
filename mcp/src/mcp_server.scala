@@ -557,7 +557,7 @@ object MCP_Server {
 
        The recording starts before the first state and is saved after the last one.
     */
-    val recording = MCP_Recording.start(progress)
+    val recording = MCP_Recording.start(MCP_Recording.directory, progress)
     val startup = new Startup_Readiness("configuration",
       "Session " + quote(session_name) + ", requested root " + quote(theory))
     val result = Exn.capture {
@@ -568,7 +568,7 @@ object MCP_Server {
       case Exn.Res(()) => Process_Result.RC.ok
       case Exn.Exn(exn) => Exn.failure_rc(exn)
     })
-    recording.foreach(_.save(MCP_Recording.directory))
+    recording.foreach(_.save())
     Exn.release(result)
   }
 
