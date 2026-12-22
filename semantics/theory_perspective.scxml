@@ -53,15 +53,16 @@
 
   <!-- verdict for a range:
 
-    ok          range_checked, and no command in the range failed
-    error       range_checked, and at least one command in the range failed
+    ok          range_checked, and no command up to the end of the range failed
+    error       range_checked, and at least one command up to the end of the range
+                failed. A failed command before the range counts, and its message
+                comes first: the range needs its result (Edoardo, 2026-12-22).
     incomplete  not range_checked
 
     admitted    as in theory.scxml, for the commands in the range
     settled     range_checked
 
-    OPEN QUESTION: a command BEFORE the range failed. By the rule above the range
-    can still be ok, although it may depend on what failed. The other choice is
-    error, with that message first.
+    OPEN QUESTION: whether the timeout is for the range only, or for the theory
+    from its start up to the end of the range.
   -->
 </scxml>
