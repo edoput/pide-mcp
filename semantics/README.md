@@ -278,11 +278,12 @@ The words combine in the order `placeholder`, `hint`, end state: `placeholder, w
 The group of the command and the argument `show` decide if there is an entry. The group
 is the kind of the command keyword.
 
-| | theory | proof | diagnostic | no group |
-| --- | --- | --- | --- | --- |
-| `failed`, `running`, `placeholder`, `hint` | always | always | always | always |
-| `warned` | `warnings` | `warnings` | `diagnostics` | never |
-| `finished` | `output` | `output` | `diagnostics` | never |
+| | theory | proof | diagnostic |
+| --- | --- | --- | --- |
+| `failed`, `running`, `placeholder`, `hint` | always | always | always |
+| `warned` | `warnings` | `warnings` | `diagnostics` |
+| `finished` | `output` | `output` | `diagnostics` |
 
-The commands of no group are the document commands, for example `section` and `text`,
-and text that is not a command. A command with no text and no problem word has no entry.
+Everything that is neither proof nor diagnostic counts as theory. This includes the
+document commands, for example `section` and `text`, and text that is not a command, so
+every warning can be asked for. A command with no text and no problem word has no entry.
