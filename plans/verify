@@ -42,6 +42,11 @@ invariants:
   statement: A wait that runs out of time ends only the wait. The prover continues and
     the document is unchanged, so repeated calls finish a theory that needs more time
     than one call.
+- id: INV9
+  statement: verify never changes the document model. It loads no theory and adopts no
+    text from disk. Its preconditions are checked before any prover work, and a false
+    one refuses the call. When they hold, the prover's text is the text in memory before
+    the wait starts.
 - id: INV7
   statement: The tool is named verify. check_theory was named from an implementation
     verb rather than from the agent's question; it is removed, not aliased.
@@ -49,15 +54,14 @@ claims:
 - id: T1
   kind: test
   state: active
-  statement: Load a valid fixture, edit it to introduce an error, check and observe
-    that error, then fix and check successfully.
+  statement: Read a valid fixture, change its file to introduce an error, read it again
+    and observe that error, then fix, read and check successfully.
   layers:
   - bridge
 - id: T2
   kind: test
   state: active
-  statement: Checking a never-loaded filesystem theory succeeds when the source is
-    valid.
+  statement: Checking a theory that was never read is refused, and does not load it.
   layers:
   - bridge
 - id: T3
@@ -156,6 +160,27 @@ claims:
     and no command runs twice.
   layers:
   - bridge
+- id: T17
+  kind: test
+  state: active
+  statement: A missing or old expected_revision is refused.
+  layers:
+  - bridge
+- id: T18
+  kind: test
+  state: active
+  statement: When the file of the theory or of an import changed on disk, checking is
+    refused, the text in memory stays the same and nothing is sent to the prover. Reading
+    the theory again repairs both.
+  layers:
+  - bridge
+- id: T19
+  kind: test
+  state: active
+  statement: An import that cannot be found, or that is not in memory, refuses the check
+    and is named.
+  layers:
+  - bridge
 spec_refinements:
 - id: R1
   state: folded
@@ -205,6 +230,10 @@ node is still incomplete, never verified.
 The work happens through the MCP document model rather than use_theories, so a
 small edit re-checks only the commands it changed. That is plans/edit_theory;
 this plan owns the verdict and the bounds.
+
+The preconditions and postconditions are in semantics/README.md. verify is close to
+stateless (INV9): the document model is the only state, and other tools own it. The
+checks are functions of the document transaction that every tool can use.
 
 Replacement diagnostic queries, structured reports and finer checking
 composition are deferred.

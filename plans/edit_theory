@@ -31,8 +31,8 @@ invariants:
     change is itself an edit and causes prover work, and the server has no viewport
     to justify one.
 - id: INV4
-  statement: read_theory and verify reconcile files at request entry by normalized
-    content. edit_theory and write_theory compare and never adopt the text on disk.
+  statement: Only read_theory adopts the text on disk, by normalized content.
+    edit_theory, write_theory and verify compare and refuse when it differs.
     Server document operations are serialized through the prover wait. External
     filesystem writes are not excluded; revision checks detect conflicts best effort.
 - id: INV5
@@ -78,8 +78,8 @@ claims:
 - id: D5
   kind: design
   category: design
-  statement: verify reconciles its closure at request entry, then holds the document
-    fixed until it answers. Its text revision and session-scoped PIDE version name
+  statement: verify compares its closure with the disk at request entry, then holds the
+    document fixed until it answers. Its text revision and session-scoped PIDE version name
     captured input, not a promise about disk at response time.
 - id: T1
   kind: test
@@ -141,7 +141,8 @@ claims:
 - id: T9
   kind: test
   state: active
-  statement: An external write to a modelled theory is picked up and re-checked.
+  statement: Reading a modelled theory picks up an external write, and the new text is
+    checked.
   layers:
   - bridge
 - id: T10
@@ -229,7 +230,7 @@ One owner computes ordered text edits for PIDE. The server keeps the normalized
 text and pending edits; PIDE owns command identities and dependency-sensitive
 reuse. A small text edit need not mean a small recheck if its dependants change.
 
-Each document operation holds one lock through reconciliation and any bounded
+Each document operation holds one lock through its checks, edits and any bounded
 prover wait. PIDE callbacks remain independent of that lock. No watcher changes
 the document between submission and result collection.
 
