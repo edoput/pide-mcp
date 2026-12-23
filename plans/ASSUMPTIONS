@@ -123,10 +123,10 @@ pide_bridge#D8          unstated                  PideBridge.call returns Either
 pide_bridge#Q1          unstated                  What separate serialized request and reply byte limits admit the committed legitimate-operation corpus while bounding accidental or hostile bridge-env
 pide_bridge#T1          bridge,scala-unit         Two distinguishable calls released in reverse order receive their own replies exactly once through the same bridge registry.
 pide_bridge#T2          scala-unit                A wrong-operation, wrong-version, malformed, or invalid-status reply with a known call ID atomically fails that matching call with ProtocolError and c
-pide_bridge#T3          bridge,ml-unit,scala-unit  Cancellation before dispatch sends no call; cancellation after dispatch sends one ordered cancel. Races produce one terminal outcome and leave no pend
+pide_bridge#T3          bridge,scala-unit         Cancellation before dispatch sends no call; cancellation after dispatch sends one ordered cancel. Races produce one terminal outcome and leave no pend
 pide_bridge#T4          bridge,scala-unit         Timeout/result races produce one TimedOut or successful outcome, interrupt admitted ML work, and leave no pending entry, deadline, or ML route.
 pide_bridge#T5          scala-unit                A transport send failure and later transport termination each fail every affected call with TransportFailed and leave no pending entry or deadline.
-pide_bridge#T6          bridge,heap,scala-unit    Stop/result races and repeated stop calls admit no post-stop work; stop acknowledges only after Scala pending entries and deadlines plus ML routes and
+pide_bridge#T6          bridge,scala-unit         Stop/result races and repeated stop calls admit no post-stop work; stop acknowledges only after Scala pending entries and deadlines plus ML routes and
 pide_bridge#T7          scala-unit                Saturating maxPending admits exactly the configured bound, creates no waiting queue, rejects the next call immediately, and admits a later call after
 pide_bridge#T8          bridge,ml-unit,scala-unit  Unsupported revisions, unknown operations, malformed envelopes, and invalid status or payload combinations return a correlated ProtocolError instead o
 pide_bridge#T9          bridge,ml-unit            Retained tools, run_tool and check_context operations register in MCP_Tools, reject duplicate registration and use the common executor and production
