@@ -204,6 +204,10 @@ server:startup and server:shutdown. These have no quotes, so no client ID equals
 The text only says for whom work is done. The connection alone answers and cancels
 requests, with its typed IDs and completion tokens.
 
+In ML the ID is private to the bridge, which uses it to cancel a call and to answer it.
+A handler, a tool or a user theory does not get the ID, and cannot reach the table of the
+calls that run.
+
 State of the server process
 ---------------------------
 id: D-2026-12-23-server-state

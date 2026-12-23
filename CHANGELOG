@@ -1,3 +1,16 @@
+2026-12-23 — the ID of a call stays inside the ML bridge
+========================================================
+
+The structure MCP_Cancellation, the table of the calls that run in ML, was public. A
+theory could not read an ID from it, but could cancel a call by its ID. The table is now
+a private part of MCP_Bridge in the tool library, and the theory MCP_Cancellation is
+gone. Calls, cancellation and shutdown behave as before.
+
+The tests that used the table now send the messages of the bridge to a real prover and
+check the order of the replies. For this, pide_bridge T3 is no longer checked in the
+ml-unit layer and T6 no longer in the heap layer; both are checked in the bridge layer.
+Refines D-2026-12-22-one-request-id.
+
 2026-12-23 — the server has one state, and records its changes
 =============================================================
 
