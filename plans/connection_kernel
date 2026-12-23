@@ -212,6 +212,15 @@ claims:
     joins any admitted direct operation before stopping the Isabelle session.
   layers:
   - bridge
+- id: T13
+  kind: test
+  state: active
+  statement: A followed request passes through Admitted, then Running if a worker serves
+    it, and has exactly one end, also when a cancellation and an answer race. Its transitions
+    come in the order in which the connection decided them, and one that blocks holds
+    up neither the connection nor another request.
+  layers:
+  - scala-unit
 spec_refinements:
 - id: R1
   state: folded
@@ -496,6 +505,19 @@ Each numbered checkpoint should be a small reviewable commit after its focused
 tests pass.  Findings that change client-visible guarantees go back through
 spec refinement before the implementation proceeds; internal ownership details
 may update this plan directly.
+
+states of a request and its worker
+----------------------------------
+
+`Request_Transitions` is the interface for the states; the JFR events in
+`isabelle.mcp.events` are its production version, and a test uses one with queues.
+Each decision is made under the terminal lock of the kernel, and adds a step to the
+request there. The step is called after the lock is released. So the order of the steps
+is the order of the decisions, and no lock is held during a call. If two threads have
+steps for one request, the thread that already calls one also calls the next.
+
+A worker is Free after its reply is written and its permit is given back, so a test
+waits for Free instead of polling the output or the capacity.
 
 non-goals
 ---------

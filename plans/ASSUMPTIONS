@@ -34,6 +34,7 @@ connection_kernel#T9    e2e,scala-unit            MCP Ready can coexist with Isa
 connection_kernel#T10   e2e,scala-unit            Batch fixtures cover mixed requests and notifications, notification-only and empty batches, initialize-in-batch rejection, per-element admission limit
 connection_kernel#T11   bridge,scala-unit         Concurrent tool catalogues, tool execution and context checks retain request-unique routes; distinguishable replies cannot cross, and cancellation lea
 connection_kernel#T12   bridge                    Concurrent theory operations are serialized around PIDE document mutation, cancellation while waiting is interruptible, and backend shutdown joins any
+connection_kernel#T13   scala-unit                A followed request passes through Admitted, then Running if a worker serves it, and has exactly one end, also when a cancellation and an answer race.
 context_locator#A1      ml-unit                   Theory_Data attached to a registry-root theory inherits resolver declarations from its theory imports and can safely store the resolver functions need
 context_locator#A2      bridge,ml-unit            A loaded theory produces a global Proof.context when its target is resolved.
 context_locator#A3      bridge                    The server can bootstrap a private live PIDE wrapper importing exactly the -T selected theory, hold its document requirement until shutdown, and obser
