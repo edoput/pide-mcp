@@ -36,8 +36,9 @@ class Request_Queue extends Request_Transitions {
   def request_states(id: RequestId, n: Int): List[String] = List.fill(n)(request(id))
   def no_request_state(id: RequestId): Boolean = states(requests, id).isEmpty
 
-  /** Waits until the request has a worker and the worker is free again: the reply, if
-    * any, is written, and the capacity is given back. */
+  /** Waits until the request has a worker and the worker is free again: the capacity is
+    * given back, and the reply is written if the worker writes it.  The reply of a
+    * timeout can come later. */
   def await_free(id: RequestId): Unit =
     for (state <- List("Busy", "Free")) {
       val found = worker(id)

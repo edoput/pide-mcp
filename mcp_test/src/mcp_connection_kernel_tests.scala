@@ -1570,6 +1570,10 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     ends("invalid", "Answered: ApplicationError")
     ends("exception", "Answered: Exception")
 
+    val answered = RequestId.string("valid")
+    connection.handle(RevisionRules.Cancelled(answered, None))
+    assert(transitions.no_request_state(answered), "an answered request has another state")
+
     val cancelled = call("cancelled")
     connection.handle(RevisionRules.Cancelled(cancelled, None))
     assertEquals(transitions.request_states(cancelled, 2), List("Admitted", "Cancelled"))
@@ -1589,7 +1593,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     assertEquals(transitions.request_states(shut_down, 2), List("Admitted", "Shut down"))
   }
 
-  spec_test("a blocked transition does not block the connection, and the order stays",
+  spec_test("a blocked transition holds no lock of the kernel, and the order stays",
       covers = List("connection_kernel#T13")) {
     import java.util.concurrent.{CountDownLatch, TimeUnit}
 

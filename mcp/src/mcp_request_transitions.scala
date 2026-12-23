@@ -21,7 +21,9 @@ import scala.collection.immutable.Queue
 
 /** Follows the requests of one connection.  Each state is an object, and its methods are
   * the only ways out of it: exactly one is called, once.  The kernel holds none of its
-  * locks during a call.  A call must not throw. */
+  * locks during a call, so a call that blocks stops only its own thread and the later
+  * transitions of the same request.  That thread is the one that reads the input for
+  * admitted and cancelled.  A call must not throw. */
 trait Request_Transitions {
   def admitted(id: RequestId, operation: McpApplication.Operation): Request_Transitions.Admitted
   def busy(id: RequestId, operation: McpApplication.Operation): Request_Transitions.Busy
