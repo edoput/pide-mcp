@@ -12,6 +12,7 @@ import scala.language.unsafeNulls
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.control.{DeadlineScheduler, ManualDeadlineScheduler}
+import isabelle.mcp.events.Request_Events
 import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.transport.{DataPlane, ScriptedDataPlane, StdioDataPlane}
 import scala.concurrent.duration.DurationInt
@@ -73,7 +74,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     app: McpApplication,
     deadlineScheduler: DeadlineScheduler = new ManualDeadlineScheduler,
     requestTimeout: Double = 5.0,
-    shutdownDrain: Double = 0.0
+    shutdownDrain: Double = 0.0,
+    transitions: Request_Transitions = Request_Events
   ): ConnectionKernel =
     ConnectionKernel(
       policy = policy(maxInFlight, requestTimeout, shutdownDrain),
@@ -83,7 +85,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       deadlineScheduler = deadlineScheduler,
       registry = new RequestRegistry(RequestRegistry.InvariantViolationPolicy.FailFast),
       application = app,
-      serverInfo = serverInfo)
+      serverInfo = serverInfo,
+      transitions = transitions)
 
   private def ready(connection: ConnectionKernel, id: Long = 500): Unit = {
     connection.handle(RevisionRules.Initialize(requestId(id), ProtocolRevision.V2025_03_26.value))
@@ -279,18 +282,17 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
 
   spec_test("one kernel contract runs against deterministic and bounded schedulers",
       covers = List("connection_kernel#T8")) {
-    import java.util.concurrent.TimeUnit
-
     def runContract(name: String, scheduler: RequestScheduler, base: Long): Unit = {
       val plane = new ScriptedDataPlane(Nil)
       val deadlines = new ManualDeadlineScheduler
-      val connection = kernelWith(plane, scheduler, 1, application, deadlines, shutdownDrain = 1.0)
+      val transitions = new Request_Queue
+      val connection = kernelWith(plane, scheduler, 1, application, deadlines,
+        shutdownDrain = 1.0, transitions = transitions)
       ready(connection, base)
       val id = requestId(base + 1)
       val before = plane.written.length
       connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, id))
-      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-      while (plane.written.length == before && System.nanoTime() < deadline) Thread.sleep(2L)
+      transitions.await_free(id)
       assertEquals(plane.written.length, before + 1,
         name + " scheduler did not complete the shared contract")
       val reply = JSON.Format.unapply(plane.written.last).getOrElse(fail("missing " + name + " reply"))
@@ -762,7 +764,6 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val plane = new ScriptedDataPlane(Nil)
     val scheduler = new BoundedConcurrentScheduler(2, "kernel-batch-order-worker")
     val slowStarted = new CountDownLatch(1)
-    val fastFinished = new CountDownLatch(1)
     val releaseSlow = new CountDownLatch(1)
     val app = new McpApplication {
       def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
@@ -772,12 +773,12 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
             releaseSlow.await(2, TimeUnit.SECONDS)
             McpApplication.Outcome.Result(JSON.Object("which" -> "slow"))
           case McpApplication.Operation.ToolsCall("fast", _) =>
-            fastFinished.countDown()
             McpApplication.Outcome.Result(JSON.Object("which" -> "fast"))
           case _ => McpApplication.Outcome.Result(JSON.Object())
         }
     }
-    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app)
+    val transitions = new Request_Queue
+    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app, transitions = transitions)
     try {
       ready(connection)
       val before = plane.written.length
@@ -787,11 +788,10 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
         request(Some("fast"), "tools/call",
           Some(JSON.Object("name" -> "fast", "arguments" -> JSON.Object()))))))
       assert(slowStarted.await(2, TimeUnit.SECONDS), "slow batch worker did not start")
-      assert(fastFinished.await(2, TimeUnit.SECONDS), "fast batch worker did not finish")
+      transitions.await_free(RequestId.string("fast"))
       assertEquals(plane.written.length, before, "partial batch aggregate escaped before slow completion")
       releaseSlow.countDown()
-      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-      while (plane.written.length == before && System.nanoTime() < deadline) Thread.sleep(5L)
+      transitions.await_free(RequestId.string("slow"))
       assertEquals(plane.written.length, before + 1)
       val values = batch_values(plane)
       assertEquals(values.map(value => get(value, "id")), List("fast", "slow"))
@@ -996,18 +996,17 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val scheduler = new BoundedConcurrentScheduler(2, "kernel-saturation-worker")
     val started = new CountDownLatch(2)
     val release = new CountDownLatch(1)
-    val finished = new CountDownLatch(2)
     val executions = new AtomicInteger(0)
     val app = new McpApplication {
       def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
         executions.incrementAndGet()
         started.countDown()
         release.await(2, TimeUnit.SECONDS)
-        finished.countDown()
         McpApplication.Outcome.Result(JSON.Object("ok" -> true))
       }
     }
-    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app)
+    val transitions = new Request_Queue
+    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app, transitions = transitions)
     connection.handle(RevisionRules.Initialize(requestId(60), ProtocolRevision.V2025_03_26.value))
     connection.handle(RevisionRules.Initialized)
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, requestId(61)))
@@ -1024,15 +1023,11 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     assertEquals(get(overload, "error", "data", "reason"), "maxInFlight")
     assertEquals(get(overload, "error", "data", "maxInFlight"), 2)
     release.countDown()
-    assert(finished.await(2, TimeUnit.SECONDS), "admitted workers should complete")
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (connection.registry.snapshot.activeCapacity != 0 && System.nanoTime() < deadline)
-      Thread.sleep(5)
+    transitions.await_free(requestId(61))
+    transitions.await_free(requestId(62))
     assertEquals(connection.registry.snapshot.activeCapacity, 0)
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, requestId(64)))
-    val recoveredDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (executions.get != 3 && System.nanoTime() < recoveredDeadline)
-      Thread.sleep(5)
+    transitions.await_free(requestId(64))
     assertEquals(executions.get, 3, "completion must make direct-handoff capacity available")
     scheduler.shutdown()
   }
@@ -1081,7 +1076,9 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
         McpApplication.Outcome.Result(JSON.Object("late" -> true))
       }
     }
-    val connection = kernelWith(plane, scheduler, 1, app, deadlines, shutdownDrain = 1.0)
+    val transitions = new Request_Queue
+    val connection = kernelWith(plane, scheduler, 1, app, deadlines, shutdownDrain = 1.0,
+      transitions = transitions)
     ready(connection, 650)
     val before = plane.written.length
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
@@ -1103,23 +1100,11 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       "cancelled request emitted a response before its worker returned")
 
     allowReturn.countDown()
-    val releasedBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    var permitReleased = false
-    while (!permitReleased && System.nanoTime() < releasedBy) {
-      scheduler.tryReserve() match {
-        case RequestScheduler.Reserved(value) =>
-          scheduler.abandon(value)
-          permitReleased = true
-        case RequestScheduler.Rejected => Thread.sleep(2L)
-      }
-    }
-    assert(permitReleased, "cooperative worker return did not release its scheduler permit")
+    transitions.await_free(RequestId.string("saturated-cancel"))
 
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
       RequestId.string("after-cancel")))
-    val completedBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (!plane.written.exists(_.contains("\"id\":\"after-cancel\"")) &&
-        System.nanoTime() < completedBy) Thread.sleep(2L)
+    transitions.await_free(RequestId.string("after-cancel"))
     assert(plane.written.exists(_.contains("\"id\":\"after-cancel\"")),
       "scheduler did not recover after cooperative cancellation")
     assertEquals(plane.written.count(_.contains("\"id\":\"saturated-cancel\"")), 0,
@@ -1139,21 +1124,14 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       val started = new CountDownLatch(1)
       val releaseWorker = new CountDownLatch(1)
       val callbackObservedWorkerCompletion = new AtomicBoolean(false)
+      val transitions = new Request_Queue
+      val id = RequestId.string("terminal-callback-" + terminal)
       val app = new McpApplication {
         def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
           ctx.cancellation.onCancel(() => {
             releaseWorker.countDown()
-            val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            var acquired = false
-            while (!acquired && System.nanoTime() < limit) {
-              scheduler.tryReserve() match {
-                case RequestScheduler.Reserved(permit) =>
-                  scheduler.abandon(permit)
-                  acquired = true
-                case RequestScheduler.Rejected => Thread.sleep(2L)
-              }
-            }
-            callbackObservedWorkerCompletion.set(acquired)
+            transitions.await_free(id)
+            callbackObservedWorkerCompletion.set(true)
           })
           started.countDown()
           if (!releaseWorker.await(2, TimeUnit.SECONDS))
@@ -1162,9 +1140,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
         }
       }
       val connection = kernelWith(plane, scheduler, 1, app, deadlines,
-        requestTimeout = 5.0, shutdownDrain = 0.0)
+        requestTimeout = 5.0, shutdownDrain = 0.0, transitions = transitions)
       ready(connection, 660)
-      val id = RequestId.string("terminal-callback-" + terminal)
       connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, id))
       assert(started.await(2, TimeUnit.SECONDS), terminal + " worker did not start")
 
@@ -1270,7 +1247,8 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
           case _ => McpApplication.Outcome.Result(JSON.Object())
         }
     }
-    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app)
+    val transitions = new Request_Queue
+    val connection = kernelWith(plane, scheduler, maxInFlight = 2, app, transitions = transitions)
     connection.handle(RevisionRules.Initialize(requestId(90), ProtocolRevision.V2025_03_26.value))
     connection.handle(RevisionRules.Initialized)
     connection.handle(RevisionRules.Application(
@@ -1278,15 +1256,11 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     assert(slowStarted.await(2, TimeUnit.SECONDS), "slow worker did not start")
     connection.handle(RevisionRules.Application(
       McpApplication.Operation.ToolsCall("fast", JSON.Object()), requestId(92)))
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (plane.written.count(_.contains("\"id\":\"92\"")) == 0 && System.nanoTime() < deadline)
-      Thread.sleep(5)
+    transitions.await_free(requestId(92))
     assertEquals(plane.written.count(_.contains("\"id\":\"92\"")), 1)
     assertEquals(plane.written.count(_.contains("\"id\":\"91\"")), 0)
     releaseSlow.countDown()
-    val slowDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (plane.written.count(_.contains("\"id\":\"91\"")) == 0 && System.nanoTime() < slowDeadline)
-      Thread.sleep(5)
+    transitions.await_free(requestId(91))
     assertEquals(plane.written.count(_.contains("\"id\":\"91\"")), 1)
     scheduler.shutdown()
   }
@@ -1325,7 +1299,9 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
         McpApplication.Outcome.Result(JSON.Object("which" -> name))
       }
     }
-    val connection = kernelWith(plane, scheduler, 3, app, deadlines, shutdownDrain = 2.0)
+    val transitions = new Request_Queue
+    val connection = kernelWith(plane, scheduler, 3, app, deadlines, shutdownDrain = 2.0,
+      transitions = transitions)
     ready(connection, 610)
     val before = plane.written.length
     List(("first", 611L), ("second", 612L), ("third", 613L)).foreach { case (name, id) =>
@@ -1334,16 +1310,10 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     }
     assert(started.await(2, TimeUnit.SECONDS), "drain workers did not all start")
 
-    def written(id: String): Boolean = plane.written.exists(_.contains("\"id\":\"" + id + "\""))
-    def awaitWritten(id: String): Unit = {
-      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
-      while (!written(id) && System.nanoTime() < deadline) Thread.sleep(2L)
-      assert(written(id), "missing drained response " + id)
-    }
     val releaser = new Thread(new Runnable {
       def run(): Unit = {
-        gates("third").countDown(); awaitWritten("613")
-        gates("second").countDown(); awaitWritten("612")
+        gates("third").countDown(); transitions.await_free(requestId(613))
+        gates("second").countDown(); transitions.await_free(requestId(612))
         gates("first").countDown()
       }
     }, "kernel-drain-release")
@@ -1542,29 +1512,123 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val plane = new FirstFailurePlane
     val scheduler = new BoundedConcurrentScheduler(2, "kernel-output-gate-worker")
     val deadlines = new ManualDeadlineScheduler
+    val transitions = new Request_Queue
     val connection = ConnectionKernel(
       policy = policy(2), dataPlane = plane, revisionRules = rules, scheduler = scheduler,
       deadlineScheduler = deadlines,
       registry = new RequestRegistry(RequestRegistry.InvariantViolationPolicy.FailFast),
-      application = application, serverInfo = serverInfo)
+      application = application, serverInfo = serverInfo, transitions = transitions)
     ready(connection, 640)
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
       RequestId.string("fail")))
     assert(plane.failingSendStarted.await(2, TimeUnit.SECONDS), "first response never reached output")
     connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
       RequestId.string("later")))
-    val completed = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (!connection.registry.snapshot.activeIds.isEmpty && System.nanoTime() < completed)
-      Thread.sleep(2L)
+    assertEquals(transitions.request_states(RequestId.string("later"), 3),
+      List("Admitted", "Running", "Answered: Success"))
     plane.releaseFailure.countDown()
-    val closed = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-    while (connection.phase != ConnectionLifecycle.Closing && System.nanoTime() < closed)
-      Thread.sleep(2L)
+    transitions.await_free(RequestId.string("fail"))
+    transitions.await_free(RequestId.string("later"))
     assertEquals(connection.phase, ConnectionLifecycle.Closing)
-    Thread.sleep(20L)
     assertEquals(plane.written.count(value => JsonRpc.value(value) match {
       case json: JSON.Object.T @unchecked => JSON.value(json, "id").contains("later")
       case _ => false
     }), 0, "a second response started after output failure closed the gate")
+  }
+
+  spec_test("a request passes through its states and ends once",
+      covers = List("connection_kernel#T13")) {
+    val plane = new ScriptedDataPlane(Nil)
+    val scheduler = new ManualSequentialScheduler
+    val deadlines = new ManualDeadlineScheduler
+    val transitions = new Request_Queue
+    val app = new McpApplication {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
+        operation match {
+          case McpApplication.Operation.ToolsCall("invalid", _) =>
+            McpApplication.Outcome.InvalidParams("bad")
+          case McpApplication.Operation.ToolsCall("exception", _) => error("exception")
+          case _ => McpApplication.Outcome.Result(JSON.Object())
+        }
+    }
+    val connection = kernelWith(plane, scheduler, 1, app, deadlines, transitions = transitions)
+    ready(connection, 700)
+
+    def call(name: String): RequestId = {
+      val id = RequestId.string(name)
+      connection.handle(RevisionRules.Application(
+        McpApplication.Operation.ToolsCall(name, JSON.Object()), id))
+      id
+    }
+    def ends(name: String, end: String): Unit = {
+      val id = call(name)
+      assert(scheduler.runPending())
+      assertEquals(transitions.request_states(id, 3), List("Admitted", "Running", end))
+      transitions.await_free(id)
+    }
+    ends("valid", "Answered: Success")
+    ends("invalid", "Answered: ApplicationError")
+    ends("exception", "Answered: Exception")
+
+    val cancelled = call("cancelled")
+    connection.handle(RevisionRules.Cancelled(cancelled, None))
+    assertEquals(transitions.request_states(cancelled, 2), List("Admitted", "Cancelled"))
+    assert(scheduler.runPending())
+    transitions.await_free(cancelled)
+    assert(transitions.no_request_state(cancelled), "a cancelled request has another state")
+
+    val timed_out = call("timed-out")
+    assert(deadlines.fireNext())
+    assertEquals(transitions.request_states(timed_out, 2), List("Admitted", "Timed out"))
+    assert(scheduler.runPending())
+    transitions.await_free(timed_out)
+    assert(transitions.no_request_state(timed_out), "a timed out request has another state")
+
+    val shut_down = call("shut-down")
+    connection.close()
+    assertEquals(transitions.request_states(shut_down, 2), List("Admitted", "Shut down"))
+  }
+
+  spec_test("a blocked transition does not block the connection, and the order stays",
+      covers = List("connection_kernel#T13")) {
+    import java.util.concurrent.{CountDownLatch, TimeUnit}
+
+    val plane = new ScriptedDataPlane(Nil)
+    val scheduler = new BoundedConcurrentScheduler(2, "kernel-transition-worker")
+    val blocked = new CountDownLatch(1)
+    val release = new CountDownLatch(1)
+    val slow = RequestId.string("slow")
+    val other = RequestId.string("other")
+    val transitions = new Request_Queue {
+      override def admitted(id: RequestId, operation: McpApplication.Operation) = {
+        val base = super.admitted(id, operation)
+        if (id != slow) base
+        else new Request_Transitions.Admitted {
+          export base.{running => _, *}
+          def running(): Request_Transitions.Running = {
+            blocked.countDown()
+            if (!release.await(5, TimeUnit.SECONDS)) fail("transition was never released")
+            base.running()
+          }
+        }
+      }
+    }
+    val connection = kernelWith(plane, scheduler, 2, application, transitions = transitions)
+    try {
+      ready(connection, 710)
+      connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, slow))
+      assert(blocked.await(5, TimeUnit.SECONDS), "the request does not run")
+      connection.handle(RevisionRules.Cancelled(slow, None))
+      connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, other))
+      transitions.await_free(other)
+      release.countDown()
+      transitions.await_free(slow)
+      assertEquals(transitions.request_states(slow, 3), List("Admitted", "Running", "Cancelled"))
+      assert(transitions.no_request_state(slow), "a cancelled request has another state")
+    }
+    finally {
+      release.countDown()
+      connection.close()
+    }
   }
 }

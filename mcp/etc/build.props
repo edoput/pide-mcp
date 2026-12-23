@@ -24,6 +24,7 @@ sources = \
   src/mcp_request_registry.scala \
   src/mcp_revision_rules.scala \
   src/mcp_request_scheduler.scala \
+  src/mcp_request_transitions.scala \
   src/mcp_connection_kernel.scala \
   src/mcp_connection_runtime.scala \
   src/mcp_session.scala \
@@ -43,6 +44,7 @@ sources = \
   src/events/RequestId.java \
   src/mcp_server_state.scala \
   src/events/server_state_events.scala \
+  src/events/request_events.scala \
   src/mcp_recording.scala \
   src/mcp_server.scala
 

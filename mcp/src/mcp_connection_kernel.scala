@@ -11,6 +11,7 @@ import isabelle.{Exn, JSON, Time, error}
 import isabelle.mcp.Tool_Context
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.control.DeadlineScheduler
+import isabelle.mcp.events.Request_Events
 import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.transport.DataPlane
 
@@ -114,7 +115,8 @@ final class ConnectionKernel private (
   val deadlineScheduler: DeadlineScheduler,
   val registry: RequestRegistry,
   val application: McpApplication,
-  val serverInfo: ConnectionKernel.ServerInfo
+  val serverInfo: ConnectionKernel.ServerInfo,
+  transitions: Request_Transitions
 ) {
   require(policy.revision == revisionRules.revision,
     "connection policy and revision rules disagree")
@@ -125,6 +127,8 @@ final class ConnectionKernel private (
   private val terminalLock = new AnyRef
   private var deadlineHandles = Map.empty[RequestId, DeadlineScheduler.Handle]
   private var responseWrites = 0
+  /* The requests that are followed and have not ended, guarded by terminalLock. */
+  private var requestSteps = Map.empty[RequestId, Request_Steps]
   private val outputLock = new AnyRef
   private var outputOpen = true
   private val batchLock = new AnyRef
@@ -204,17 +208,19 @@ final class ConnectionKernel private (
   def admit(message: RevisionRules.Message): ConnectionKernel.Admission =
     message match {
       case RevisionRules.Cancelled(id, reason) =>
-        val prepared = terminalLock.synchronized {
+        val (prepared, steps) = terminalLock.synchronized {
           val result = registry.prepareCancel(id, reason)
-          result.result match {
+          val steps = result.result match {
             case result: RequestRegistry.Cancelled =>
               cancelDeadline(id)
               terminalLock.notifyAll()
-            case _ => ()
+              endSteps(id)(_.cancelled())
+            case _ => None
           }
-          result
+          (result, steps)
         }
         prepared.deliver()
+        steps.foreach(_.deliver())
         val cancelled = prepared.result match {
           case result: RequestRegistry.Cancelled => Some(result)
           case _ => None
@@ -222,21 +228,41 @@ final class ConnectionKernel private (
         cancelled.foreach(_ =>
           takeBatchSlot(id).foreach(slot => withResponseWrite(slot.omit())))
         ConnectionKernel.Decided(ConnectionLifecycle.Ignored)
-      case _ => terminalLock.synchronized {
-        responseId(message) match {
-          case Some(id) =>
-            registry.reserve(id) match {
-              case RequestRegistry.Reused(_) =>
-                ConnectionKernel.Decided(ConnectionLifecycle.Rejected(
-                  RevisionRules.ReplyId(id), RevisionRules.InvalidRequest,
-                  "Request id must not be reused during a connection"))
-              case reserved: RequestRegistry.Reserved =>
-                decideReserved(message, id, reserved.handle)
-            }
-          case None => ConnectionKernel.Decided(lifecycle0.admit(message))
+      case _ =>
+        val (admission, steps) = terminalLock.synchronized {
+          val admission = admitLocked(message)
+          (admission, responseId(message).flatMap(requestSteps.get))
         }
-      }
+        steps.foreach(_.deliver())
+        admission
     }
+
+  private def admitLocked(message: RevisionRules.Message): ConnectionKernel.Admission =
+    responseId(message) match {
+      case Some(id) =>
+        registry.reserve(id) match {
+          case RequestRegistry.Reused(_) =>
+            ConnectionKernel.Decided(ConnectionLifecycle.Rejected(
+              RevisionRules.ReplyId(id), RevisionRules.InvalidRequest,
+              "Request id must not be reused during a connection"))
+          case reserved: RequestRegistry.Reserved =>
+            decideReserved(message, id, reserved.handle)
+        }
+      case None => ConnectionKernel.Decided(lifecycle0.admit(message))
+    }
+
+  /* Called with terminalLock held; the caller delivers the result without it. */
+  private def endSteps(id: RequestId)(
+    transition: Request_Transitions.Active => Unit
+  ): Option[Request_Steps] = {
+    val steps = requestSteps.get(id)
+    steps.foreach(_.end(transition))
+    requestSteps -= id
+    steps
+  }
+
+  private def shutDownSteps(ended: List[RequestRegistry.Tombstone]): List[Request_Steps] =
+    ended.flatMap(tombstone => endSteps(tombstone.id)(_.shut_down()))
 
   def initializeCompleted(): Unit = lifecycle0.initializeCompleted()
   def beginClosing(): Unit = terminalLock.synchronized { lifecycle0.beginClosing() }
@@ -259,13 +285,14 @@ final class ConnectionKernel private (
      invariant callback.  Normal EOF uses drainAndClose below. */
   def close(): Unit = {
     beginClosing()
-    val shutdown = terminalLock.synchronized {
+    val (shutdown, steps) = terminalLock.synchronized {
       val prepared = registry.prepareShutdown()
       cancelAllDeadlines()
       terminalLock.notifyAll()
-      prepared
+      (prepared, shutDownSteps(prepared.result))
     }
     shutdown.deliver()
+    steps.foreach(_.deliver())
     closeOutput()
     abortBatches()
     scheduler.shutdown()
@@ -278,7 +305,7 @@ final class ConnectionKernel private (
     beginClosing()
     val drainNanos = ConnectionPolicy.ShutdownDrain.duration(policy.timing.shutdownDrain).toNanos
     val startedAt = System.nanoTime()
-    val (result, shutdown) = terminalLock.synchronized {
+    val (result, shutdown, steps) = terminalLock.synchronized {
       def complete: Boolean = registry.snapshot.activeIds.isEmpty && responseWrites == 0
       var remaining = drainNanos - (System.nanoTime() - startedAt)
       while (!complete && remaining > 0L) {
@@ -293,9 +320,11 @@ final class ConnectionKernel private (
         else Some(registry.prepareShutdown())
       cancelAllDeadlines()
       terminalLock.notifyAll()
-      (ConnectionKernel.DrainResult(drained, prepared.toList.flatMap(_.result)), prepared)
+      val ended = prepared.toList.flatMap(_.result)
+      (ConnectionKernel.DrainResult(drained, ended), prepared, shutDownSteps(ended))
     }
     shutdown.foreach(_.deliver())
+    steps.foreach(_.deliver())
     closeOutput()
     abortBatches()
     scheduler.shutdown()
@@ -337,19 +366,27 @@ final class ConnectionKernel private (
         }
         else {
           scheduleDeadline(request)
-          scheduler.start(permit, () => executeWorker(request, operation, sink)) match {
+          var busy: Option[Request_Transitions.Busy] = None
+          val started = scheduler.start(permit,
+            task = () => {
+              busy = Some(transitions.busy(request.id, operation))
+              executeWorker(request, operation, sink)
+            },
+            released = () => busy.foreach(_.free()))
+          started match {
             case RequestScheduler.Started => accepted
             case RequestScheduler.StartRejected =>
-              val shutdown = terminalLock.synchronized {
+              val (shutdown, steps) = terminalLock.synchronized {
                 cancelDeadline(request.id)
                 val prepared =
                   if (registry.snapshot.activeIds.contains(request.id))
                     Some(registry.prepareShutdown(request.token))
                   else None
                 terminalLock.notifyAll()
-                prepared
+                (prepared, endSteps(request.id)(_.shut_down()))
               }
               shutdown.foreach(_.deliver())
+              steps.foreach(_.deliver())
               error("reserved scheduler permit could not start")
           }
         }
@@ -393,7 +430,14 @@ final class ConnectionKernel private (
             ConnectionKernel.Decided(ConnectionLifecycle.Overloaded(id))
           case RequestScheduler.Reserved(permit) =>
             registry.admitReserved(reservation, RequestRegistry.AdmissionKind.Ordinary) match {
-              case request: RequestRegistry.Admitted => ConnectionKernel.Accepted(decision, request, Some(permit))
+              case request: RequestRegistry.Admitted =>
+                decision match {
+                  case ConnectionLifecycle.OperationAccepted(RevisionRules.Application(operation, _)) =>
+                    requestSteps +=
+                      id -> new Request_Steps(() => transitions.admitted(id, operation))
+                  case _ =>
+                }
+                ConnectionKernel.Accepted(decision, request, Some(permit))
               case RequestRegistry.Broken(_) =>
                 scheduler.abandon(permit)
                 ConnectionKernel.Decided(ConnectionLifecycle.Rejected(RevisionRules.ReplyId(id), ConnectionKernel.Rejected,
@@ -441,6 +485,10 @@ final class ConnectionKernel private (
     operation: McpApplication.Operation,
     sink: CompletionSink
   ): Unit = {
+    terminalLock.synchronized { requestSteps.get(request.id) }.foreach { steps =>
+      steps.running()
+      steps.deliver()
+    }
     val (disposition, response) =
       try {
         application.execute(operation, requestToolContext(request)) match {
@@ -602,21 +650,24 @@ final class ConnectionKernel private (
   }
 
   private def timeout(request: RequestRegistry.Admitted): Unit = {
-    val prepared = terminalLock.synchronized {
+    val (prepared, steps) = terminalLock.synchronized {
       /* This method is reached both by the scheduler callback and by a
          bridge-originated timeout outcome.  cancelDeadline is idempotent,
          including while the callback is already firing, and removes the
          scheduler entry in the latter case. */
       cancelDeadline(request.id)
       val result = registry.prepareTimeout(request.token)
-      result.result match {
-        case _: RequestRegistry.Completed => responseWrites += 1
-        case _ => ()
+      val steps = result.result match {
+        case _: RequestRegistry.Completed =>
+          responseWrites += 1
+          endSteps(request.id)(_.timed_out())
+        case _ => None
       }
       terminalLock.notifyAll()
-      result
+      (result, steps)
     }
     prepared.deliver()
+    steps.foreach(_.deliver())
     val result = prepared.result
     result match {
       case _: RequestRegistry.Completed =>
@@ -631,17 +682,22 @@ final class ConnectionKernel private (
   private def completeTerminal(
     request: RequestRegistry.Admitted,
     disposition: RequestRegistry.WorkerDisposition
-  ): RequestRegistry.Completion =
-    terminalLock.synchronized {
+  ): RequestRegistry.Completion = {
+    val (completion, steps) = terminalLock.synchronized {
       val completed = registry.complete(request.token, disposition)
       cancelDeadline(request.id)
-      completed match {
-        case _: RequestRegistry.Completed => responseWrites += 1
-        case _ => ()
+      val steps = completed match {
+        case _: RequestRegistry.Completed =>
+          responseWrites += 1
+          endSteps(request.id)(_.answered(disposition))
+        case _ => None
       }
       terminalLock.notifyAll()
-      completed
+      (completed, steps)
     }
+    steps.foreach(_.deliver())
+    completion
+  }
 
   private def withResponseWrite(body: => Unit): Unit = {
     terminalLock.synchronized { responseWrites += 1 }
@@ -720,8 +776,9 @@ object ConnectionKernel {
     registry: RequestRegistry,
     application: McpApplication,
     serverInfo: ServerInfo,
-    deadlineScheduler: DeadlineScheduler
+    deadlineScheduler: DeadlineScheduler,
+    transitions: Request_Transitions = Request_Events
   ): ConnectionKernel =
     new ConnectionKernel(policy, dataPlane, revisionRules, scheduler, deadlineScheduler,
-      registry, application, serverInfo)
+      registry, application, serverInfo, transitions)
 }

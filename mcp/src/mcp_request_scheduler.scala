@@ -16,7 +16,10 @@ import java.util.concurrent.atomic.AtomicInteger
 trait RequestScheduler {
   def capacity: Int
   def tryReserve(): RequestScheduler.Reservation
-  def start(permit: RequestScheduler.Permit, task: () => Unit): RequestScheduler.Start
+  /** @param released called on the thread of the task, after the task has given back
+    *   its worker */
+  def start(permit: RequestScheduler.Permit, task: () => Unit,
+    released: () => Unit = () => ()): RequestScheduler.Start
   def abandon(permit: RequestScheduler.Permit): Unit
   def shutdown(): Unit
   def isShutdown: Boolean
@@ -60,14 +63,16 @@ private[connection] trait PermitScheduler extends RequestScheduler {
     }
   }
 
-  final def start(permit: Permit, task: () => Unit): Start = synchronized {
+  final def start(permit: Permit, task: () => Unit,
+      released: () => Unit = () => ()): Start = synchronized {
     live.get(permit) match {
       case Some(ReservedState) if !closed =>
         live += permit -> StartedState
         /* Concrete asynchronous schedulers turn executor refusal into false.
            Deterministic run executes task inline, so its exception must retain
            its real meaning after the wrapper has released the permit. */
-        val started = run(() => try task() finally finish(permit))
+        val started =
+          run(() => try { try task() finally finish(permit) } finally released())
         if (started) Started
         else {
           finish(permit)
