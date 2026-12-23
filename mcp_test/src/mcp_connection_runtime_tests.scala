@@ -151,6 +151,39 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       Quit_Cause.Connection_Failed)
   }
 
+  test("an internal error is one line on stderr, and the client gets no details") {
+    val plane = new ScriptedDataPlane(List(
+      JSON.Object("jsonrpc" -> "2.0", "id" -> "init", "method" -> "initialize",
+        "params" -> JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value)),
+      JSON.Object("jsonrpc" -> "2.0", "method" -> "notifications/initialized"),
+      JSON.Object("jsonrpc" -> "2.0", "id" -> "broken", "method" -> "tools/list")
+    ).map(JSON.Format.apply))
+    var errors = List.empty[String]
+    ConnectionRuntime.compose(
+      policy = policy(),
+      dataPlane = plane,
+      revisionRules = new Mcp2025RevisionRules,
+      scheduler = new DeterministicSequentialScheduler(1),
+      deadlineScheduler = new ManualDeadlineScheduler,
+      application = new McpApplication {
+        def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
+          error("first line\nsecond line")
+      },
+      invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
+      progress = new Progress {
+        override def output(messages: Progress.Output): Unit =
+          errors = errors ::: messages.map(_.message.text).filter(_.contains("internal error"))
+      },
+      installChangedSender = _ => (),
+      onQuit = _ => (), onShutdown = () => (),
+      serverInfo = serverInfo).serve()
+
+    assertEquals(errors,
+      List("mcp_server: internal error in request \"broken\": first line second line"))
+    val reply = JSON.Format.unapply(plane.written.last).getOrElse(fail("no reply"))
+    assertEquals(get(reply, "error", "message"), "Internal error")
+  }
+
   spec_test("MCP Ready is independent from Isabelle backend readiness",
       covers = List("connection_kernel#T9")) {
     var readiness: McpApplication.Readiness = McpApplication.Not_Ready("building MCP-HOL")

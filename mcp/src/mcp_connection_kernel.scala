@@ -116,7 +116,8 @@ final class ConnectionKernel private (
   val registry: RequestRegistry,
   val application: McpApplication,
   val serverInfo: ConnectionKernel.ServerInfo,
-  transitions: Request_Transitions
+  transitions: Request_Transitions,
+  internalError: (RequestId, Throwable) => Unit
 ) {
   require(policy.revision == revisionRules.revision,
     "connection policy and revision rules disagree")
@@ -512,6 +513,7 @@ final class ConnectionKernel private (
           (RequestRegistry.WorkerDisposition.Exception,
             errorResponse(request.id, ConnectionKernel.InternalError, "Internal error"))
         case NonFatal(exn) if !Exn.is_interrupt(exn) =>
+          internalError(request.id, exn)
           (RequestRegistry.WorkerDisposition.Exception,
             errorResponse(request.id, ConnectionKernel.InternalError, "Internal error"))
       }
@@ -777,8 +779,9 @@ object ConnectionKernel {
     application: McpApplication,
     serverInfo: ServerInfo,
     deadlineScheduler: DeadlineScheduler,
-    transitions: Request_Transitions = Request_Events
+    transitions: Request_Transitions = Request_Events,
+    internalError: (RequestId, Throwable) => Unit = (_, _) => ()
   ): ConnectionKernel =
     new ConnectionKernel(policy, dataPlane, revisionRules, scheduler, deadlineScheduler,
-      registry, application, serverInfo, transitions)
+      registry, application, serverInfo, transitions, internalError)
 }

@@ -1,3 +1,9 @@
+2026-12-23 — an internal error has one line on stderr
+=====================================================
+
+A request that fails with an exception still gets the reply "Internal error". The server
+now also writes one line to stderr, with the request ID and the text of the exception.
+
 2026-12-23 — requests and workers are events with a duration
 ============================================================
 

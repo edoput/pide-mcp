@@ -5,7 +5,7 @@ One-shot composition root and serve loop for one logical MCP connection.
 
 package isabelle.mcp
 
-import isabelle.{Exn, Path, Progress, Time, error, quote}
+import isabelle.{Exn, Path, Progress, Time, error, quote, split_lines}
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.control.{DeadlineScheduler, ScheduledDeadlineScheduler}
@@ -164,7 +164,10 @@ private[mcp] object ConnectionRuntime {
         deadlineScheduler = deadlineScheduler,
         registry = registry,
         application = application,
-        serverInfo = serverInfo)
+        serverInfo = serverInfo,
+        internalError = (id, exn) =>
+          progress.echo_error_message("mcp_server: internal error in request " + id.print + ": " +
+            split_lines(Exn.message(exn)).mkString(" ")))
     }
     val connection = kernel
 
