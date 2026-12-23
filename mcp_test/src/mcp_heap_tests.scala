@@ -24,45 +24,6 @@ import isabelle.document._
    (Pure names only in the outer layer); an inner failure propagates and
    fails the process. */
 class MCP_Registry_Heap_Tests extends MCP_Heap_Suite("MCP-Tools") {
-  /* Drain closes admission permanently. Run this in a disposable ML process
-     so the saved registration heap remains usable by later PIDE sessions. */
-  spec_test("heap: bridge drain waits through publication and closes ML admission",
-      covers = List("pide_bridge#T6")) {
-    val probe = """
-val _ =
-  let
-    fun check b = if b then () else error \"bridge drain assertion failed\";
-    val group = Future.new_group NONE;
-    val _ = MCP_Cancellation.register \"drain-route\" group;
-    val _ = check (MCP_Cancellation.drain \"drain-one\" = []);
-    val _ = check (MCP_Cancellation.finish \"drain-route\" = SOME false);
-    (*finish decides publication, but cleanup is the publication boundary: the
-      route and both drain owners must remain until cleanup follows publish.*)
-    val _ = check (MCP_Cancellation.member \"drain-route\");
-    val _ = check (MCP_Cancellation.drain \"drain-two\" = []);
-    val _ = check
-      (MCP_Cancellation.cleanup \"drain-route\" = [\"drain-one\", \"drain-two\"]);
-    val _ = check (not (MCP_Cancellation.member \"drain-route\"));
-    val _ = check (MCP_Cancellation.drain \"drain-empty\" = [\"drain-empty\"]);
-    val rejected = Exn.capture_body
-      (fn () => MCP_Cancellation.register \"post-drain-route\" (Future.new_group NONE));
-    val _ = check (Exn.is_exn rejected);
-    val _ = check (not (MCP_Cancellation.member \"post-drain-route\"));
-  in () end;
-"""
-    val probe_literal = quote(probe.linesIterator.map(_.trim).mkString(" "))
-    ml_check("""
-      let
-        val thy =
-          (case try Build.get_theory "MCP-Tools.MCP_Tools" of
-            SOME thy => thy
-          | NONE => Build.get_theory "MCP_Tools");
-      in
-        ML_Context.eval_in (SOME (Proof_Context.init_global thy)) ML_Compiler.flags Position.none
-          (ML_Lex.read """ + probe_literal + """)
-      end;""")
-  }
-
   test("heap: shout survives registered + active and the payloads serve it") {
     val probe =
       """

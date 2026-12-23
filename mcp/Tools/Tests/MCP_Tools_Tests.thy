@@ -558,6 +558,12 @@ mcp_tool capture_slow (description \<open>sleeps ~2s then writelns -- for the ru
     (Time.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
   (annotations mutating)
 
+mcp_tool capture_announced (description \<open>sends a system message, which is not captured, to
+    show that it runs, then writes its argument\<close>)
+  for x \<open>text to write\<close> :: "string"
+  = capture \<open>fn _ => fn {x} => (Output.system_message ("announced " ^ x); writeln x)\<close>
+  (annotations mutating)
+
 ML \<open>
 val context = Context.Proof \<^context>;
 
@@ -698,41 +704,10 @@ val rt_tool = MCP_Tool.get context "MCP_Tools_Tests.round_trip_probe";
    ("pattern", MCP_Codec.V_String "p")] = "thm3");
 \<close>
 
-section \<open>Bridge cancellation routing\<close>
+section \<open>Cancellation of a captured tool\<close>
 
-spec_test \<open>run-tool bridge groups are cancelled and cleaned before execution\<close>
-  covers \<open>connection_kernel#T4\<close> and \<open>pide_bridge#T3\<close>
-
-ML \<open>
-val _ =
-  let
-    val normal_group = Future.new_group NONE;
-    val _ = MCP_Cancellation.register "normal-route" normal_group;
-    val _ = \<^assert> (MCP_Cancellation.finish "normal-route" = SOME false);
-    val _ = \<^assert> (MCP_Cancellation.member "normal-route");
-    val _ = \<^assert> (MCP_Cancellation.cleanup "normal-route" = []);
-    val _ = \<^assert> (MCP_Cancellation.finish "normal-route" = NONE);
-
-    val dependency = Future.promise_name "MCP cancellation dependency" (fn () => ());
-    val cancelled_group = Future.new_group NONE;
-    val ran = Synchronized.var "MCP cancelled worker ran" false;
-    val _ = MCP_Cancellation.register "cancelled-route" cancelled_group;
-    val work =
-      (singleton o Future.forks)
-        {name = "MCP cancelled-before-start probe", group = SOME cancelled_group,
-         deps = [Future.task_of dependency], pri = ~1, interrupts = true}
-        (fn () => Synchronized.change ran (K true));
-    val _ = \<^assert> (MCP_Cancellation.cancel "cancelled-route");
-    val _ = \<^assert> (not (MCP_Cancellation.cancel "cancelled-route"));
-    val _ = Future.fulfill dependency ();
-    val result = Future.join_result work;
-    val _ = \<^assert> (Exn.is_exn result);
-    val _ = \<^assert> (not (Synchronized.value ran));
-    val _ = \<^assert> (MCP_Cancellation.finish "cancelled-route" = SOME true);
-    val _ = \<^assert> (MCP_Cancellation.cleanup "cancelled-route" = []);
-    val _ = \<^assert> (MCP_Cancellation.finish "cancelled-route" = NONE);
-  in () end;
-\<close>
+spec_test \<open>a captured tool stops when the group of its bridge call is cancelled\<close>
+  covers \<open>connection_kernel#T4\<close>
 
 ML \<open>
 (*MCP_Output.captured must inherit MCP.run_tool's cancellation group.  A

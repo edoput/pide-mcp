@@ -15,7 +15,7 @@ import isabelle.mcp.control.ManualDeadlineScheduler
 import isabelle.mcp.Verify_Report.Show
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.protocol.JsonRpc
-import isabelle.mcp.pide.PideBridgeV1
+import isabelle.mcp.pide.{PideBridgeV1, PideTransport}
 import isabelle.mcp.transport.ScriptedDataPlane
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import scala.concurrent.duration.{Duration, DurationInt}
@@ -1047,6 +1047,82 @@ class MCP_Run_Tool_Async_Tests
 
     assertEquals(fast, MCP_Session.Ok("got:hi"))
     expect_error(slow.join, containing = "silent boom")
+  }
+}
+
+
+/* The calls that ML runs, seen from the messages of the bridge.  The test writes the
+   envelopes itself, so that it decides their order and their IDs.  A drain closes
+   the bridge of the prover for good, so this suite has a session of its own. */
+class MCP_Bridge_Routes_Tests
+  extends MCP_Session_Suite(
+    "MCP-Tools-Tests", "MCP_Tools_Tests", McpBridgeProfile.base) {
+  spec_test("ML runs no cancelled call and acknowledges a drain after the last reply",
+      covers = List("pide_bridge#T3", "pide_bridge#T6", "connection_kernel#T4")) {
+    val pide = session.session
+    val context = expect_ok(session.root_context(Tool_Context.detached))
+    val root = session.current_root_selector().fold(failure => fail(failure.message), identity)
+
+    /* replies of the bridge in the order of arrival: id, status and payload */
+    val replies = Synchronized(List.empty[(String, String, String)])
+    val announced = Synchronized(List.empty[String])
+    val consumer = Session.Consumer[Prover.Message]("bridge routes test") {
+      case message: Prover.Protocol_Output
+          if Properties.get(message.properties, Markup.FUNCTION)
+            .contains(PideBridgeV1.ResultFunction) =>
+        YXML.parse_body(message.chunk) match {
+          case List(XML.Elem(Markup(_, props), payload)) =>
+            replies.change(_ :+ (Properties.get(props, "id").getOrElse(""),
+              Properties.get(props, "status").getOrElse(""), XML.content(payload)))
+          case _ =>
+        }
+      case message: Prover.Output if message.is_system =>
+        announced.change(_ :+ XML.content(message.message))
+      case _ =>
+    }
+    def send(outbound: PideTransport.Outbound): Unit =
+      pide.protocol_command_raw(outbound.command, outbound.arguments)
+    def call(id: String, tool: String, args: JSON.Object.T = JSON.Object.empty): Unit = {
+      val operation = McpBridgeOperations.runTool(context, "MCP_Tools_Tests." + tool, args)
+      send(PideBridgeV1.call(id, root, operation.name, operation.requestPayload))
+    }
+    def await_reply(id: String): (String, String) =
+      replies.timed_access(_ => Some(Time.now() + Time.seconds(30)), all =>
+        all.collectFirst({ case (`id`, status, text) => ((status, text), all) }))
+      .getOrElse(fail("no reply for " + id + " in " + replies.value))
+
+    pide.all_messages += consumer
+    try {
+      call("normal", "capture_announced", JSON.Object("x" -> "normal"))
+      assertEquals(await_reply("normal")._1, "ok")
+      assert(announced.value.exists(_.contains("announced normal")), announced.value.toString)
+
+      /* the slow calls keep every worker busy, so the next call has to wait */
+      val slow = List.tabulate(32)(i => "slow" + i)
+      slow.foreach(call(_, "capture_slow"))
+      call("cancelled", "capture_announced", JSON.Object("x" -> "cancelled"))
+      send(PideBridgeV1.cancel("cancelled"))
+      send(PideBridgeV1.cancel("cancelled"))
+      slow.foreach(id => send(PideBridgeV1.cancel(id)))
+
+      call("last", "capture_slow")
+      send(PideBridgeV1.drain("drain1"))
+      send(PideBridgeV1.drain("drain2"))
+      call("late", "capture_announced", JSON.Object("x" -> "late"))
+      await_reply("drain2")
+      send(PideBridgeV1.drain("drain3"))
+      await_reply("drain3")
+
+      val (late, others) = replies.value.partition(_._1 == "late")
+      assertEquals(others.map(reply => (reply._1, reply._2)),
+        List("normal", "last", "drain1", "drain2", "drain3").map(id => (id, "ok")))
+      assertEquals(late.map(_._2), List("protocol_error"))
+      assert(late.head._3.contains("admission is closed"), late.toString)
+      assert(!announced.value.exists(text =>
+        text.contains("announced cancelled") || text.contains("announced late")),
+        announced.value.toString)
+    }
+    finally pide.all_messages -= consumer
   }
 }
 

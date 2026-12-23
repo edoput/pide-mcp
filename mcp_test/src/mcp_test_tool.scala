@@ -58,6 +58,7 @@ object MCP_Test {
       classOf[MCP_Theory_Bridge_Tests],
       classOf[MCP_Edit_Theory_Tests],
       classOf[MCP_Run_Tool_Async_Tests],
+      classOf[MCP_Bridge_Routes_Tests],
       classOf[MCP_Bridge_Shutdown_Tests])
 
   val scala_unit_layer: String = MCP_Test_Layers("scala_unit_suites")
