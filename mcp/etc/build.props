@@ -40,7 +40,9 @@ sources = \
   src/tools/find_theories.scala \
   src/tools/doc_list.scala \
   src/tools/doc_read.scala \
+  src/events/RequestId.java \
   src/mcp_server_state.scala \
+  src/events/server_state_events.scala \
   src/mcp_recording.scala \
   src/mcp_server.scala
 

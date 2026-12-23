@@ -12,6 +12,7 @@ import isabelle._
 import isabelle.document._
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
+import isabelle.mcp.events.Server_State_Events
 import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.tools
 
@@ -396,53 +397,55 @@ object MCP_Server {
       case exn: Throwable => throw Startup_Error(stage, exn, context)
     }
 
-  /* The one state of the server process, see mcp_server_state.scala.  Startup
-     publication, callback installation and quitting share its lock, and each change
-     of state is one JFR event.  Send catalogue invalidation only after publication,
-     outside that lock. */
-  private[mcp] final class Startup_Readiness(stage: String, context: String = "") {
-    private case class State(server: Server_State, since: Long,
-      sender: Option[String => Unit] = None)
+  /* The one state of the server process, see mcp_server_state.scala.  All changes of
+     state take transition_lock, so the calls of transitions come in the order of the
+     changes.  The state itself is in cell, whose lock is never held during such a call:
+     requests read the state, and callbacks are installed, without waiting for it.
+     Send catalogue invalidation only after publication, outside both locks. */
+  private[mcp] final class Startup_Readiness(stage: String, context: String = "",
+    transitions: Server_Transitions = Server_State_Events
+  ) {
+    private case class State(server: Server_State, sender: Option[String => Unit] = None)
 
-    private def move(old: State, server: Server_State): State = {
-      val now = System.nanoTime()
-      ServerStateEvent.commit(Some(old.server), server, now - old.since)
-      old.copy(server = server, since = now)
-    }
+    private val cell = Synchronized(State(Server_State.Starting(stage)))
+    private val transition_lock = new AnyRef
+    private var current: Server_Transitions.State = transitions.starting(stage)
 
-    private val cell = {
-      val first = Server_State.Starting(stage)
-      ServerStateEvent.commit(None, first, 0L)
-      Synchronized(State(first, System.nanoTime()))
+    /* The change is visible before its transition is called. */
+    private def move(server: Server_State)(transition: => Server_Transitions.State): Unit = {
+      cell.change(_.copy(server = server))
+      current = transition
     }
 
     def state: Server_State = cell.value.server
     def readiness: Readiness = state.serving.readiness
 
-    def enter(next: String): Unit =
-      cell.change(s => s.server match {
-        case Server_State.Starting(stage) if stage != next => move(s, Server_State.Starting(next))
-        case _ => s
-      })
+    def enter(next: String): Unit = transition_lock.synchronized {
+      (state, current) match {
+        case (Server_State.Starting(stage), starting: Server_Transitions.Starting)
+          if stage != next => move(Server_State.Starting(next)) { starting.starting(next) }
+        case _ =>
+      }
+    }
 
     def step[A](next: String)(body: => A): A = {
       enter(next)
       startup_step(next, context)(body)
     }
 
-    def fail(exn: Throwable): Startup_Error =
-      cell.change_result { s =>
-        val problem = (exn, s.server.serving) match {
-          case (problem: Startup_Error, _) => problem
-          case (_, Server_State.Starting(stage)) => Startup_Error(stage, exn, context)
-          case _ => Startup_Error("startup", exn, context)
-        }
-        val next = s.server match {
-          case _: Server_State.Starting => move(s, Server_State.Start_Failed(problem))
-          case _ => s
-        }
-        (problem, next)
+    def fail(exn: Throwable): Startup_Error = transition_lock.synchronized {
+      val problem = (exn, state.serving) match {
+        case (problem: Startup_Error, _) => problem
+        case (_, Server_State.Starting(stage)) => Startup_Error(stage, exn, context)
+        case _ => Startup_Error("startup", exn, context)
       }
+      current match {
+        case starting: Server_Transitions.Starting =>
+          move(Server_State.Start_Failed(problem)) { starting.start_failed() }
+        case _ =>
+      }
+      problem
+    }
 
     def report_failure(exn: Throwable, progress: Progress): Startup_Error = {
       val problem = fail(exn)
@@ -451,12 +454,16 @@ object MCP_Server {
     }
 
     def publish_ready(backend: MCP_Backend): Boolean = {
-      val (accepted, sender) = cell.change_result { s =>
-        s.server match {
-          case _: Server_State.Starting =>
-            s.sender.foreach(backend.set_changed_handler)
-            ((true, s.sender), move(s, Server_State.Ready(backend)))
-          case _ => ((false, Option.empty[String => Unit]), s)
+      val (accepted, sender) = transition_lock.synchronized {
+        current match {
+          case starting: Server_Transitions.Starting =>
+            val sender = cell.change_result { s =>
+              s.sender.foreach(backend.set_changed_handler)
+              (s.sender, s.copy(server = Server_State.Ready(backend)))
+            }
+            current = starting.ready()
+            (true, sender)
+          case _ => (false, None)
         }
       }
       if (accepted) sender.foreach(_("tools")) else backend.stop()
@@ -477,11 +484,13 @@ object MCP_Server {
     }
 
     /* The first cause counts. */
-    def quit(cause: Quit_Cause): Unit =
-      cell.change(s => s.server match {
-        case serving: Server_State.Serving => move(s, Server_State.Quitting(cause, serving))
-        case _ => s
-      })
+    def quit(cause: Quit_Cause): Unit = transition_lock.synchronized {
+      current match {
+        case serving: Server_Transitions.Serving =>
+          move(Server_State.Quitting(cause, state.serving)) { serving.quitting(cause) }
+        case _ =>
+      }
+    }
 
     /* After quit, no backend can become ready any more. */
     def stop_backend(): Unit =
@@ -490,11 +499,14 @@ object MCP_Server {
         case _ =>
       }
 
-    def stopped(exit_code: Int): Unit =
-      cell.change(s => s.server match {
-        case Server_State.Quitting(_, serving) => move(s, Server_State.Stopped(exit_code, serving))
-        case _ => s
-      })
+    def stopped(exit_code: Int): Unit = transition_lock.synchronized {
+      (state, current) match {
+        case (Server_State.Quitting(_, serving), quitting: Server_Transitions.Quitting) =>
+          cell.change(_.copy(server = Server_State.Stopped(exit_code, serving)))
+          quitting.stopped(exit_code)
+        case _ =>
+      }
+    }
   }
 
   private[mcp] def validate_target(options: Options, session_name: String,

@@ -1,9 +1,9 @@
 /*  Title:      mcp/src/mcp_recording.scala
 
 The JFR recording of a server process.  It is always on and has only the events of
-the server.  Its file exists from the start, and is empty until the server ends: the
-server writes it on a normal stop, and the JVM on SIGTERM and SIGINT.  A running
-server gives a copy with
+the server, and a dump of all threads at its end.  Its file exists from the start, and
+is empty until the server ends: the server writes it on a normal stop, and the JVM on
+SIGTERM and SIGINT.  A running server gives a copy with
 
   jcmd PID JFR.dump name=mcp filename=FILE
 */
@@ -11,6 +11,7 @@ server gives a copy with
 package isabelle.mcp
 
 import isabelle._
+import isabelle.mcp.events.ServerStateEvent
 
 import java.lang.management.ManagementFactory
 import java.nio.channels.{FileChannel, OverlappingFileLockException}
@@ -123,6 +124,8 @@ object MCP_Recording {
         recording.setName(name)
         recording.setMaxSize(max_size)
         recording.enable(classOf[ServerStateEvent])
+        /* What each thread does at the end, also in a copy: it shows where a server hangs. */
+        recording.enable("jdk.ThreadDump").nn.`with`("period", "endChunk")
         recording.setDestination(file.java_path)
         recording.setDumpOnExit(true)
         recording.start()

@@ -1,20 +1,18 @@
 /*  Title:      mcp/src/mcp_server_state.scala
 
-The states of the server process, and the JFR event for a change of state.
+The states of the server process, and the ways out of each state.
 
   Starting(stage) -> Starting(next stage) | Ready | Start_Failed
   Starting | Ready | Start_Failed -> Quitting(cause) -> Stopped(exit code)
 
 After a failed start the server still serves, until the client closes its input.
 MCP_Server.Startup_Readiness holds the current state and makes the changes.
+events/server_state_events.scala records the states.
 */
 
 package isabelle.mcp
 
 import isabelle.mcp.application.McpApplication
-
-import jdk.jfr.{Category, Description, Event, Label, Name, StackTrace, Timespan}
-import scala.annotation.meta.field
 
 
 /** Why the server stops serving. */
@@ -27,65 +25,55 @@ enum Quit_Cause(val text: String) {
 }
 
 
-/** @param name   as the event shows it
-  * @param detail the stage or the cause, or "" */
-sealed abstract class Server_State(val name: String, val detail: String = "") {
+sealed abstract class Server_State {
   /** The state in which the server served, or still serves.  Requests that are in
     * flight when the server quits still need its backend. */
   def serving: Server_State.Serving
 }
 
 object Server_State {
-  sealed abstract class Serving(name: String, val readiness: McpApplication.Readiness,
-    detail: String = "") extends Server_State(name, detail) {
+  sealed abstract class Serving(val readiness: McpApplication.Readiness)
+    extends Server_State {
     def serving: Serving = this
   }
 
   final case class Starting(stage: String)
-    extends Serving("Starting", McpApplication.Not_Ready(stage), stage)
+    extends Serving(McpApplication.Not_Ready(stage))
   final case class Ready(backend: MCP_Backend)
-    extends Serving("Ready", McpApplication.Ready(backend))
+    extends Serving(McpApplication.Ready(backend))
   final case class Start_Failed(problem: Throwable)
-    extends Serving("Start failed", McpApplication.Failed(problem))
+    extends Serving(McpApplication.Failed(problem))
 
   final case class Quitting(cause: Quit_Cause, serving: Serving)
-    extends Server_State("Quitting", cause.text)
+    extends Server_State
   final case class Stopped(exit_code: Int, serving: Serving)
-    extends Server_State("Stopped")
+    extends Server_State
 }
 
 
-@Name("isabelle.mcp.ServerState")
-@Label("Server State")
-@Category(Array("Isabelle MCP"))
-@Description("The server changed its state")
-@StackTrace(false)
-final class ServerStateEvent(
-  @(Label @field)("Old State")
-  @(Description @field)("Empty for the first state of the process")
-  val oldState: String,
-  @(Label @field)("New State")
-  val newState: String,
-  @(Label @field)("Detail")
-  @(Description @field)("The stage of Starting or the cause of Quitting")
-  val detail: String,
-  @(Label @field)("Exit Code")
-  @(Description @field)("Only for Stopped, otherwise -1")
-  val exitCode: Int,
-  @(Label @field)("Time in Old State")
-  @(Timespan @field)(Timespan.NANOSECONDS)
-  val timeInOldState: Long
-) extends Event
+/** Follows the states of one server process.  Each state is an object, and its methods
+  * are the only ways out of it: they are called once, when the state is left, and give
+  * the next one.  The calls come one after the other, after the server has changed its
+  * state.  They must not block or throw. */
+trait Server_Transitions {
+  def starting(stage: String): Server_Transitions.Starting
+}
 
-object ServerStateEvent {
-  def commit(old_state: Option[Server_State], new_state: Server_State, nanos: Long): Unit =
-    new ServerStateEvent(
-      oldState = old_state.map(_.name).getOrElse(""),
-      newState = new_state.name,
-      detail = new_state.detail,
-      exitCode = new_state match {
-        case Server_State.Stopped(exit_code, _) => exit_code
-        case _ => -1
-      },
-      timeInOldState = nanos).commit()
+object Server_Transitions {
+  sealed trait State
+
+  trait Serving extends State {
+    def quitting(cause: Quit_Cause): Quitting
+  }
+  trait Starting extends Serving {
+    def starting(stage: String): Starting
+    def ready(): Ready
+    def start_failed(): Start_Failed
+  }
+  trait Ready extends Serving
+  trait Start_Failed extends Serving
+
+  trait Quitting extends State {
+    def stopped(exit_code: Int): Unit
+  }
 }

@@ -87,14 +87,16 @@ other option. `mcp_server -o NAME=VAL` wins over both.
 
 Recording
 ---------
-Each server records its changes of state with Java Flight Recorder: the stages of the
-start, ready, quitting and stopped. When it stops, also on SIGTERM and SIGINT, it saves
+Each server records its states with Java Flight Recorder: the stages of the start,
+ready and quitting, each with its duration and the next state. A recording ends with a
+dump of all threads. When the server stops, also on SIGTERM and SIGINT, it saves
 the recording in $ISABELLE_HOME_USER/mcp/recordings. The file is empty while the server
 runs, and stays empty after SIGKILL. A server that starts deletes old recordings,
 except the newest 20 and those of running servers. The JDK of Isabelle
 prints a recording, and copies the one of a running server:
 
     jfr print --events isabelle.mcp.ServerState FILE.jfr
+    jfr print --events jdk.ThreadDump FILE.jfr
     jcmd PID JFR.dump name=mcp filename=/ABSOLUTE/FILE.jfr
 
 Startup diagnostics

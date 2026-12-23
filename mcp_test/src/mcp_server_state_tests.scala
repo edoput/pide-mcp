@@ -1,13 +1,16 @@
 /*  Title:      mcp_test/src/mcp_server_state_tests.scala
 
-The states of the server process, read back from a JFR recording of the changes.
+The states of the server process, read back from a JFR recording.
 */
 
 package isabelle.mcp
 
 import isabelle._
 
+import isabelle.mcp.events.{ServerStateEvent, Server_State_Events}
+
 import java.nio.file.Files
+import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import scala.jdk.CollectionConverters._
@@ -15,9 +18,9 @@ import scala.language.unsafeNulls
 
 
 class MCP_Server_State_Tests extends MCP_Suite {
-  private case class Change(old_state: String, new_state: String, detail: String, exit_code: Int)
+  private case class Span(state: String, detail: String, next: String, exit_code: Int = -1)
 
-  private def record(body: => Unit): List[Change] = {
+  private def record(body: => Unit): List[Span] = {
     val file = Files.createTempFile("server-state", ".jfr")
     val recording = new Recording()
     try {
@@ -26,12 +29,47 @@ class MCP_Server_State_Tests extends MCP_Suite {
       body
       recording.dump(file)
       RecordingFile.readAllEvents(file).asScala.toList.sortBy(_.getStartTime).map { event =>
-        assert(!event.getDuration("timeInOldState").isNegative)
-        Change(event.getString("oldState"), event.getString("newState"),
-          event.getString("detail"), event.getInt("exitCode"))
+        Span(event.getString("state"), event.getString("detail"),
+          event.getString("next"), event.getInt("exitCode"))
       }
     }
     finally { recording.close(); Files.delete(file) }
+  }
+
+  /** Puts each new state into a queue, after the production version has seen it. */
+  private final class Transition_Queue extends Server_Transitions {
+    private val states = new LinkedBlockingQueue[String]
+    def await(): String =
+      Option(states.poll(5, TimeUnit.SECONDS)).getOrElse(fail("no change of state"))
+
+    private def tell[A](name: String, state: A): A = { states.put(name); state }
+
+    private class Starting(base: Server_Transitions.Starting) extends Server_Transitions.Starting {
+      def starting(stage: String) =
+        tell("Starting: " + stage, new Starting(base.starting(stage)))
+      def ready() = tell("Ready", new Ready(base.ready()))
+      def start_failed() = tell("Start failed", new Start_Failed(base.start_failed()))
+      def quitting(cause: Quit_Cause) = quit(base, cause)
+    }
+    private class Ready(base: Server_Transitions.Ready) extends Server_Transitions.Ready {
+      def quitting(cause: Quit_Cause) = quit(base, cause)
+    }
+    private class Start_Failed(base: Server_Transitions.Start_Failed)
+      extends Server_Transitions.Start_Failed {
+      def quitting(cause: Quit_Cause) = quit(base, cause)
+    }
+    private def quit(base: Server_Transitions.Serving, cause: Quit_Cause) = {
+      val quitting = base.quitting(cause)
+      tell("Quitting: " + cause.text, new Server_Transitions.Quitting {
+        def stopped(exit_code: Int): Unit = {
+          quitting.stopped(exit_code)
+          tell("Stopped", ())
+        }
+      })
+    }
+
+    def starting(stage: String): Server_Transitions.Starting =
+      tell("Starting: " + stage, new Starting(Server_State_Events.starting(stage)))
   }
 
   private def warnings(body: Progress => Unit): List[String] = {
@@ -46,7 +84,7 @@ class MCP_Server_State_Tests extends MCP_Suite {
   spec_test("a normal session records each stage once, then ready, quitting and stopped",
       covers = List("server_state#T1")) {
     val backend = new Fake_Backend
-    val changes = record {
+    val spans = record {
       val startup = new MCP_Server.Startup_Readiness("configuration")
       startup.step("configuration") { () }
       startup.enter("prover startup")
@@ -60,18 +98,17 @@ class MCP_Server_State_Tests extends MCP_Suite {
       startup.stopped(0)
     }
     assert(backend.stopped)
-    assertEquals(changes, List(
-      Change("", "Starting", "configuration", -1),
-      Change("Starting", "Starting", "prover startup", -1),
-      Change("Starting", "Ready", "", -1),
-      Change("Ready", "Quitting", "input closed", -1),
-      Change("Quitting", "Stopped", "", 0)))
+    assertEquals(spans, List(
+      Span("Starting", "configuration", "Starting: prover startup"),
+      Span("Starting", "prover startup", "Ready"),
+      Span("Ready", "", "Quitting: input closed"),
+      Span("Quitting", "input closed", "Stopped", exit_code = 0)))
   }
 
   spec_test("a failed start stays visible until the server quits",
       covers = List("server_state#T2")) {
     val backend = new Fake_Backend
-    val changes = record {
+    val spans = record {
       val startup = new MCP_Server.Startup_Readiness("root processing")
       val problem = startup.fail(ERROR("bad root"))
       assertEquals(problem.stage, "root processing")
@@ -82,22 +119,43 @@ class MCP_Server_State_Tests extends MCP_Suite {
       startup.stopped(0)
     }
     assert(backend.stopped)
-    assertEquals(changes, List(
-      Change("", "Starting", "root processing", -1),
-      Change("Starting", "Start failed", "", -1),
-      Change("Start failed", "Quitting", "input closed", -1),
-      Change("Quitting", "Stopped", "", 0)))
+    assertEquals(spans, List(
+      Span("Starting", "root processing", "Start failed"),
+      Span("Start failed", "", "Quitting: input closed"),
+      Span("Quitting", "input closed", "Stopped", exit_code = 0)))
   }
 
   spec_test("a start that fails while the server quits still reports its stage",
       covers = List("server_state#T3")) {
-    val changes = record {
+    val spans = record {
       val startup = new MCP_Server.Startup_Readiness("prover startup")
       startup.quit(Quit_Cause.Input_Closed)
       assertEquals(startup.fail(ERROR("killed")).stage, "prover startup")
       startup.stopped(0)
     }
-    assertEquals(changes.map(_.new_state), List("Starting", "Quitting", "Stopped"))
+    assertEquals(spans, List(
+      Span("Starting", "prover startup", "Quitting: input closed"),
+      Span("Quitting", "input closed", "Stopped", exit_code = 0)))
+  }
+
+  spec_test("a test can wait for each state, and sees the server in it",
+      covers = List("server_state#T7")) {
+    val backend = new Fake_Backend
+    val transitions = new Transition_Queue
+    val startup = new MCP_Server.Startup_Readiness("configuration", transitions = transitions)
+    assertEquals(transitions.await(), "Starting: configuration")
+    val boot = Future.fork {
+      startup.enter("prover startup")
+      startup.publish_ready(backend)
+    }
+    assertEquals(transitions.await(), "Starting: prover startup")
+    assertEquals(transitions.await(), "Ready")
+    assertEquals(startup.readiness, MCP_Server.Ready(backend))
+    startup.quit(Quit_Cause.Input_Closed)
+    startup.stopped(0)
+    assertEquals(transitions.await(), "Quitting: input closed")
+    assertEquals(transitions.await(), "Stopped")
+    assert(boot.join)
   }
 
   spec_test("a recording that cannot start or be saved gives one warning and no exception",
@@ -121,16 +179,17 @@ class MCP_Server_State_Tests extends MCP_Suite {
     }
   }
 
-  spec_test("a saved recording is one new file with the changes",
+  spec_test("a saved recording is one new file with the states and one dump of the threads",
       covers = List("server_state#T4")) {
     Isabelle_System.with_tmp_dir("recordings") { dir =>
       val messages = warnings { progress =>
         val recording = MCP_Recording.start(dir, progress).getOrElse(fail("no recording"))
-        new MCP_Server.Startup_Readiness("configuration")
+        new MCP_Server.Startup_Readiness("configuration").enter("session structure")
         recording.save()
         assertEquals(File.read_dir(dir), List(recording.file.file_name))
         val events = RecordingFile.readAllEvents(recording.file.java_path).asScala.toList
-        assertEquals(events.map(_.getEventType.getName), List("isabelle.mcp.ServerState"))
+        assertEquals(events.map(_.getEventType.getName).sorted,
+          List("isabelle.mcp.ServerState", "jdk.ThreadDump"))
       }
       assertEquals(messages, Nil)
     }
