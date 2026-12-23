@@ -1,3 +1,17 @@
+2026-12-23 — each state of the server is one event with a duration
+==================================================================
+
+The event isabelle.mcp.ServerState was written for each change, with the old state, the
+new one and the time in the old one. Now it is written when a state is left, as a JFR
+event with a duration. It has the state, its stage or cause, and the next state; the
+event of Quitting has the exit code. A recording also ends with a dump of all threads,
+which shows where a server hangs.
+
+The states and their transitions are now an interface, Server_Transitions. The events
+are one implementation, in the new package isabelle.mcp.events; tests use another one to
+wait for a state without a sleep. Nothing changes for the client.
+Refines D-2026-12-23-server-state.
+
 2026-12-23 — the ID of a call stays inside the ML bridge
 ========================================================
 

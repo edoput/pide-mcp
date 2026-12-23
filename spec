@@ -217,11 +217,21 @@ is a view of it. After a failed start the server serves until the client closes 
 input. The server enters Quitting before it waits for the requests in flight, and
 these still use the prover.
 
-Each change is one Java Flight Recorder event, isabelle.mcp.ServerState. The recording
-is always on, has the name mcp and at most about 20 MB, and is saved when the server
-stops, also on SIGTERM and SIGINT. At its start a server deletes old recordings, except
-the newest 20 and those of running servers. The recording is a diagnostic: without it the server works the same. The JVM
-writes its own warnings to stderr, because stdout belongs to the client.
+Each state is one Java Flight Recorder event with a duration, isabelle.mcp.ServerState.
+It is written when the server leaves the state, and names the next state with its stage
+or cause. So the last event also tells the state in which the server still is. The
+event of Quitting has the exit code; Stopped is never left and has no event.
+
+The recording is always on, has the name mcp and at most about 20 MB, and is saved when
+the server stops, also on SIGTERM and SIGINT. A saved recording and a copy of a running
+one end with a dump of all threads. At its start a server deletes old recordings, except
+the newest 20 and those of running servers. The recording is a diagnostic: without it
+the server works the same. The JVM writes its own warnings to stderr, because stdout
+belongs to the client.
+
+The states and the ways out of them are an interface of the server: each state is an
+object, and its methods are the transitions. The events are one implementation of it,
+in the package isabelle.mcp.events. A test uses another one, to wait for a state.
 
 Root catalogue and invocation target
 ------------------------------------
