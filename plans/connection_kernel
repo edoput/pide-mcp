@@ -217,8 +217,9 @@ claims:
   state: active
   statement: A followed request passes through Admitted, then Running if a worker serves
     it, and has exactly one end, also when a cancellation and an answer race. Its transitions
-    come in the order in which the connection decided them, and one that blocks holds
-    up neither the connection nor another request.
+    come in the order in which the connection decided them. The kernel holds none of
+    its locks during one, so one that blocks stops only its own thread and the later
+    transitions of the same request.
   layers:
   - scala-unit
 spec_refinements:
@@ -516,8 +517,12 @@ request there. The step is called after the lock is released. So the order of th
 is the order of the decisions, and no lock is held during a call. If two threads have
 steps for one request, the thread that already calls one also calls the next.
 
-A worker is Free after its reply is written and its permit is given back, so a test
-waits for Free instead of polling the output or the capacity.
+`admitted` and `cancelled` are called by the thread that reads the input, so an
+implementation that blocks there also stops the reading.
+
+A worker is Free after its permit is given back, and after its own reply is written. So
+a test waits for Free instead of polling the output or the capacity. The reply of a
+timeout is written by the thread of the timeout, and can come after Free.
 
 non-goals
 ---------
