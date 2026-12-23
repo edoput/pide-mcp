@@ -3,6 +3,7 @@ package isabelle.mcp
 import isabelle._
 import scala.language.unsafeNulls
 
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 import scala.concurrent.duration.{Duration, DurationInt}
 import scala.jdk.CollectionConverters._
 
@@ -350,6 +351,24 @@ abstract class MCP_Session_Suite(session_name: String, theory: String,
         msg
       case MCP_Session.Ok(text) => fail("expected an error, got Ok: " + text)
     }
+
+
+  /* Start ML work and wait until it runs: its first action must be
+     Output.system_message with this text.  The text must be unique within the
+     session, or the message of other work ends the wait. */
+  def await_ml_started[A](text: String)(start: => A)(implicit loc: munit.Location): A = {
+    val started = new CountDownLatch(1)
+    val consumer = Session.Consumer[Prover.Output](text) { output =>
+      if (output.is_system && XML.content(output.message) == text) started.countDown()
+    }
+    session.session.syslog_messages += consumer
+    try {
+      val result = start
+      assert(started.await(10, TimeUnit.SECONDS), "ML work did not start: no message " + quote(text))
+      result
+    }
+    finally session.session.syslog_messages -= consumer
+  }
 
 
   /* poll until cond or deadline */
