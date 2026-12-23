@@ -1,7 +1,7 @@
 ---
 schema: isabelle-mcp.plan/v1
 id: server_state
-title: One explicit state for the server process, with a JFR event for each change
+title: One explicit state for the server process, with a JFR event for each state
 status: in_progress
 depends_on:
 - readiness
@@ -18,16 +18,18 @@ invariants:
 - id: INV1
   statement: The server process has one state, in one lock; readiness is a view of it.
 - id: INV2
-  statement: Each change of state is one ServerState event, committed inside the lock,
-    so the events are in the order of the changes.
+  statement: Each state that is left is one ServerState event. Changes take one lock, so
+    the transitions are called in the order of the changes; reading the state does not
+    wait for them.
 - id: INV3
   statement: Neither the recording nor the log of the JVM writes to stdout.
 claims:
 - id: T1
   kind: test
   state: active
-  statement: A normal session records each stage once, then Ready, Quitting with the
-    first cause, and Stopped with the exit code. A request in flight keeps its backend.
+  statement: A normal session records each stage once, then Ready, and Quitting with the
+    first cause and the exit code. Each event names the next state. A request in flight
+    keeps its backend.
   layers:
   - scala-unit
 - id: T2
@@ -47,7 +49,7 @@ claims:
 - id: T4
   kind: test
   state: active
-  statement: A recording is saved as one new file. A recording that cannot start or
+  statement: A recording is saved as one new file with a dump of the threads. A recording that cannot start or
     be saved gives one warning, and the server continues.
   layers:
   - scala-unit
@@ -56,6 +58,13 @@ claims:
   state: active
   statement: Pruning deletes only files with the name pattern of the server, keeps the
     newest and the one of a running server, and reports failures in one warning.
+  layers:
+  - scala-unit
+- id: T7
+  kind: test
+  state: active
+  statement: Another implementation of the transitions sees each state in order, and
+    the server is already in that state.
   layers:
   - scala-unit
 - id: T5
@@ -84,6 +93,10 @@ server_state — the states of the server process
 
     Starting(stage) -> Starting(next stage) | Ready | Start failed
     Starting | Ready | Start failed -> Quitting(cause) -> Stopped(exit code)
+
+Server_Transitions has one type for each state; its methods are the ways out. The
+production version writes the events (isabelle.mcp.events), a test puts the states into
+a queue. The transitions run with the lock for changes held, so they must not block.
 
 The server enters Quitting before it drains, so the time in Quitting has the drain and
 the stop of the prover. A second thread may also call quit: the first cause counts.
