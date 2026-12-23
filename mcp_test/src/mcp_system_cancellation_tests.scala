@@ -270,12 +270,15 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
       val marks = dir + Path.basic("marks")
       val base = dir + Path.basic("SystemCancelBase.thy")
       val top = dir + Path.basic("SystemCancelTop.thy")
+      /* PIDE can interrupt the command at any time and more than once. Only the
+         captured part is interruptible, so each interrupt after "started" is recorded. */
       val ml =
-        "val _ = File.append (Path.explode " + quote(marks.implode) + ") \"started\\n\"; " +
-        "val res = Exn.capture (fn () => Time.sleep (Time.fromSeconds 3)) (); " +
-        "val _ = Thread_Attributes.uninterruptible_body (fn _ => File.append (Path.explode " +
-        quote(marks.implode) + ") (if Exn.is_interrupt_exn res then \"interrupted\\n\" else \"completed\\n\")); " +
-        "val _ = Exn.release res"
+        "val _ = Thread_Attributes.uninterruptible_body (fn run => let " +
+        "fun mark s = File.append (Path.explode " + quote(marks.implode) + ") (s ^ \"\\n\"); " +
+        "val res = Exn.capture (run (fn () => " +
+        "(mark \"started\"; Time.sleep (Time.fromSeconds 3)))) (); " +
+        "val _ = mark (if Exn.is_interrupt_exn res then \"interrupted\" else \"completed\"); " +
+        "in Exn.release res end)"
       File.write(base, "theory SystemCancelBase imports \"MCP-Tools.MCP_Tools\" begin\nML \\<open>" + ml + "\\<close>\nend\n")
       File.write(top, "theory SystemCancelTop imports SystemCancelBase begin end\n")
       val original = File.read(top)
