@@ -1,3 +1,16 @@
+2026-12-23 — requests and workers are events with a duration
+============================================================
+
+A recording now has the events isabelle.mcp.Request and isabelle.mcp.Worker, one for each
+state of a request and for the time in which a worker is busy, with the request ID and the
+tool. They show how long a request waited and ran, how it ended, and a worker that is
+still busy after its request was cancelled.
+
+The states are an interface, Request_Transitions, as for the server. The tests of the
+connection use a version with queues, and no longer poll for a reply or a free worker.
+Nothing changes for the client.
+Adds D-2026-12-23-request-states.
+
 2026-12-23 — each state of the server is one event with a duration
 ==================================================================
 

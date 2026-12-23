@@ -233,6 +233,22 @@ The states and the ways out of them are an interface of the server: each state i
 object, and its methods are the transitions. The events are one implementation of it,
 in the package isabelle.mcp.events. A test uses another one, to wait for a state.
 
+States of a request and its worker
+----------------------------------
+id: D-2026-12-23-request-states
+A request for tools/list or tools/call is Admitted, then Running, and ends once: Answered
+with an outcome, Cancelled, Timed out, or Shut down. It can also end while it is Admitted.
+Its worker is Busy from the start of the work until its capacity is free again. That can
+be long after the end of the request, when a cancelled or timed out tool does not return.
+
+Each state is one JFR event with a duration, as for the server: isabelle.mcp.Request and
+isabelle.mcp.Worker, with the request ID, the tool and the next state. A state that has
+not ended has no event. JFR shows the request ID of the worker with the other events on
+the same thread.
+
+A refused request has no event, and neither have initialize and ping, which the
+connection answers at once. The events hold no arguments and no results of a tool.
+
 Root catalogue and invocation target
 ------------------------------------
 id: D-2026-09-10-root-catalogue-and-invocation-target
