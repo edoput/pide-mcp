@@ -7,7 +7,8 @@ tool. They show how long a request waited and ran, how it ended, and a worker th
 still busy after its request was cancelled.
 
 The states are an interface, Request_Transitions, as for the server. The tests of the
-connection use a version with queues, and no longer poll for a reply or a free worker.
+connection kernel use a version with queues, and no longer poll for a reply or a free
+worker.
 Nothing changes for the client.
 Adds D-2026-12-23-request-states.
 
