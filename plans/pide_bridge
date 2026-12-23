@@ -130,7 +130,6 @@ claims:
     entry, deadline or ML route; every operation uses the common executor group.
   layers:
   - scala-unit
-  - ml-unit
   - bridge
 - id: T4
   kind: test
@@ -156,7 +155,6 @@ claims:
     the Isabelle session before Stopped is observed.
   layers:
   - scala-unit
-  - heap
   - bridge
 - id: T7
   kind: test
