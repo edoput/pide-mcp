@@ -1,3 +1,17 @@
+2026-12-24 — calls from Scala to ML are events with a duration
+==============================================================
+
+A recording now has the event isabelle.mcp.BridgeCall for each state of a call through
+the PIDE bridge, with the ID of the request, the number of the call and the operation. It
+shows how long the server prepared a call and how long it waited for ML, and how the call
+ended.
+
+The tool library has the interface, BridgeCallTransitions, and calls it on the thread of
+the call. It is optional: other users of the library change nothing. This version of the
+server needs the version of the library with the interface.
+Nothing changes for the client.
+Adds D-2026-12-24-bridge-call-states.
+
 2026-12-24 — the server quits when the prover dies
 ==================================================
 

@@ -272,6 +272,25 @@ the same thread.
 A refused request has no event, and neither have initialize and ping, which the
 connection answers at once. The events hold no arguments and no results of a tool.
 
+Events of the bridge calls
+--------------------------
+id: D-2026-12-24-bridge-call-states
+A call from Scala to ML is Preparing while the bridge asks for the root and hands the
+call to the transport, then Sent, and ends once: Replied with an outcome, Cancelled, or
+Dropped with a reason. It can also end while it is Preparing. When the prover dies, the
+server cancels its requests, and the calls that wait are Dropped: prover died. Each state is one JFR
+event, isabelle.mcp.BridgeCall, with the ID of the request, the number of the call, the
+operation and the next state.
+
+The states are those that the calling thread sees. Sent does not say that ML has started
+the call, and a call can end while ML still works on it. A call that the bridge refuses
+at once has no event. The hello and the drain have none either: they are the time of the
+stage bridge verification and of the state Quitting.
+
+The library has only the interface BridgeCallTransitions, an optional argument of
+PideBridge.call. It knows neither JFR nor requests. The server makes the production
+version, with the ID of the request, for each call.
+
 Root catalogue and invocation target
 ------------------------------------
 id: D-2026-09-10-root-catalogue-and-invocation-target
