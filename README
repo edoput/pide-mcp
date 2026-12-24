@@ -7,12 +7,55 @@ for theory checking and user-declared ML tools. Progress goes to stderr.
 Requirements and installation
 -----------------------------
 Use Isabelle2026; the branch 2025-2 has the last version for Isabelle2025-2.
-The project launcher discovers the current checkout, registers its components
-in checkout-private state, verifies compatible base heaps, and then runs the
-requested Isabelle command:
+The server is made of Isabelle components. Each one is compiled against the ones
+above it, and Isabelle compiles them in the order of registration:
+
+    1. isabelle-tool-library   its own repository, needs only Isabelle
+    2. document                the document model, needs only Isabelle
+    3. mcp                     the server, needs 1 and 2
+    4. mcp_test                the tests, needs 1, 2 and 3; only for development
+
+Get the tool library, outside of this checkout:
+
+    git clone https://github.com/edoput/isabelle-tool-library
+
+There are two ways to run the server. Use absolute paths in both.
+
+With the launcher, register only the tool library, once for each Isabelle version:
+
+    tools/isabelle --profile desktop --installation -- components -u /path/to/isabelle-tool-library
+
+The project launcher discovers the current checkout, registers all four components
+in the right order in checkout-private state, verifies compatible base heaps, and
+then runs the requested Isabelle command:
 
     tools/isabelle --profile desktop -- build -b MCP-HOL
     tools/isabelle --profile desktop -- mcp_server
+
+Without the launcher, for example to have the server in your own Isabelle, register
+the components yourself. One command registers them in the order of its options:
+
+    isabelle components -u /path/to/isabelle-tool-library \
+      -u /path/to/pide-mcp/document -u /path/to/pide-mcp/mcp
+    isabelle scala_build
+    isabelle build -b MCP-HOL
+    isabelle mcp_server -s MCP-HOL -T MCP-HOL.MCP
+
+For the tests, add -u /path/to/pide-mcp/mcp_test at the end of the first command. In a
+Flatpak installation, "isabelle" stands for
+
+    flatpak run --branch=2026 --command=isabelle de.tum.in.isabelle.Isabelle
+
+and ~/.isabelle/Isabelle2026/etc/settings needs this line. Without it, a second Isabelle
+that runs at the same time can make Java print a warning into the JSON-RPC channel:
+
+    ISABELLE_JAVA_SYSTEM_OPTIONS="$ISABELLE_JAVA_SYSTEM_OPTIONS -XX:+PerfDisableSharedMem"
+
+"isabelle components -u" moves a component that is already registered to the end. So
+always repeat the whole command, never for one component alone. In a wrong order the
+components do not compile, and then "isabelle components" fails as well, because it
+compiles the registered components first. To repair it, remove their lines from
+~/.isabelle/Isabelle2026/etc/components with an editor and run the command again.
 
 `isabelle_settings.py` defines three named routes. `desktop` uses the ordinary
 Flatpak command from a user terminal, `native` uses `isabelle` on PATH, and
