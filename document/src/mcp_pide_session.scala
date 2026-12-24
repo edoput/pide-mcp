@@ -78,17 +78,50 @@ class MCP_Pide_Resources(
      an image rather than to the document. */
   val store: Store = Store(options)
 
+  /** Starts the prover and waits until it is up, at most for start_limit.
+    *
+    * @param prover_died called at most once, when a prover that was up ends although
+    *   nobody stopped the session; it runs on the dispatcher of the session, so it must
+    *   not wait
+    */
   def start_session(
     print_mode: List[String] = Nil,
-    progress: Progress = new Progress
+    progress: Progress = new Progress,
+    start_limit: Time = Time.seconds(60),
+    prover_died: Process_Result => Unit = _ => ()
   ): MCP_Pide_Session = {
     val session_name = current_background.session_name
     val session = new MCP_Pide_Session(session_name, options, this)
     val session_heaps = store.session_heaps(current_background, logic = session_name)
     progress.echo("Starting session " + session_name + " ...")
-    Isabelle_Process.start(
-      options, session, current_background, session_heaps, modes = print_mode).await_startup()
-    session
+
+    /* Subscribed before the start, so no change is missed.  The first phase after
+       Startup tells whether the prover is up: await_startup has no limit, and PIDE
+       announces nothing when the prover dies while PIDE connects to it. */
+    val started = Mailbox[Session.Phase]()
+    var up = false
+    session.phase_changed += Session.Consumer("MCP_Pide_Resources") {
+      case Session.Ready => up = true; started.send(Session.Ready)
+      case Session.Shutdown => up = false
+      case Session.Terminated(result) if up => prover_died(result)
+      case phase: Session.Terminated => started.send(phase)
+      case _ =>
+    }
+    val process = Isabelle_Process.start(
+      options, session, current_background, session_heaps, modes = print_mode)
+
+    def failed(what: String): Nothing =
+      error("The prover " + what + if_proper(session.syslog.content(), ":\n" + session.syslog.content()))
+    started.receive(timeout = Some(start_limit)) match {
+      case Session.Ready :: _ => session
+      case Session.Terminated(result) :: _ =>
+        session.stop()
+        failed("ended during its start, return code " + result.rc)
+      case _ =>
+        /* session.stop would wait for the end of Startup, which may never come. */
+        Exn.capture { process.terminate() }
+        failed("did not start within " + start_limit.message)
+    }
   }
 }
 

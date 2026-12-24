@@ -54,6 +54,7 @@ object MCP_Test {
       classOf[MCP_System_Cancellation_Tests],
       classOf[MCP_Root_Ownership_Tests],
       classOf[MCP_Root_Selector_Tests],
+      classOf[MCP_Prover_Death_Tests],
       classOf[MCP_Bridge_Tests],
       classOf[MCP_Theory_Bridge_Tests],
       classOf[MCP_Edit_Theory_Tests],

@@ -40,6 +40,7 @@ sources = \
   src/mcp_bridge_tests.scala \
   src/mcp_system_cancellation_tests.scala \
   src/mcp_root_selector_tests.scala \
+  src/mcp_prover_death_tests.scala \
   src/mcp_heap_tests.scala \
   src/mcp_test_tool.scala
 
