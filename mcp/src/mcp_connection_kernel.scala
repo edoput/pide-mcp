@@ -117,7 +117,8 @@ final class ConnectionKernel private (
   val application: McpApplication,
   val serverInfo: ConnectionKernel.ServerInfo,
   transitions: Request_Transitions,
-  internalError: (RequestId, Throwable) => Unit
+  internalError: (RequestId, Throwable) => Unit,
+  onClose: () => Unit
 ) {
   require(policy.revision == revisionRules.revision,
     "connection policy and revision rules disagree")
@@ -197,9 +198,6 @@ final class ConnectionKernel private (
   /* The composition root uses this as its one single-request path.  Keeping
      admit separate lets deterministic tests inspect lifecycle decisions before
      they deliberately execute an accepted request. */
-  def receiveAndExecute(): Option[ConnectionKernel.Admission] =
-    dataPlane.receive().map(inbound => handle(revisionRules.classify(inbound)))
-
   def handle(message: RevisionRules.Message): ConnectionKernel.Admission =
     message match {
       case RevisionRules.Batch(elements) => executeBatch(elements)
@@ -294,10 +292,13 @@ final class ConnectionKernel private (
     }
     shutdown.deliver()
     steps.foreach(_.deliver())
-    closeOutput()
-    abortBatches()
-    scheduler.shutdown()
-    deadlineScheduler.shutdown()
+    try {
+      closeOutput()
+      abortBatches()
+      scheduler.shutdown()
+      deadlineScheduler.shutdown()
+    }
+    finally onClose()
   }
 
   /* One configured shutdown deadline covers both admitted work and a response
@@ -780,8 +781,9 @@ object ConnectionKernel {
     serverInfo: ServerInfo,
     deadlineScheduler: DeadlineScheduler,
     transitions: Request_Transitions = Request_Events,
-    internalError: (RequestId, Throwable) => Unit = (_, _) => ()
+    internalError: (RequestId, Throwable) => Unit = (_, _) => (),
+    onClose: () => Unit = () => ()
   ): ConnectionKernel =
     new ConnectionKernel(policy, dataPlane, revisionRules, scheduler, deadlineScheduler,
-      registry, application, serverInfo, transitions, internalError)
+      registry, application, serverInfo, transitions, internalError, onClose)
 }

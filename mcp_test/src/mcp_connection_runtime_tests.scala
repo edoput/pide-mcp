@@ -151,6 +151,54 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
       Quit_Cause.Connection_Failed)
   }
 
+  /** Gives its lines to the reader thread, which then waits like for a silent client. */
+  private class Silent_Client(lines: List[JSON.T]) extends DataPlane {
+    private val input = new ScriptedDataPlane(lines.map(JSON.Format.apply))
+    private val end = Future.promise[Unit]
+    def receive(): Option[JsonRpc.Inbound] = input.receive() orElse { end.join; None }
+    def send(outbound: JsonRpc.Outbound): Unit = input.send(outbound)
+    def close(): Unit = end.fulfill(())
+    def replies: List[JSON.T] = input.written.flatMap(JSON.Format.unapply)
+  }
+
+  private val handshake: List[JSON.T] = List(
+    JSON.Object("jsonrpc" -> "2.0", "id" -> "init", "method" -> "initialize",
+      "params" -> JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value)),
+    JSON.Object("jsonrpc" -> "2.0", "method" -> "notifications/initialized"))
+
+  private def tools_list(id: String): JSON.T =
+    JSON.Object("jsonrpc" -> "2.0", "id" -> id, "method" -> "tools/list")
+
+  spec_test("a failed output of a worker ends the main loop while the client is silent",
+      covers = List("server_state#T9")) {
+    val client = new Silent_Client(handshake ::: List(tools_list("lost"))) {
+      override def send(outbound: JsonRpc.Outbound): Unit =
+        if (JSON.value(JsonRpc.value(outbound), "id").contains("lost"))
+          throw new java.io.IOException("closed output")
+        else super.send(outbound)
+    }
+    var causes = List.empty[Quit_Cause]
+    try {
+      Exn.capture {
+        ConnectionRuntime.compose(
+          policy = policy(), dataPlane = client,
+          revisionRules = new Mcp2025RevisionRules,
+          scheduler = new BoundedConcurrentScheduler(1, "runtime-output-worker"),
+          deadlineScheduler = new ManualDeadlineScheduler,
+          application = new McpApplication {
+            def execute(operation: McpApplication.Operation, ctx: Tool_Context) =
+              McpApplication.Outcome.Result(JSON.Object())
+          },
+          invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
+          progress = new Progress, installChangedSender = _ => (),
+          onQuit = cause => causes ::= cause, onShutdown = () => (),
+          serverInfo = serverInfo).serve()
+      }
+      assertEquals(causes, List(Quit_Cause.Connection_Closed))
+    }
+    finally client.close()
+  }
+
   test("an internal error is one line on stderr, and the client gets no details") {
     val plane = new ScriptedDataPlane(List(
       JSON.Object("jsonrpc" -> "2.0", "id" -> "init", "method" -> "initialize",

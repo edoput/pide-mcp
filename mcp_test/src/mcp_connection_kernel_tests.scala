@@ -33,6 +33,10 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     ): McpApplication.Outcome = McpApplication.Outcome.Result(JSON.Object())
   }
 
+  private def receive_and_handle(connection: ConnectionKernel): Option[ConnectionKernel.Admission] =
+    connection.dataPlane.receive().map(inbound =>
+      connection.handle(connection.revisionRules.classify(inbound)))
+
   private val serverInfo = ConnectionKernel.ServerInfo("test-server", "test-version")
 
   private def policy(
@@ -330,7 +334,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       registry = new RequestRegistry(RequestRegistry.InvariantViolationPolicy.FailFast),
       application = application,
       serverInfo = serverInfo)
-    while (connection.receiveAndExecute().nonEmpty) ()
+    while (receive_and_handle(connection).nonEmpty) ()
     assert(connection.drainAndClose().drained)
     val replies = output.toString(StandardCharsets.UTF_8).linesIterator.toList
       .flatMap(JSON.Format.unapply)
@@ -642,7 +646,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val connection = kernelWith(plane, scheduler, maxInFlight = 1, app)
     ready(connection)
     val before = plane.written.length
-    connection.receiveAndExecute()
+    receive_and_handle(connection)
 
     assertEquals(executions, 0, "manual scheduler proves the batch used the application scheduler")
     assertEquals(plane.written.length, before, "early overload must wait for all batch slots")
@@ -676,7 +680,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     val empty = ConnectionKernel(policy(1), emptyPlane, rules, new DeterministicSequentialScheduler(1),
       new RequestRegistry(RequestRegistry.InvariantViolationPolicy.FailFast), application, serverInfo,
       new ManualDeadlineScheduler)
-    empty.receiveAndExecute()
+    receive_and_handle(empty)
     assertEquals(JSON.Format.unapply(emptyPlane.written.last).exists(_.isInstanceOf[List[_]]), false)
     val emptyReply = JSON.Format.unapply(emptyPlane.written.last).getOrElse(fail("missing empty batch error"))
     assertEquals(get(emptyReply, "id"), null)
@@ -689,7 +693,7 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
       new DeterministicSequentialScheduler(1),
       new RequestRegistry(RequestRegistry.InvariantViolationPolicy.FailFast), application, serverInfo,
       new ManualDeadlineScheduler)
-    initialize.receiveAndExecute()
+    receive_and_handle(initialize)
     assertEquals(JSON.Format.unapply(initializePlane.written.last).exists(_.isInstanceOf[List[_]]), false)
     val initializeReply = JSON.Format.unapply(initializePlane.written.last)
       .getOrElse(fail("missing initialize batch error"))

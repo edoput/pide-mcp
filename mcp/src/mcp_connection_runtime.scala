@@ -5,21 +5,37 @@ One-shot composition root and serve loop for one logical MCP connection.
 
 package isabelle.mcp
 
-import isabelle.{Exn, Path, Progress, Time, error, quote, split_lines}
+import isabelle.{Exn, Future, Isabelle_Thread, Mailbox, Path, Progress, Promise, Time,
+  error, quote, split_lines}
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
 import isabelle.mcp.control.{DeadlineScheduler, ScheduledDeadlineScheduler}
+import isabelle.mcp.protocol.JsonRpc
 import isabelle.mcp.transport.{BufferedDataPlane, DataPlane, StdioDataPlane}
 
 import java.io.{BufferedReader, PrintStream}
+import scala.annotation.tailrec
+
+
+/** What the main thread of the server waits for.  It is the only receiver, and handles one
+  * message at a time.  A sender never waits, except the reader for its own request. */
+private[mcp] enum Server_Message {
+  case Received(inbound: JsonRpc.Inbound, handled: Promise[Unit])
+  case Input_Closed
+  case Input_Failed(exn: Throwable)
+  case Connection_Closed
+}
 
 
 private[mcp] final class ConnectionRuntime private (
   val connection: ConnectionKernel,
   progress: Progress,
   onQuit: Quit_Cause => Unit,
-  onShutdown: () => Unit
+  onShutdown: () => Unit,
+  messages: Mailbox[Server_Message]
 ) {
+  import Server_Message._
+
   private var serving = false
 
   private def claimConnection(): Unit = synchronized {
@@ -27,16 +43,39 @@ private[mcp] final class ConnectionRuntime private (
     serving = true
   }
 
+  /* The body of the reader thread.  It reads the next line after the main thread has
+     handled the last one, so a client cannot fill the memory of the server. */
+  @tailrec private def read(): Unit =
+    Exn.capture { connection.dataPlane.receive() } match {
+      case Exn.Res(Some(inbound)) =>
+        val handled = Future.promise[Unit]
+        messages.send(Received(inbound, handled))
+        handled.join
+        read()
+      case Exn.Res(None) => messages.send(Input_Closed)
+      case Exn.Exn(exn) => messages.send(Input_Failed(exn))
+    }
+
+  @tailrec private def process(waiting: List[Server_Message]): Quit_Cause =
+    waiting match {
+      case Nil => process(messages.receive())
+      case Received(inbound, handled) :: rest =>
+        connection.handle(connection.revisionRules.classify(inbound))
+        handled.fulfill(())
+        process(rest)
+      case Input_Closed :: _ => Quit_Cause.Input_Closed
+      case Input_Failed(exn) :: _ => throw exn
+      case Connection_Closed :: _ => Quit_Cause.Connection_Closed
+    }
+
   def serve(): Unit = {
     claimConnection()
     var failure: Option[Throwable] = None
     var cause = Quit_Cause.Interrupted
-    def closed: Boolean =
-      connection.phase == ConnectionLifecycle.Closing ||
-      connection.phase == ConnectionLifecycle.Closed
     try {
-      while (!closed && connection.receiveAndExecute().isDefined) {}
-      cause = if (closed) Quit_Cause.Connection_Closed else Quit_Cause.Input_Closed
+      /* A read of stdin cannot be interrupted, so the thread may outlive the server. */
+      Isabelle_Thread.fork(name = "mcp-reader", daemon = true) { read() }
+      cause = process(Nil)
     }
     catch {
       case exn: Throwable if !Exn.is_interrupt(exn) =>
@@ -154,6 +193,7 @@ private[mcp] object ConnectionRuntime {
     onShutdown: () => Unit,
     serverInfo: ConnectionKernel.ServerInfo
   ): ConnectionRuntime = {
+    val messages = Mailbox[Server_Message]()
     lazy val kernel: ConnectionKernel = {
       val registry = new RequestRegistry(invariantPolicy(() => kernel.close()))
       ConnectionKernel(
@@ -167,7 +207,8 @@ private[mcp] object ConnectionRuntime {
         serverInfo = serverInfo,
         internalError = (id, exn) =>
           progress.echo_error_message("mcp_server: internal error in request " + id.print + ": " +
-            split_lines(Exn.message(exn)).mkString(" ")))
+            split_lines(Exn.message(exn)).mkString(" ")),
+        onClose = () => messages.send(Server_Message.Connection_Closed))
     }
     val connection = kernel
 
@@ -180,6 +221,6 @@ private[mcp] object ConnectionRuntime {
       }
     }
 
-    new ConnectionRuntime(connection, progress, onQuit, onShutdown)
+    new ConnectionRuntime(connection, progress, onQuit, onShutdown, messages)
   }
 }
