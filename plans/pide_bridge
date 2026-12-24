@@ -211,6 +211,16 @@ claims:
   - scala-unit
   - ml-unit
   - bridge
+- id: T13
+  kind: test
+  state: active
+  statement: An admitted call is Preparing, then Sent if the transport takes it, and has
+    exactly one end, also when its reply comes during the send or when its thread is interrupted.
+    The transitions are called on the thread of the call, and the bridge does not hold
+    its monitor. A call that is refused at once has no state. The event of a call that
+    ends without a reply after the death of the prover names the death.
+  layers:
+  - scala-unit
 spec_refinements: []
 done_command:
 - tools/isabelle
@@ -278,3 +288,11 @@ operation payloads and public context arguments remain unchanged.
 Do not reject unrelated document edits through global snapshot quiescence checks.
 Compare the selected wrapper evaluation against the current ML document execution.
 An admitted call retains its resolved immutable theory; later calls select again.
+
+States of a call
+----------------
+`BridgeCallTransitions` in the library is the interface for the states of a call; the JFR
+events in `isabelle.mcp.events` are the production version, and a test uses one with a
+queue. The thread that calls `PideBridge.call` waits there until the call has ended, so
+this thread calls all transitions, after the bridge has released its monitor. No queue
+of steps is needed, unlike for requests.

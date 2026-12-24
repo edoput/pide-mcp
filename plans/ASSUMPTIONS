@@ -135,6 +135,7 @@ pide_bridge#T8          bridge,ml-unit,scala-unit  Unsupported revisions, unknow
 pide_bridge#T9          bridge,ml-unit            Retained tools, run_tool and check_context operations register in MCP_Tools, reject duplicate registration and use the common executor and production
 pide_bridge#T10         bridge,scala-unit         Bootstrap creates the private live PIDE wrapper importing exactly the -T selected image/source theory, and waits for successful final end before bound
 pide_bridge#T12         bridge,ml-unit,scala-unit  A serialized reply of exactly maxReplyBytes succeeds, while a larger operation result becomes a small correlated TooLarge reply before protocol public
+pide_bridge#T13         scala-unit                An admitted call is Preparing, then Sent if the transport takes it, and has exactly one end, also when its reply comes during the send or when its thr
 plan_format#A1          tooling-unit              A plan has one canonical machine-readable value for every field used by a gate.  Markdown may explain a field but cannot override it.
 plan_format#A2          tooling-unit              YAML is parsed safely and duplicate keys are rejected before schema or semantic validation.
 plan_format#A3          tooling-unit              A plan remains readable without custom rendering: the frontmatter is short structured data and the body is ordinary Markdown.
