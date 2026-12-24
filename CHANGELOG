@@ -1,3 +1,18 @@
+2026-12-24 — the server quits when the prover dies
+==================================================
+
+Before, a server whose prover had died kept running. A tool call then waited for its
+timeout, or verify could report on an old text. Now the server ends each request in
+flight with the error -32003 and exits with code 2. During the start, the death of the
+prover is a failed start, and so is a prover that is not up after 60 s.
+
+If the stop blocks, the server ends itself 5 s after the death. The recording of that
+run is lost, and its file stays empty.
+
+The input is now read by its own thread, and the main thread waits for its messages and
+for the death of the prover. A client sees no other change.
+New decision D-2026-12-24-prover-death. Refines D-2026-12-23-server-state.
+
 2026-12-23 — an internal error has one line on stderr
 =====================================================
 

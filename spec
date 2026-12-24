@@ -215,7 +215,7 @@ The server process has one explicit state: Starting with a stage, Ready, Start f
 Quitting with a cause, and Stopped with an exit code. The readiness that a client sees
 is a view of it. After a failed start the server serves until the client closes its
 input. The server enters Quitting before it waits for the requests in flight, and
-these still use the prover.
+these still use the prover, unless the prover died.
 
 Each state is one Java Flight Recorder event with a duration, isabelle.mcp.ServerState.
 It is written when the server leaves the state, and names the next state with its stage
@@ -232,6 +232,29 @@ belongs to the client.
 The states and the ways out of them are an interface of the server: each state is an
 object, and its methods are the transitions. The events are one implementation of it,
 in the package isabelle.mcp.events. A test uses another one, to wait for a state.
+
+Death of the prover
+-------------------
+id: D-2026-12-24-prover-death
+When the prover dies, its document is lost, so the server does not start it again. A
+Ready server quits. It takes no more requests, ends every request in flight with one
+error, closes its output, writes the cause to stderr and exits with code 2. The error has
+the code -32003 and the data {"reason": "proverDied", "returnCode": N}, where N is the
+return code of the prover. A tool that finds the prover dead gives the same error. A
+normal stop of the prover is not a death.
+
+A server that is still Starting goes to Start failed and serves until the client closes
+its input, as after any other failed start. A prover that is not up 60 s after its start
+is a failed start too, because PIDE does not announce every death during the start. The
+time to build a heap does not count.
+
+The stop can block, for example when the client does not read its replies. So 5 s after
+the death the server ends itself, also with code 2. It then does not save its recording.
+
+One thread reads the input. The main thread receives its messages and the message that
+the prover died from one queue, and handles one at a time. The reader waits until its
+message is handled, so a client cannot fill the memory of the server. A request that is
+read but not yet handled when the server quits gets no reply.
 
 States of a request and its worker
 ----------------------------------
