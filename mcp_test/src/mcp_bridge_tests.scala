@@ -525,10 +525,13 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
   }
 
   /* A theory whose processing reliably outlasts the wait bound. An ML sleep is
-     deterministic where a "slow proof" would be fragile. */
+     deterministic where a "slow proof" would be fragile.  The system message
+     is for await_ml_started. */
+  private def slow_started(name: String): String = name + " started"
   private def slow_theory(name: String, seconds: Int): String =
     "theory " + name + "\nimports \"MCP-Tools.MCP_Tools\"\nbegin\n" +
-      "ML \\<open>Time.sleep (Time.fromSeconds " + seconds + ")\\<close>\nend\n"
+      "ML \\<open>Output.system_message " + quote(slow_started(name)) + "; " +
+      "Time.sleep (Time.fromSeconds " + seconds + ")\\<close>\nend\n"
 
   /* The soundness obligation. Use_Theories_Result.ok is `failed == 0`, and
      Headless returns every node when it stops early -- so a theory that never
@@ -581,9 +584,9 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
       val cancellation = new Test_Cancellation
       val ctx = new Tool_Context("test", cancellation, Time.seconds(60))
       val started = Time.now()
-      val checking =
+      val checking = await_ml_started(slow_started("SlowCancel")) {
         Future.fork(read_and_verify(session, thy_path(dir, "SlowCancel"), ctx))
-      Thread.sleep(1000)
+      }
       assert(!checking.is_finished, "the slow fixture finished before cancellation")
       cancellation.cancel()
       val result = checking.join
@@ -905,11 +908,13 @@ class MCP_Run_Tool_Async_Tests
       case value: RequestRegistry.Admitted => value
       case other => fail("could not admit direct cancellation fixture: " + other)
     }
+    val started = new CountDownLatch(1)
     val slow = Future.fork(session.direct_cancellable(admitted.cancellation) {
+      started.countDown()
       Thread.sleep(5000)
       "unexpected completion"
     })
-    Thread.sleep(100)
+    assert(started.await(10, TimeUnit.SECONDS), "slow direct fixture did not start")
     assert(!slow.is_finished, "slow direct fixture completed before cancellation")
 
     val before = Time.now()
@@ -962,9 +967,12 @@ class MCP_Run_Tool_Async_Tests
       kernel.handle(request(Some("init"), "initialize",
         Some(JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value))))
       kernel.handle(request(None, "notifications/initialized"))
-      kernel.handle(request(Some("slow"), "tools/call",
-        Some(JSON.Object("name" -> "capture_slow", "arguments" -> JSON.Object()))))
-      Thread.sleep(100)
+      val started = "live kernel cancellation started"
+      await_ml_started(started) {
+        kernel.handle(request(Some("slow"), "tools/call",
+          Some(JSON.Object("name" -> "capture_slow_signal",
+            "arguments" -> JSON.Object("started" -> started)))))
+      }
       assert(!plane.written.exists(line =>
         JSON.Format.unapply(line).flatMap(JSON.string(_, "id")).contains("slow")),
         "slow tool completed before cancellation")
@@ -1137,13 +1145,18 @@ class MCP_Bridge_Shutdown_Tests
   spec_test("backend stop cancels every pending bridge and joins direct Scala work",
       covers = List("pide_bridge#T6", "connection_kernel#T4", "connection_kernel#T11", "connection_kernel#T12")) {
     val testTheory = expect_ok(session.root_context(Tool_Context.detached))
-    val pending = Future.fork(session.ml_run(
-      Tool_Context.detached, "MCP_Tools_Tests.capture_slow", JSON.Object.empty, testTheory))
+    val directStarted = new CountDownLatch(1)
     val direct = Future.fork(session.direct_cancellable(McpApplication.Cancellation.Never) {
+      directStarted.countDown()
       Thread.sleep(5000)
       "unexpected completion"
     })
-    Thread.sleep(100)
+    assert(directStarted.await(10, TimeUnit.SECONDS), "direct fixture did not start")
+    val started = "backend stop started"
+    val pending = await_ml_started(started) {
+      Future.fork(session.ml_run(Tool_Context.detached, "MCP_Tools_Tests.capture_slow_signal",
+        JSON.Object("started" -> started), testTheory))
+    }
     assert(!pending.is_finished && !direct.is_finished,
       "shutdown fixtures completed before backend stop")
 

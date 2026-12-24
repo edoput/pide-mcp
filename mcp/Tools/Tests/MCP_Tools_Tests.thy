@@ -564,6 +564,13 @@ mcp_tool capture_announced (description \<open>sends a system message, which is 
   = capture \<open>fn _ => fn {x} => (Output.system_message ("announced " ^ x); writeln x)\<close>
   (annotations mutating)
 
+mcp_tool capture_slow_signal (description \<open>capture_slow for the tests that cancel or stop
+    running work: first it sends its input as a system message\<close>)
+  for started \<open>message text, unique to the test\<close> :: "string"
+  = capture \<open>fn _ => fn {started} =>
+    (Output.system_message started; Time.sleep (Time.fromReal 2.0); writeln "slow done")\<close>
+  (annotations mutating)
+
 ML \<open>
 val context = Context.Proof \<^context>;
 
