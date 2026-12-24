@@ -39,3 +39,15 @@ def case_eof_drain() -> int:
     from mcp.test import repro_connection_kernel
 
     return repro_connection_kernel.run_eof_drain()
+
+
+@e2e_test(
+    name="the server quits when its prover dies, also for a client that does not read",
+    entrypoint="mcp/test/repro_connection_kernel.py",
+    covers=("server_state#T11",),
+    timeout_seconds=900,
+)
+def case_prover_death() -> int:
+    from mcp.test import repro_connection_kernel
+
+    return repro_connection_kernel.run_prover_death()

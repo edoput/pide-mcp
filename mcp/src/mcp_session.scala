@@ -96,6 +96,10 @@ object MCP_Session {
     extends RuntimeException("PIDE bridge call timed out after " +
       (delay.toNanos.toDouble / 1000000000.0) + " seconds")
 
+  /* A tool that finds the prover dead gives the same reply as the death itself. */
+  final case class Prover_Died(rc: Int)
+    extends RuntimeException("The prover died, return code " + rc)
+
   private[mcp] object MCP_Root_Document {
     /** The caller resolves the configured import once. Every input gets a fresh
       * live wrapper; image and source inputs differ only in their import text.
@@ -418,7 +422,8 @@ object MCP_Session {
     theory: String,
     bridgeProfile: McpBridgeProfile,
     progress: Progress = new Progress,
-    on_stage: String => Unit = _ => ()
+    on_stage: String => Unit = _ => (),
+    prover_died: Process_Result => Unit = _ => ()
   ): MCP_Session = {
     on_stage("session source dependencies")
     val resources = MCP_Server.startup_step("session source dependencies",
@@ -447,7 +452,7 @@ object MCP_Session {
     val session = MCP_Server.startup_step("prover startup",
       "Isabelle prover for session " + quote(session_name) + " did not start") {
       report_heap_inputs(resources, progress)
-      resources.start_session(progress = progress)
+      resources.start_session(progress = progress, prover_died = prover_died)
     }
     val models = new MCP_Document_Models(session)
     var ownedSession: Option[MCP_Session] = None
@@ -1094,8 +1099,8 @@ class MCP_Session private(
      PIDE reuses evaluations where their command and dependency state permit.
      The result identifies the captured text, not live disk. */
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
-      show: Set[Verify_Report.Show]): MCP_Session.Result =
-    capture_theory("verify", file_path) {
+      show: Set[Verify_Report.Show]): MCP_Session.Result = {
+    val result = capture_theory("verify", file_path) {
       serialized_theory_mutation(ctx.progress, file_path) { node =>
         if (is_image_node(node)) {
           /* Nothing to check: the prover has it from the heap already. Say so,
@@ -1109,6 +1114,11 @@ class MCP_Session private(
         else verify_result(ctx, node, expected_revision, show)
       }
     }
+    /* PIDE drops an edit in silence once the session is Terminated, so the result can
+       belong to an older text. */
+    prover_exit.foreach(exit => throw MCP_Session.Prover_Died(exit.rc))
+    result
+  }
 
   /* wave 3 library discovery tools: pure functions over structure/deps
      maps and store (no prover) */
@@ -1221,11 +1231,18 @@ class MCP_Session private(
     }
   }
 
+  private def prover_exit: Option[Process_Result] =
+    session.phase match {
+      case Session.Terminated(result) => Some(result)
+      case _ => None
+    }
+
   def stop(): Unit = {
     val direct_operations = begin_direct_shutdown()
     try {
       direct_operations.foreach(_.interrupt())
-      try {
+      /* A prover that has ended does not acknowledge the drain. */
+      if (prover_exit.isEmpty) try {
         bridge.beginStop() match {
           case BridgeDrainOutcome.Failed(failure) =>
             Output.warning("PIDE bridge drain failed: " + failure.message +

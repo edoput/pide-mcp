@@ -22,6 +22,7 @@ object JsonRpc {
     val Rejected = -32000
     val Overloaded = -32001
     val RequestTimedOut = -32002
+    val ProverDied = -32003
   }
 
   sealed trait Envelope

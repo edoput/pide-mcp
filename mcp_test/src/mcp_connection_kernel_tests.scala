@@ -1597,6 +1597,88 @@ class MCP_Connection_Kernel_Tests extends MCP_Suite {
     assertEquals(transitions.request_states(shut_down, 2), List("Admitted", "Shut down"))
   }
 
+  private val failure =
+    JSON.Object("code" -> -32003L, "message" -> "gone", "data" -> JSON.Object("n" -> 1L))
+
+  spec_test("one error ends every request in flight, also in a batch",
+      covers = List("connection_kernel#T14")) {
+    val plane = new ScriptedDataPlane(Nil)
+    val transitions = new Request_Queue
+    val app = new McpApplication {
+      def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+        /* Its late result must not reach the client. */
+        val cancelled = Future.promise[Unit]
+        ctx.cancellation.onCancel(() => cancelled.fulfill(()))
+        cancelled.join
+        McpApplication.Outcome.Result(JSON.Object("late" -> true))
+      }
+    }
+    val scheduler = new BoundedConcurrentScheduler(3, "kernel-cancel-all-worker")
+    val connection = kernelWith(plane, scheduler, 3, app, shutdownDrain = 5.0,
+      transitions = transitions)
+    ready(connection)
+    val before = plane.written.length
+    connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
+      RequestId.string("single")))
+    connection.handle(RevisionRules.Batch(List(
+      request(Some("one"), "tools/list"), request(Some("two"), "tools/list"))))
+    val ids = List("single", "one", "two").map(RequestId.string)
+    for (id <- ids) assertEquals(transitions.request_states(id, 2), List("Admitted", "Running"))
+
+    connection.cancelAll(failure)
+    connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList,
+      RequestId.string("later")))
+    for (id <- ids) {
+      assertEquals(transitions.request(id), "Shut down")
+      transitions.await_free(id)
+    }
+    assert(connection.drainAndClose().drained)
+
+    val replies = plane.written.drop(before).flatMap(JSON.Format.unapply)
+    val (batches, singles) = replies.partition(_.isInstanceOf[List[_]])
+    assertEquals(batches.length, 1)
+    val errors = (batches.head.asInstanceOf[List[JSON.T]] ::: singles)
+      .map(reply => get_string(reply, "id") -> get(reply, "error")).toMap
+    assertEquals(errors.keySet, Set("single", "one", "two", "later"))
+    for (id <- List("single", "one", "two")) assertEquals(errors(id), failure)
+    assertEquals(get(errors("later"), "code"), RevisionRules.InvalidRequest.toLong)
+  }
+
+  spec_test("a request that completes while all requests end has one reply",
+      covers = List("connection_kernel#T14")) {
+    import java.util.concurrent.{CyclicBarrier, TimeUnit}
+
+    for (_ <- 1 to 200) {
+      val plane = new ScriptedDataPlane(Nil)
+      val both = new CyclicBarrier(2)
+      val app = new McpApplication {
+        def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+          both.await(5, TimeUnit.SECONDS)
+          McpApplication.Outcome.Result(JSON.Object())
+        }
+      }
+      val transitions = new Request_Queue
+      val connection = kernelWith(plane, new BoundedConcurrentScheduler(1, "kernel-end-race"),
+        1, app, shutdownDrain = 5.0, transitions = transitions)
+      ready(connection)
+      val before = plane.written.length
+      val id = RequestId.string("race")
+      connection.handle(RevisionRules.Application(McpApplication.Operation.ToolsList, id))
+      both.await(5, TimeUnit.SECONDS)
+      connection.cancelAll(failure)
+      assert(connection.drainAndClose().drained)
+      transitions.await_free(id)
+
+      val end = transitions.request_states(id, 3).last
+      plane.written.drop(before).flatMap(JSON.Format.unapply) match {
+        case List(reply) =>
+          val expected = if (end == "Shut down") "error" else "result"
+          assert(JSON.value(reply, expected).isDefined, end + ": " + reply)
+        case replies => fail("expected one reply: " + replies)
+      }
+    }
+  }
+
   spec_test("a blocked transition holds no lock of the kernel, and the order stays",
       covers = List("connection_kernel#T13")) {
     import java.util.concurrent.{CountDownLatch, TimeUnit}

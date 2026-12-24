@@ -35,6 +35,8 @@ class Client:
             env=environment,
         )
         self.replies: queue.Queue[str] = queue.Queue()
+        self.reading = threading.Event()
+        self.reading.set()
         self.notifications: list[dict[str, Any]] = []
         self.pending_replies: dict[str, dict[str, Any]] = {}
         self.next_id = 0
@@ -46,9 +48,14 @@ class Client:
     def _read(self) -> None:
         assert self.proc.stdout is not None
         for line in self.proc.stdout:
+            self.reading.wait()
             line = line.strip()
             if line:
                 self.replies.put(line)
+
+    def stop_reading(self) -> None:
+        """Leave the output of the server in its pipe, until close."""
+        self.reading.clear()
 
     def send(
         self, method: str, params: Any = None, notification: bool = False
@@ -203,6 +210,7 @@ class Client:
                 self.proc.wait()
                 raise
             finally:
+                self.reading.set()
                 self.reader.join(timeout=2)
             self.closed_returncode = result
             return result

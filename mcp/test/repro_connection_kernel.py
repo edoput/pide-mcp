@@ -20,6 +20,7 @@ from typing import Any, Callable
 import uuid
 
 from mcp.test.e2e.client import Client, wait_for_ready
+from mcp.test.e2e.processes import wait_for_process_exit
 from tools.isabelle_launcher import project_invocation
 
 
@@ -406,10 +407,66 @@ def run_eof_drain() -> int:
     return 0
 
 
+def run_prover_death() -> int:
+    """The prover kills itself, with a client that reads and with one that does not."""
+    for reads in (True, False):
+        with (
+            tempfile.TemporaryDirectory(prefix="mcp_death_e2e_", dir=PROJECT_ROOT) as fixture,
+            tempfile.TemporaryFile(mode="w+") as stderr,
+        ):
+            client, tools = _test_server(max_in_flight=3, stderr=stderr.fileno())
+            try:
+                def read(name: str, body: str) -> dict[str, Any]:
+                    """Arguments that read a new theory.  The prover then checks it too."""
+                    path = Path(fixture) / f"{name}.thy"
+                    path.write_text(
+                        f"theory {name}\n  imports Pure\nbegin\n{body}\nend\n",
+                        encoding="utf-8",
+                    )
+                    return {"name": "read_theory", "arguments": {"file_path": str(path)}}
+
+                if reads:
+                    slow = {"name": tools["slow"], "arguments": {}}
+                    in_flight = [client.send("tools/call", slow) for _ in range(2)]
+                else:
+                    # The client takes one more line.  The second reply is larger than the
+                    # pipe, so its writer blocks.
+                    large = read("Large", "\n".join(["(* " + "x" * 300 + " *)"] * 1900))
+                    client.stop_reading()
+                    for _ in range(2):
+                        client.send("tools/call", large)
+                client.send("tools/call", read(
+                    "Deadly",
+                    'ML \\<open>val pid = hd (space_explode " " '
+                    '(File.read (Path.explode "/proc/self/stat"))); '
+                    'Isabelle_System.bash ("kill -KILL " ^ pid)\\<close>',
+                ))
+                assert wait_for_process_exit(client.proc.pid, 60), "the server still runs"
+            finally:
+                returncode = client.close(timeout=30)
+            stderr.seek(0)
+            log = stderr.read()
+            assert returncode == 2, (returncode, log)
+            assert "prover died, return code 137" in log, log
+            assert ("did not stop within 5 s" in log) == (not reads), log
+            if reads:
+                replies = [
+                    value for value in client.drain_json() if value.get("id") in in_flight
+                ]
+                assert sorted(value["id"] for value in replies) == sorted(in_flight), replies
+                for value in replies:
+                    assert value["error"]["code"] == -32003, value
+                    assert value["error"]["data"] == {
+                        "reason": "proverDied", "returnCode": 137,
+                    }, value
+    return 0
+
+
 CASES: dict[str, Callable[[], int]] = {
     "lifecycle": run_lifecycle_readiness,
     "cancellation-batch": run_cancellation_and_batches,
     "eof": run_eof_drain,
+    "prover-death": run_prover_death,
 }
 
 

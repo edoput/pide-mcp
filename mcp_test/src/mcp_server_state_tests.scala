@@ -10,7 +10,7 @@ import isabelle._
 import isabelle.mcp.events.{ServerStateEvent, Server_State_Events}
 
 import java.nio.file.Files
-import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
+import java.util.concurrent.{CyclicBarrier, LinkedBlockingQueue, TimeUnit}
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import scala.jdk.CollectionConverters._
@@ -156,6 +156,83 @@ class MCP_Server_State_Tests extends MCP_Suite {
     assertEquals(transitions.await(), "Quitting: input closed")
     assertEquals(transitions.await(), "Stopped")
     assert(boot.join)
+  }
+
+  spec_test("the death of the prover quits a ready server, and fails a start",
+      covers = List("server_state#T8")) {
+    val died = Quit_Cause.Prover_Died(137)
+    def after(prepare: MCP_Server.Startup_Readiness => Unit): (Boolean, List[String], Server_State) = {
+      val startup = new MCP_Server.Startup_Readiness("root processing")
+      prepare(startup)
+      var quits = false
+      val messages = warnings(progress => quits = startup.prover_died(137, progress))
+      (quits, messages, startup.state)
+    }
+    def ready(startup: MCP_Server.Startup_Readiness): Unit =
+      assert(startup.publish_ready(new Fake_Backend))
+
+    after(_ => ()) match {
+      case (false, List(message), Server_State.Start_Failed(problem: MCP_Server.Startup_Error)) =>
+        assertEquals(problem.stage, "root processing")
+        assertEquals(problem.diagnostic, died.text)
+        assertEquals(message, problem.render)
+      case other => fail("Starting: " + other)
+    }
+    after(ready) match {
+      case (true, Nil, Server_State.Quitting(cause, Server_State.Ready(_))) =>
+        assertEquals(cause, died)
+      case other => fail("Ready: " + other)
+    }
+    after(_.fail(ERROR("bad root"))) match {
+      case (false, Nil, Server_State.Start_Failed(problem: MCP_Server.Startup_Error)) =>
+        assertEquals(problem.diagnostic, "bad root")
+      case other => fail("Start failed: " + other)
+    }
+    after { startup => ready(startup); startup.quit(Quit_Cause.Input_Closed) } match {
+      case (false, Nil, Server_State.Quitting(cause, _)) =>
+        assertEquals(cause, Quit_Cause.Input_Closed)
+      case other => fail("Quitting: " + other)
+    }
+  }
+
+  spec_test("a prover that dies while the start ends gives one of the two states",
+      covers = List("server_state#T8")) {
+    /** Both at the same time, many times. */
+    def race(ends: (MCP_Server.Startup_Readiness, Progress) => Unit)(
+      check: (Boolean, List[String], Server_State) => Unit
+    ): Unit =
+      for (_ <- 1 to 200) {
+        val startup = new MCP_Server.Startup_Readiness("root processing")
+        val messages = Synchronized(List.empty[String])
+        val progress = new Progress {
+          override def output(out: Progress.Output): Unit =
+            messages.change(out.map(_.message.text) ::: _)
+        }
+        val both = new CyclicBarrier(2)
+        val start = Future.fork { both.await(); ends(startup, progress) }
+        both.await()
+        val quits = startup.prover_died(137, progress)
+        start.join
+        check(quits, messages.value, startup.state)
+      }
+
+    val backends = Synchronized(List.empty[Fake_Backend])
+    race { (startup, _) =>
+      val backend = new Fake_Backend
+      backends.change(backend :: _)
+      startup.publish_ready(backend)
+    } {
+      case (true, Nil, Server_State.Quitting(_, Server_State.Ready(_))) =>
+        assert(!backends.value.head.stopped)
+      case (false, List(_), Server_State.Start_Failed(_)) =>
+        assert(backends.value.head.stopped, "nobody stopped the backend that came too late")
+      case other => fail(other.toString)
+    }
+    race((startup, progress) => startup.report_failure(ERROR("bad root"), progress)) {
+      case (false, List(message), Server_State.Start_Failed(problem: MCP_Server.Startup_Error)) =>
+        assertEquals(message, problem.render)
+      case other => fail(other.toString)
+    }
   }
 
   spec_test("a recording that cannot start or be saved gives one warning and no exception",

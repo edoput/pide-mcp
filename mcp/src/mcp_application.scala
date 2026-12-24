@@ -10,6 +10,7 @@ package isabelle.mcp.application
 import isabelle._
 import isabelle.mcp.{Tool, MCP_Backend, MCP_Server, MCP_Session, Tool_Context}
 import isabelle.mcp.pide.BridgeCancellation
+import isabelle.mcp.protocol.JsonRpc
 import scala.concurrent.duration.FiniteDuration
 
 
@@ -36,7 +37,16 @@ object McpApplication {
     final case class Result(value: JSON.T) extends Outcome
     final case class InvalidParams(message: String) extends Outcome
     final case class TimedOut(delay: FiniteDuration) extends Outcome
+    /** @param error the error object of the reply */
+    final case class Failed(error: JSON.Object.T) extends Outcome
   }
+
+  /** The error object for each request that the death of the prover ends. */
+  def prover_died(rc: Int): JSON.Object.T =
+    JSON.Object(
+      "code" -> JsonRpc.ErrorCode.ProverDied,
+      "message" -> "The prover died",
+      "data" -> JSON.Object("reason" -> "proverDied", "returnCode" -> rc))
 
   /* The kernel supplies a connection-owned implementation.  Application code
      can observe the signal or register cooperative cleanup, but cannot trigger
@@ -182,5 +192,6 @@ private[application] final class IsabelleMcpApplication(
     }
     catch {
       case MCP_Session.BridgeTimedOut(delay) => Outcome.TimedOut(delay)
+      case MCP_Session.Prover_Died(rc) => Outcome.Failed(McpApplication.prover_died(rc))
     }
 }

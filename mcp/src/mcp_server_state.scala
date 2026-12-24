@@ -6,6 +6,7 @@ The states of the server process, and the ways out of each state.
   Starting | Ready | Start_Failed -> Quitting(cause) -> Stopped(exit code)
 
 After a failed start the server still serves, until the client closes its input.
+The death of the prover leads from Ready to Quitting, and from Starting to Start_Failed.
 MCP_Server.Startup_Readiness holds the current state and makes the changes.
 events/server_state_events.scala records the states.
 */
@@ -22,6 +23,7 @@ enum Quit_Cause(val text: String) {
   case Connection_Failed extends Quit_Cause("connection failed")
   case Start_Failed extends Quit_Cause("start failed")
   case Interrupted extends Quit_Cause("interrupted")
+  case Prover_Died(rc: Int) extends Quit_Cause("prover died, return code " + rc)
 }
 
 

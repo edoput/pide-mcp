@@ -5,7 +5,7 @@ One-shot composition root and serve loop for one logical MCP connection.
 
 package isabelle.mcp
 
-import isabelle.{Exn, Future, Isabelle_Thread, Mailbox, Path, Progress, Promise, Time,
+import isabelle.{ERROR, Exn, Future, Isabelle_Thread, Mailbox, Path, Progress, Promise, Time,
   error, quote, split_lines}
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.connection._
@@ -24,6 +24,7 @@ private[mcp] enum Server_Message {
   case Input_Closed
   case Input_Failed(exn: Throwable)
   case Connection_Closed
+  case Prover_Died(rc: Int)
 }
 
 
@@ -32,7 +33,8 @@ private[mcp] final class ConnectionRuntime private (
   progress: Progress,
   onQuit: Quit_Cause => Unit,
   onShutdown: () => Unit,
-  messages: Mailbox[Server_Message]
+  messages: Mailbox[Server_Message],
+  onProverDied: Int => Boolean
 ) {
   import Server_Message._
 
@@ -66,6 +68,8 @@ private[mcp] final class ConnectionRuntime private (
       case Input_Closed :: _ => Quit_Cause.Input_Closed
       case Input_Failed(exn) :: _ => throw exn
       case Connection_Closed :: _ => Quit_Cause.Connection_Closed
+      case Prover_Died(rc) :: rest =>
+        if (onProverDied(rc)) Quit_Cause.Prover_Died(rc) else process(rest)
     }
 
   def serve(): Unit = {
@@ -85,6 +89,12 @@ private[mcp] final class ConnectionRuntime private (
     }
     finally {
       onQuit(cause)
+      cause match {
+        case Quit_Cause.Prover_Died(rc) =>
+          connection.cancelAll(McpApplication.prover_died(rc))
+          failure = Some(ERROR("mcp_server: " + cause.text))
+        case _ =>
+      }
       /* The kernel owns the one terminal deadline and response-write barrier.
          Backend teardown is deliberately sequenced afterward. */
       val policy = connection.policy
@@ -127,10 +137,13 @@ private[mcp] object ConnectionRuntime {
     onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     policy: ConnectionPolicy,
-    serverInfo: ConnectionKernel.ServerInfo
+    serverInfo: ConnectionKernel.ServerInfo,
+    messages: Mailbox[Server_Message],
+    onProverDied: Int => Boolean
   ): ConnectionRuntime =
     production(readiness, StdioDataPlane.standard(), progress, sessionName, sessionDirs,
-      theory, installChangedSender, onQuit, onShutdown, policy, serverInfo)
+      theory, installChangedSender, onQuit, onShutdown, policy, serverInfo,
+      messages, onProverDied)
 
   def buffered(
     readiness: () => McpApplication.Readiness,
@@ -147,7 +160,8 @@ private[mcp] object ConnectionRuntime {
     serverInfo: ConnectionKernel.ServerInfo
   ): ConnectionRuntime =
     production(readiness, new BufferedDataPlane(input, output), progress, sessionName,
-      sessionDirs, theory, installChangedSender, onQuit, onShutdown, policy, serverInfo)
+      sessionDirs, theory, installChangedSender, onQuit, onShutdown, policy, serverInfo,
+      Mailbox(), _ => true)
 
   private def production(
     readiness: () => McpApplication.Readiness,
@@ -160,7 +174,9 @@ private[mcp] object ConnectionRuntime {
     onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
     policy: ConnectionPolicy,
-    serverInfo: ConnectionKernel.ServerInfo
+    serverInfo: ConnectionKernel.ServerInfo,
+    messages: Mailbox[Server_Message],
+    onProverDied: Int => Boolean
   ): ConnectionRuntime = {
     val application = isabelleApplication(readiness, sessionName, sessionDirs, theory)
     val rules = new Mcp2025RevisionRules
@@ -173,7 +189,8 @@ private[mcp] object ConnectionRuntime {
         log = message => progress.echo_error_message("mcp_server: " + message))
 
     compose(policy, dataPlane, rules, scheduler, deadlines, application,
-      invariantPolicy, progress, installChangedSender, onQuit, onShutdown, serverInfo)
+      invariantPolicy, progress, installChangedSender, onQuit, onShutdown, serverInfo,
+      messages, onProverDied)
   }
 
   /* Package-visible test composition uses the same root with deterministic
@@ -191,9 +208,10 @@ private[mcp] object ConnectionRuntime {
     installChangedSender: (String => Unit) => Unit,
     onQuit: Quit_Cause => Unit,
     onShutdown: () => Unit,
-    serverInfo: ConnectionKernel.ServerInfo
+    serverInfo: ConnectionKernel.ServerInfo,
+    messages: Mailbox[Server_Message] = Mailbox(),
+    onProverDied: Int => Boolean = _ => true
   ): ConnectionRuntime = {
-    val messages = Mailbox[Server_Message]()
     lazy val kernel: ConnectionKernel = {
       val registry = new RequestRegistry(invariantPolicy(() => kernel.close()))
       ConnectionKernel(
@@ -221,6 +239,6 @@ private[mcp] object ConnectionRuntime {
       }
     }
 
-    new ConnectionRuntime(connection, progress, onQuit, onShutdown, messages)
+    new ConnectionRuntime(connection, progress, onQuit, onShutdown, messages, onProverDied)
   }
 }

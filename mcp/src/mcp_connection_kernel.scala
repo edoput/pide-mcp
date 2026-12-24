@@ -301,6 +301,27 @@ final class ConnectionKernel private (
     finally onClose()
   }
 
+  /* Ends every request in flight with the same error, and admits no more.  A request
+     that completes at the same moment has one reply, its result or this error.  The
+     drain that follows waits only for replies that are being written. */
+  def cancelAll(error: JSON.Object.T): Unit = {
+    beginClosing()
+    val (cancelled, steps) = terminalLock.synchronized {
+      val prepared = registry.prepareShutdown()
+      responseWrites += prepared.result.length
+      cancelAllDeadlines()
+      terminalLock.notifyAll()
+      (prepared, shutDownSteps(prepared.result))
+    }
+    cancelled.deliver()
+    steps.foreach(_.deliver())
+    for (request <- cancelled.result) {
+      try completionSink(request.id, DirectSink).response(failedResponse(request.id, error))
+      catch { case NonFatal(exn) if !Exn.is_interrupt(exn) => () }
+      finally finishResponseWrite()
+    }
+  }
+
   /* One configured shutdown deadline covers both admitted work and a response
      that has won terminal ownership but is still inside DataPlane.send. */
   def drainAndClose(): ConnectionKernel.DrainResult = {
@@ -499,6 +520,9 @@ final class ConnectionKernel private (
           case McpApplication.Outcome.InvalidParams(message) =>
             (RequestRegistry.WorkerDisposition.ApplicationError,
               errorResponse(request.id, RevisionRules.InvalidParams, message))
+          case McpApplication.Outcome.Failed(error) =>
+            (RequestRegistry.WorkerDisposition.ApplicationError,
+              failedResponse(request.id, error))
           case McpApplication.Outcome.TimedOut(_) =>
             timeout(request)
             return
@@ -719,6 +743,9 @@ final class ConnectionKernel private (
 
   private def errorResponse(id: RequestId, code: Int, message: String): JSON.Object.T =
     RevisionRules.error(id.json, code, message)
+
+  private def failedResponse(id: RequestId, error: JSON.Object.T): JSON.Object.T =
+    JSON.Object("jsonrpc" -> "2.0", "id" -> id.json, "error" -> error)
 
   private def overloadResponse(id: RequestId): JSON.Object.T =
     JSON.Object("jsonrpc" -> "2.0", "id" -> id.json,

@@ -129,10 +129,12 @@ object Tool {
     def run(ctx: Tool_Context): Exn.Result[A] =
       capture_all { ctx.progress.expose_interrupt(); Exn.release(tool(ctx)) }
 
-    /** Run, turning a cancelled or failed operation into a tool reply. */
+    /** Run, turning a cancelled or failed operation into a tool reply.  The death of the
+      * prover is no reply of a tool; McpApplication gives its error. */
     def result(ctx: Tool_Context)(render: A => MCP_Session.Result): MCP_Session.Result =
       tool.run(ctx) match {
         case Exn.Res(a) => render(a)
+        case Exn.Exn(exn: MCP_Session.Prover_Died) => throw exn
         case Exn.Exn(exn) =>
           if (Exn.is_interrupt(exn)) MCP_Session.Error("Cancelled")
           else MCP_Session.Error(MCP_Server.plain_message(exn))

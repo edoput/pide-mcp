@@ -278,6 +278,8 @@ object MCP_Server {
           Some(RPC.error(id, RPC.INVALID_PARAMS, message))
         case McpApplication.Outcome.TimedOut(_) =>
           Some(RPC.error(id, ConnectionKernel.RequestTimedOut, "Request timed out"))
+        case McpApplication.Outcome.Failed(error) =>
+          Some(JSON.Object("jsonrpc" -> "2.0", "id" -> id, "error" -> error))
       }
 
     private def execute(
@@ -448,8 +450,11 @@ object MCP_Server {
     }
 
     def report_failure(exn: Throwable, progress: Progress): Startup_Error = {
-      val problem = fail(exn)
-      progress.echo_error_message(problem.render)
+      val (problem, first) = transition_lock.synchronized {
+        val first = current.isInstanceOf[Server_Transitions.Starting]
+        (fail(exn), first)
+      }
+      if (first) progress.echo_error_message(problem.render)
       problem
     }
 
@@ -490,6 +495,22 @@ object MCP_Server {
           move(Server_State.Quitting(cause, state.serving)) { serving.quitting(cause) }
         case _ =>
       }
+    }
+
+    /** From Ready to Quitting, from Starting to Start_Failed, otherwise no change.
+      *
+      * @return whether the server quits */
+    def prover_died(rc: Int, progress: Progress): Boolean = {
+      val cause = Quit_Cause.Prover_Died(rc)
+      val (quits, problem) = transition_lock.synchronized {
+        current match {
+          case _: Server_Transitions.Ready => quit(cause); (true, None)
+          case _: Server_Transitions.Starting => (false, Some(fail(ERROR(cause.text))))
+          case _ => (false, None)
+        }
+      }
+      problem.foreach(problem => progress.echo_error_message(problem.render))
+      quits
     }
 
     /* After quit, no backend can become ready any more. */
@@ -618,18 +639,29 @@ object MCP_Server {
     policy: ConnectionPolicy,
     progress: Progress
   ): Unit = {
-    Future.fork {
+    val messages = Mailbox[Server_Message]()
+    val boot = Future.fork {
       Exn.capture {
         startup.step("image preparation/build") {
           MCP_Session.build(options, session_name, session_dirs, progress)
         }
         MCP_Session.boot(options, session_name, session_dirs, theory,
-          McpBridgeProfile.base, progress, on_stage = startup.enter)
+          McpBridgeProfile.base, progress, on_stage = startup.enter,
+          prover_died = { exit =>
+            messages.send(Server_Message.Prover_Died(exit.rc))
+            force_exit(exit.rc, startup, progress)
+          })
       } match {
         case Exn.Res(session) =>
           if (startup.publish_ready(session)) progress.echo("MCP server ready")
         case Exn.Exn(exn) => startup.report_failure(exn, progress)
       }
+    }
+
+    def prover_died(rc: Int): Boolean = {
+      val quits = startup.prover_died(rc, progress)
+      if (!quits) boot.cancel()
+      quits
     }
 
     progress.echo(
@@ -639,6 +671,24 @@ object MCP_Server {
       sessionName = session_name, sessionDirs = session_dirs, theory = theory,
       installChangedSender = startup.install_changed_sender,
       onQuit = startup.quit, onShutdown = () => startup.stop_backend(), policy = policy,
-      serverInfo = ConnectionKernel.ServerInfo(server_name, server_version)).serve()
+      serverInfo = ConnectionKernel.ServerInfo(server_name, server_version),
+      messages = messages, onProverDied = prover_died).serve()
   }
+
+  /* The normal stop can wait for a client that does not read its replies, or for a tool
+     that does not end.  The client may not read stderr either, so the exit waits at most
+     1 s for its line.  After a failed start the server goes on. */
+  private def force_exit(rc: Int, startup: Startup_Readiness, progress: Progress): Unit =
+    Isabelle_Thread.fork(name = "mcp-force-exit", daemon = true) {
+      Time.seconds(5).sleep()
+      startup.state.serving match {
+        case Server_State.Ready(_) =>
+          Isabelle_Thread.fork(name = "mcp-force-exit-report", daemon = true) {
+            progress.echo_error_message("mcp_server: " + Quit_Cause.Prover_Died(rc).text +
+              "; the server did not stop within 5 s")
+          }.join(1000)
+          Runtime.getRuntime.nn.halt(Process_Result.RC.failure)
+        case _ =>
+      }
+    }
 }

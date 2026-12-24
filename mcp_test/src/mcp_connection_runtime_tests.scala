@@ -199,6 +199,82 @@ class MCP_Connection_Runtime_Tests extends MCP_Suite {
     finally client.close()
   }
 
+  /** Serves the client until the server quits.
+    * @param tool the tool; it can send the death of the prover
+    * @return the causes, and the failure of the server */
+  private def serve_until_death(client: Silent_Client, scheduler: RequestScheduler,
+    onProverDied: Int => Boolean = _ => true)(
+    tool: (Tool_Context, () => Unit) => Unit
+  ): (List[Quit_Cause], Option[String]) = {
+    val messages = Mailbox[Server_Message]()
+    var causes = List.empty[Quit_Cause]
+    val result = Exn.capture {
+      ConnectionRuntime.compose(
+        policy = policy(), dataPlane = client,
+        revisionRules = new Mcp2025RevisionRules, scheduler = scheduler,
+        deadlineScheduler = new ManualDeadlineScheduler,
+        application = new McpApplication {
+          def execute(operation: McpApplication.Operation, ctx: Tool_Context) = {
+            tool(ctx, () => messages.send(Server_Message.Prover_Died(137)))
+            McpApplication.Outcome.Result(JSON.Object())
+          }
+        },
+        invariantPolicy = _ => RequestRegistry.InvariantViolationPolicy.FailFast,
+        progress = new Progress, installChangedSender = _ => (),
+        onQuit = cause => causes ::= cause, onShutdown = () => (),
+        serverInfo = serverInfo, messages = messages, onProverDied = onProverDied).serve()
+    }
+    val problem = result match {
+      case Exn.Res(()) => None
+      case Exn.Exn(exn) => Some(Exn.message(exn))
+    }
+    (causes, problem)
+  }
+
+  private val died = Quit_Cause.Prover_Died(137)
+
+  spec_test("the death of the prover ends the main loop while it waits, and the request in flight",
+      covers = List("server_state#T9")) {
+    val client = new Silent_Client(handshake ::: List(tools_list("slow")))
+    try {
+      val result = serve_until_death(client, new BoundedConcurrentScheduler(1, "runtime-death")) {
+        (ctx, die) =>
+          val cancelled = Future.promise[Unit]
+          ctx.cancellation.onCancel(() => cancelled.fulfill(()))
+          die()
+          cancelled.join
+      }
+      assertEquals(result, (List(died), Some("mcp_server: " + died.text)))
+      val replies = client.replies.filter(reply => JSON.value(reply, "id").contains("slow"))
+      assertEquals(replies.map(get(_, "error")), List(JSON.Object(
+        "code" -> -32003L, "message" -> "The prover died",
+        "data" -> JSON.Object("reason" -> "proverDied", "returnCode" -> 137L))))
+    }
+    finally client.close()
+  }
+
+  spec_test("a death while the main thread handles a request comes after it",
+      covers = List("server_state#T9")) {
+    def ids(client: Silent_Client): List[JSON.T] = client.replies.flatMap(JSON.value(_, "id"))
+    val lines = handshake ::: List(tools_list("first"), tools_list("second"))
+    /* This scheduler runs the tool on the main thread. */
+    def scheduler = new DeterministicSequentialScheduler(1)
+
+    val client = new Silent_Client(lines)
+    try {
+      assertEquals(serve_until_death(client, scheduler)((_, die) => die()),
+        (List(died), Some("mcp_server: " + died.text)))
+      assertEquals(ids(client), List("init", "first"))
+    }
+    finally client.close()
+
+    val start_failed = new Silent_Client(lines)
+    start_failed.close()
+    assertEquals(serve_until_death(start_failed, scheduler, _ => false)((_, die) => die()),
+      (List(Quit_Cause.Input_Closed), None))
+    assertEquals(ids(start_failed), List("init", "first", "second"))
+  }
+
   test("an internal error is one line on stderr, and the client gets no details") {
     val plane = new ScriptedDataPlane(List(
       JSON.Object("jsonrpc" -> "2.0", "id" -> "init", "method" -> "initialize",
