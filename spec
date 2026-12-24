@@ -291,6 +291,38 @@ The library has only the interface BridgeCallTransitions, an optional argument o
 PideBridge.call. It knows neither JFR nor requests. The server makes the production
 version, with the ID of the request, for each call.
 
+Events of the document lock and of a check
+------------------------------------------
+id: D-2026-12-24-lock-and-check-states
+One lock protects the document. A request that uses it is Waiting until it has the lock,
+then Holding until it gives it back. A wait that an interrupt ends is Cancelled. The
+event of the wait names who held the lock when the wait began, which is empty when the
+lock was free. A request can wait behind more than one other request; only the first has
+its name there. When a request takes the lock again inside its own use, there is no event.
+
+A check of a theory and its imports happens while its request holds the lock. It is
+Sending edits, then Waiting for revision until PIDE has assigned a version with this
+text, then Checking. It ends once: Settled, or Stopped with the reason time limit, no
+progress, no revision in time, cancelled, prover died or error. No progress is the
+watchdog of the prover. Settled does not say verified: a theory with an error settles
+too. The event of the first state has the revision of the text and the number of PIDE
+edits, 0 when the prover had the text already. The event of Checking has the number of
+commands that ended and of all commands, together for the theory and its imports.
+
+The states are those that the waiting thread sees; a change that is undone before the
+thread wakes up has no event. The server looks at the prover once per mcp_output_delay, so
+the ends of Waiting for revision and Checking can be late by that time. The commands are
+those of PIDE, which counts the blank text between two commands too. The checks before the edits are sent have no event of their
+own: they are the time between the start of Holding and Sending edits. A check that they
+refuse has none at all.
+
+The events are isabelle.mcp.ModelLock and isabelle.mcp.Check, with the ID of the request.
+The start, the stop and the recovery of the tool root use the same lock and wait. Start
+and stop have the ID server:root, the recovery has that of the request that needs it.
+
+The document component has only the interfaces, Lock_Transitions and Check_Transitions,
+as optional arguments. It knows neither JFR nor requests, nor who holds the lock.
+
 Root catalogue and invocation target
 ------------------------------------
 id: D-2026-09-10-root-catalogue-and-invocation-target

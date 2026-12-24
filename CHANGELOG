@@ -1,3 +1,16 @@
+2026-12-24 — the document lock and verify are events with a duration
+====================================================================
+
+A recording now shows how long a request waited for the document lock, who held the lock
+when the wait began, and how long the request held it: the event isabelle.mcp.ModelLock.
+The event isabelle.mcp.Check shows the states of a check: the edits are sent, the prover
+takes the text, and the prover checks it. It has the revision of the text, the number of
+edits, the number of commands, and why the server stopped waiting.
+
+Inside, the stop of a wait is now a reason and no longer a Boolean, and the wait itself
+sends the pending edits. The replies of the tools are the same.
+Adds D-2026-12-24-lock-and-check-states.
+
 2026-12-24 — calls from Scala to ML are events with a duration
 ==============================================================
 
