@@ -11,10 +11,11 @@ package isabelle.mcp
 
 import isabelle._
 import isabelle.document._
-import isabelle.mcp.pide.{BridgeDrainOutcome, BridgeFailure, BridgeResult,
+import isabelle.mcp.pide.{BridgeDrainOutcome, BridgeFailure, BridgeOperation, BridgeResult,
   PideBridge, PideBridgePolicy, PideBridgeV1, PideRootSelector, SessionPideTransport}
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.control.ScheduledDeadlineScheduler
+import isabelle.mcp.events.Bridge_Call_Events
 
 import scala.util.control.NonFatal
 import scala.concurrent.duration.FiniteDuration
@@ -723,6 +724,10 @@ class MCP_Session private(
 
   private[mcp] def bridge_operation_names: Set[String] = bridge.advertisedOperationNames
 
+  private def bridge_call[A](ctx: Tool_Context, operation: BridgeOperation[A]): BridgeResult[A] =
+    bridge.call(ctx.origin, operation, ctx.cancellation,
+      new Bridge_Call_Events(ctx.origin, prover_died = () => prover_exit.isDefined))
+
   private def bridge_value[A](result: BridgeResult[A]): A =
     result match {
       case Right(value) => value
@@ -759,7 +764,7 @@ class MCP_Session private(
         if (!result.ready_for_recovery) error("MCP root recovery is incomplete or failed")
       }
     }
-    bridge_result(bridge.call(ctx.origin, McpBridgeOperations.checkContext(None), ctx.cancellation))
+    bridge_result(bridge_call(ctx, McpBridgeOperations.checkContext(None)))
   }
 
   private def root_context_value(ctx: Tool_Context): String =
@@ -772,7 +777,7 @@ class MCP_Session private(
     ml_tools(ctx, root_context_value(ctx))
 
   def ml_tools(ctx: Tool_Context, context: String): MCP_Session.Tools_Reply =
-    bridge_value(bridge.call(ctx.origin, McpBridgeOperations.tools(context), ctx.cancellation))
+    bridge_value(bridge_call(ctx, McpBridgeOperations.tools(context)))
 
   def ml_run(ctx: Tool_Context, name: String,
       args: JSON.Object.T): MCP_Session.Result =
@@ -781,8 +786,7 @@ class MCP_Session private(
   def ml_run(ctx: Tool_Context, name: String, args: JSON.Object.T,
       context: String): MCP_Session.Result =
     try {
-      bridge_result(bridge.call(ctx.origin,
-        McpBridgeOperations.runTool(context, name, args), ctx.cancellation))
+      bridge_result(bridge_call(ctx, McpBridgeOperations.runTool(context, name, args)))
     }
     catch {
       case exn: McpBridgeOperations.InvalidJsonNumber =>
@@ -791,8 +795,7 @@ class MCP_Session private(
 
   /* Validate and canonicalize an opaque context locator in ML. */
   def check_context(ctx: Tool_Context, context: String): MCP_Session.Result =
-    bridge_result(bridge.call(ctx.origin,
-      McpBridgeOperations.checkContext(Some(context)), ctx.cancellation))
+    bridge_result(bridge_call(ctx, McpBridgeOperations.checkContext(Some(context))))
 
   private[mcp] def current_root_selector(): BridgeResult[PideRootSelector] =
     rootDocument.selector()

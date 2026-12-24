@@ -11,7 +11,7 @@ SIGTERM and SIGINT.  A running server gives a copy with
 package isabelle.mcp
 
 import isabelle._
-import isabelle.mcp.events.{RequestEvent, ServerStateEvent, WorkerEvent}
+import isabelle.mcp.events.{BridgeCallEvent, RequestEvent, ServerStateEvent, WorkerEvent}
 
 import java.lang.management.ManagementFactory
 import java.nio.channels.{FileChannel, OverlappingFileLockException}
@@ -123,7 +123,8 @@ object MCP_Recording {
       try {
         recording.setName(name)
         recording.setMaxSize(max_size)
-        for (event <- List(classOf[ServerStateEvent], classOf[RequestEvent], classOf[WorkerEvent]))
+        for (event <- List(classOf[ServerStateEvent], classOf[RequestEvent], classOf[WorkerEvent],
+            classOf[BridgeCallEvent]))
           recording.enable(event)
         /* What each thread does at the end, also in a copy: it shows where a server hangs. */
         recording.enable("jdk.ThreadDump").nn.`with`("period", "endChunk")

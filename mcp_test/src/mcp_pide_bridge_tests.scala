@@ -5,13 +5,17 @@ Deterministic contracts for the extracted PIDE bridge boundary.
 
 package isabelle.mcp.pide
 
-import isabelle.{Bytes, Future, JSON, Markup, Path, Properties, XML, YXML}
+import isabelle.{Bytes, Exn, Future, JSON, Markup, Path, Properties, XML, YXML}
 import scala.language.unsafeNulls
-import isabelle.mcp.{MCP_Pide_Payload_Measure, MCP_Session, MCP_Suite, McpBridgeOperations, McpBridgeProfile}
+import isabelle.mcp.{Bridge_Call_Queue, MCP_Pide_Payload_Measure, MCP_Session, MCP_Suite, McpBridgeOperations, McpBridgeProfile}
 import isabelle.mcp.control.ManualDeadlineScheduler
+import isabelle.mcp.events.{BridgeCallEvent, Bridge_Call_Events}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
+import scala.jdk.CollectionConverters._
 
 
 class MCP_Pide_Bridge_Tests extends MCP_Suite {
@@ -1346,6 +1350,126 @@ class MCP_Pide_Bridge_Tests extends MCP_Suite {
     assertEquals(stopDeadlines.pendingCount, 0)
     assert(stopDeadlines.isShutdown)
     stopBridge.sessionStopped()
+  }
+
+  spec_test("a bridge call goes from state to state on its own thread and has one end",
+      covers = List("pide_bridge#T13")) {
+    /* The states of one call.  end runs while the call waits for its reply. */
+    def states(
+      cancellation: BridgeCancellation = new TestCancellation,
+      prepare: ScriptedTransport => Unit = _ => (),
+      end: Option[(ScriptedTransport, PideBridge, ManualDeadlineScheduler,
+        Future[BridgeResult[String]]) => Unit] = None
+    ): List[String] = {
+      val transport = new ScriptedTransport
+      val deadlines = new ManualDeadlineScheduler
+      val control = bridge(transport, deadlines = deadlines)
+      prepare(transport)
+      val caller = Future.promise[Thread]
+      val calls = new Bridge_Call_Queue(() => {
+        assert(!Thread.holdsLock(control), "the bridge holds its monitor")
+        assertEquals(Thread.currentThread, caller.join)
+      })
+      val call = Future.thread("bridge caller") {
+        caller.fulfill(Thread.currentThread)
+        control.call("test", TextOperation("op", "request"), cancellation, calls)
+      }
+      val before =
+        end match {
+          case None => Nil
+          case Some(body) =>
+            val result = calls.next(2)
+            body(transport, control, deadlines, call)
+            result
+        }
+      call.join_result
+      val result = before ::: calls.drain()
+      control.beginStop()
+      control.sessionStopped()
+      result
+    }
+    def waiting(cancellation: BridgeCancellation = new TestCancellation)(
+      end: (ScriptedTransport, PideBridge, ManualDeadlineScheduler,
+        Future[BridgeResult[String]]) => Unit): List[String] =
+      states(cancellation = cancellation, end = Some(end))
+    def deliver(transport: ScriptedTransport, text: String): Unit =
+      deliverResult(transport, requestProperty(transport.sent.head, "id"), "op", text)
+    def sent(end: String): List[String] = List("Preparing", "Sent", end)
+
+    assertEquals(waiting()((transport, _, _, _) => deliver(transport, "done")),
+      sent("Replied: Success"))
+    assertEquals(waiting()((transport, _, _, _) => deliver(transport, "bad: malformed")),
+      sent("Replied: Refused"))
+    assertEquals(
+      waiting() { (transport, _, _, _) =>
+        val id = requestProperty(transport.sent.head, "id")
+        val message = PideBridgeV1.result(id, "op", "remote_error", XML.Encode.string("ML failure"))
+        transport.deliver(message.function, id, message.body.text,
+          message.properties.filterNot(_._1 == "id"))
+      }, sent("Replied: Error"))
+
+    val cancellation = new TestCancellation
+    assertEquals(waiting(cancellation)((_, _, _, _) => cancellation.cancel()), sent("Cancelled"))
+    assertEquals(waiting()((_, _, deadlines, _) => assert(deadlines.fireNext())),
+      sent("Dropped: TimeLimit"))
+    assertEquals(waiting()((_, control, _, _) => control.beginStop()), sent("Dropped: Stop"))
+    assertEquals(waiting()((transport, _, _, _) => transport.failTransport("link lost")),
+      sent("Dropped: TransportEnd"))
+
+    /* The caller is interrupted: by a stop, or by the cancellation of its request before
+       the bridge hears of it. */
+    assertEquals(waiting()((_, _, _, call) => call.cancel()), sent("Dropped: Interrupted"))
+    object Marked extends BridgeCancellation {
+      @volatile var isCancelled = false
+      def onCancel(callback: () => Unit): Unit = ()
+    }
+    assertEquals(
+      waiting(Marked) { (_, _, _, call) => Marked.isCancelled = true; call.cancel() },
+      sent("Cancelled"))
+
+    /* never sent */
+    assertEquals(states(cancellation = new MarkedBeforeDispatchCancellation),
+      List("Preparing", "Cancelled"))
+    assertEquals(states(prepare = _.failNextSend("send boom")),
+      List("Preparing", "Dropped: NotSent"))
+    val already = new TestCancellation
+    already.cancel()
+    assertEquals(states(cancellation = already), Nil)
+
+    /* The reply comes while the bridge still sends the call. */
+    def reply_at_once(transport: ScriptedTransport)(more: => Unit): Unit =
+      transport.onNextSend { message =>
+        deliverResult(transport, requestProperty(message, "id"), "op", "done")
+        more
+      }
+    assertEquals(states(prepare = reply_at_once(_)(())), sent("Replied: Success"))
+    assertEquals(states(prepare = reply_at_once(_)(throw new RuntimeException("send boom"))),
+      sent("Replied: Success"))
+  }
+
+  spec_test("the events of a bridge call have its request, its number and its end",
+      covers = List("pide_bridge#T13")) {
+    def record(prover_died: Boolean)(end: BridgeCallTransitions.Sent => Unit): List[String] = {
+      val recording = new Recording()
+      val file = Files.createTempFile("bridge-call", ".jfr")
+      try {
+        recording.enable(classOf[BridgeCallEvent])
+        recording.start()
+        end(new Bridge_Call_Events("7", () => prover_died).preparing(3, "op").sent())
+        recording.dump(file)
+        RecordingFile.readAllEvents(file).asScala.toList.sortBy(_.getStartTime).map(event =>
+          List(event.getString("requestId"), event.getLong("call").toString,
+            event.getString("state"), event.getString("detail"),
+            event.getString("next")).mkString(" | "))
+      }
+      finally { recording.close(); Files.delete(file) }
+    }
+    val preparing = "7 | 3 | Preparing | op | Sent"
+    for ((prover_died, next) <- List(false -> "Cancelled", true -> "Dropped: prover died"))
+      assertEquals(record(prover_died)(_.cancelled()),
+        List(preparing, "7 | 3 | Sent | op | " + next))
+    assertEquals(record(true)(_.replied(BridgeCallTransitions.Reply.Success)),
+      List(preparing, "7 | 3 | Sent | op | Replied: success"))
   }
 
   test("synchronous decoder rejection cancels work already handed to the transport") {
