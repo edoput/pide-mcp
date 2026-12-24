@@ -12,9 +12,118 @@ package isabelle.mcp
 import isabelle._
 import scala.language.unsafeNulls
 import isabelle.document._
+import isabelle.document.Check_Transitions.{Commands, Stop}
+import isabelle.mcp.events.{CheckEvent, ModelLockEvent, Model_Events}
+
+import java.nio.file.Files
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
+import scala.jdk.CollectionConverters._
 
 
 class MCP_Document_Model_Tests extends MCP_Suite {
+
+  /* the states of the lock and of a check */
+
+  /** The events of the body, in the order of their start. */
+  private def record(body: => Unit): List[String] = {
+    val file = Files.createTempFile("model", ".jfr")
+    val recording = new Recording()
+    try {
+      recording.enable(classOf[ModelLockEvent])
+      recording.enable(classOf[CheckEvent])
+      recording.start()
+      body
+      recording.dump(file)
+      RecordingFile.readAllEvents(file).asScala.toList.sortBy(_.getStartTime).map(event =>
+        List("requestId", "state", "detail", "next").map(event.getString).mkString(" | "))
+    }
+    finally { recording.close(); Files.delete(file) }
+  }
+
+  spec_test("the document lock reports its outermost use, and who had it when a wait began",
+      covers = List("verify#T30")) {
+    val lock = new Model_Lock
+    val queue = new Model_Queue
+    val events =
+      record {
+        lock.hold(queue.lock("a")) {
+          lock.hold(queue.lock("nested")) { }
+          val waiter = new Thread({ () =>
+            try lock.hold(queue.lock("b")) { }
+            catch { case _: InterruptedException => }
+          }: Runnable)
+          waiter.start()
+          queue.await("b lock: Waiting")
+          waiter.interrupt()
+          waiter.join()
+        }
+        intercept[RuntimeException] { lock.hold(queue.lock("c")) { error("body") } }
+      }
+    assertEquals(queue.drain(), List("b lock: Cancelled", "a lock: Released",
+      "c lock: Waiting", "c lock: Holding", "c lock: Released"))
+    assertEquals(events, List(
+      "a | Waiting |  | Holding", "a | Holding |  | Released",
+      "b | Waiting | a | Cancelled",
+      "c | Waiting |  | Holding", "c | Holding |  | Released"))
+  }
+
+  spec_test("the events of a check have its counts and the reason of its end",
+      covers = List("verify#T31")) {
+    def check(prover_died: Boolean = false): Check_Transitions.Sending =
+      new Model_Events().check("7", () => prover_died).sending("rev")
+    val some = Commands(2, 5)
+    assertEquals(
+      record {
+        check().sent(3).checking().waiting(some).checking().settled(Commands(5, 5))
+      },
+      List("7 | Sending edits | rev, 3 edits | Waiting for revision",
+        "7 | Waiting for revision |  | Checking",
+        "7 | Checking | 2 of 5 commands | Waiting for revision",
+        "7 | Waiting for revision |  | Checking",
+        "7 | Checking | 5 of 5 commands | Settled"))
+    for ((stop, prover_died, text) <- List(
+        (Stop.Time_Limit, false, "time limit"), (Stop.No_Progress, false, "no progress"),
+        (Stop.No_Revision, false, "no revision in time"), (Stop.Cancelled, false, "cancelled"),
+        (Stop.Failed, false, "error"), (Stop.Cancelled, true, "prover died"))) {
+      assertEquals(record { check(prover_died).stopped(stop) },
+        List("7 | Sending edits | rev | Stopped: " + text))
+      assertEquals(record { check(prover_died).sent(0).checking().stopped(stop, some) }.last,
+        "7 | Checking | 2 of 5 commands | Stopped: " + text)
+    }
+  }
+
+  spec_test("the thread that waits for a check reports each state, and one end",
+      covers = List("verify#T31")) {
+    def follow(change: Synchronized[MCP_Document_Models.Await_State] => Unit,
+        queue: Model_Queue = new Model_Queue): List[String] = {
+      val state = Synchronized(MCP_Document_Models.Await_State(Nil, Time.zero))
+      val sent = queue.check("x", () => false).sending("rev").sent(1)
+      val waiting = Future.fork { Exn.release(MCP_Document_Models.follow(state, sent)) }
+      queue.await("x check: Waiting for revision")
+      change(state)
+      waiting.join_result
+      queue.drain()
+    }
+    assertEquals(follow(_.change(_.cancel)), List("x check: Stopped: Cancelled"))
+    assertEquals(follow(_.change(_.unassigned(beyond_limit = true))),
+      List("x check: Stopped: No_Revision"))
+    /* The limit can end a check whose text has just changed again. */
+    assertEquals(
+      follow(_.change(_.copy(assigned = true).unassigned(beyond_limit = true))),
+      List("x check: Stopped: No_Revision"))
+    assertEquals(follow(_.change(_.copy(assigned = true).cancel)),
+      List("x check: Checking", "x check: Stopped: Cancelled"))
+    val queue = new Model_Queue
+    assertEquals(
+      follow({ state =>
+        state.change(_.copy(assigned = true))
+        queue.await("x check: Checking")
+        state.change(_.unassigned(beyond_limit = false))
+        queue.await("x check: Waiting for revision")
+        state.change(_.cancel)
+      }, queue), List("x check: Stopped: Cancelled"))
+  }
 
   spec_test("text revisions normalize symbols and line endings but distinguish changes",
       covers = List("edit_theory#T14")) {

@@ -316,6 +316,9 @@ abstract class MCP_Session_Suite(session_name: String, theory: String,
   bridgeProfile: McpBridgeProfile) extends MCP_Suite {
   override def munitTimeout: Duration = 10.minutes
 
+  /** The states of the document lock and of the checks in the session. */
+  protected val model_queue = new Model_Queue
+
   private var session0: MCP_Session = null
   def session: MCP_Session =
     if (session0 == null) fail("no PIDE session (beforeAll failed?)")
@@ -327,7 +330,7 @@ abstract class MCP_Session_Suite(session_name: String, theory: String,
     session0 =
       MCP_Session.start(MCP_Test_Config.options, session_name,
         MCP_Test_Config.session_dirs, theory, bridgeProfile,
-        progress = MCP_Test_Config.progress)
+        progress = MCP_Test_Config.progress, transitions = model_queue)
   }
 
   override def afterAll(): Unit = if (session0 != null) session0.stop()

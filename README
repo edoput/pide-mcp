@@ -133,7 +133,8 @@ Recording
 Each server records its states with Java Flight Recorder: the stages of the start,
 ready and quitting, each with its duration and the next state. It also records the states
 of each tool call, with its request ID, and the time in which a worker is busy with it,
-and the states of each call from Scala to ML.
+and the states of each call from Scala to ML. For the document it records who waits for
+its lock and who holds it, and the states of each check that verify waits for.
 A recording ends with a dump of all threads. When the server stops, also on SIGTERM and
 SIGINT, it saves the recording in $ISABELLE_HOME_USER/mcp/recordings. The file is empty
 while the server runs, and stays empty after SIGKILL. A server that starts deletes old recordings,
@@ -142,6 +143,7 @@ prints a recording, and copies the one of a running server:
 
     jfr print --events isabelle.mcp.ServerState FILE.jfr
     jfr print --events isabelle.mcp.Request,isabelle.mcp.Worker,isabelle.mcp.BridgeCall FILE.jfr
+    jfr print --events isabelle.mcp.ModelLock,isabelle.mcp.Check FILE.jfr
     jfr print --events jdk.ThreadDump FILE.jfr
     jcmd PID JFR.dump name=mcp filename=/ABSOLUTE/FILE.jfr
 

@@ -21,7 +21,9 @@ accumulated edits, and waiting for the prover to say what it made of them.
 package isabelle.document
 
 import isabelle._
+import isabelle.document.Check_Transitions.{Commands, Stop}
 
+import scala.annotation.tailrec
 
 
 object MCP_Document_Models {
@@ -61,10 +63,13 @@ object MCP_Document_Models {
     node.commands.nonEmpty && (status.consolidated || status.quasi_consolidated)
   }
 
-  private final case class Await_State(
+  private[isabelle] final case class Await_State(
     targets: List[Document.Node.Name],
     watchdog_timeout: Time,
     last_update: Date = Date.now(),
+    assigned: Boolean = false,
+    commands: Commands = Commands(0, 0),
+    stop: Option[Stop] = None,
     result: Option[Exn.Result[Await_Result]] = None
   ) {
     def touch: Await_State = copy(last_update = Date.now())
@@ -73,13 +78,16 @@ object MCP_Document_Models {
       watchdog_timeout > Time.zero && Date.now() - last_update > watchdog_timeout
 
     def cancel: Await_State =
-      if (result.isDefined) this else copy(result = Some(Exn.Exn(Exn.Interrupt())))
+      if (result.isDefined) this
+      else copy(stop = Some(Stop.Cancelled), result = Some(Exn.Exn(Exn.Interrupt())))
 
-    def fail(message: String): Await_State =
-      if (result.isDefined) this else copy(result = Some(Exn.Exn(ERROR(message))))
-
-    def join: Option[(Exn.Result[Await_Result], Await_State)] =
-      result.map((_, this))
+    /** PIDE has no assigned version of the current text. */
+    def unassigned(beyond_limit: Boolean): Await_State =
+      if (result.isDefined) this
+      else if (beyond_limit || watchdog)
+        copy(assigned = false, stop = Some(Stop.No_Revision), result = Some(Exn.Exn(ERROR(
+          "Checking incomplete: no assigned document version before the wait expired"))))
+      else copy(assigned = false)
 
     def check(
       resources: Resources,
@@ -101,15 +109,61 @@ object MCP_Document_Models {
         val statuses =
           for (name <- closure(targets, Set.empty).toList.sortBy(_.node))
             yield name -> Document_Status.Node_Status.make(now, state, version, name)
-        val stopped = beyond_limit || watchdog
+        val stop =
+          if (beyond_limit) Some(Stop.Time_Limit)
+          else if (watchdog) Some(Stop.No_Progress)
+          else None
         val settled =
           statuses.forall({ case (name, st) => node_settled(version.nodes(name), st) })
-        if (stopped || settled) {
-          copy(result = Some(Exn.Res(new Await_Result(state, version, statuses, stopped))))
-        }
-        else this
+        val now_assigned =
+          copy(assigned = true, commands = Commands(
+            finished = statuses.map({ case (_, st) => st.finished + st.warned + st.failed }).sum,
+            total = statuses.map(_._2.total).sum))
+        if (stop.isDefined || settled)
+          now_assigned.copy(stop = stop,
+            result = Some(Exn.Res(new Await_Result(state, version, statuses, stop.isDefined))))
+        else now_assigned
       }
     }
+  }
+
+  private def stop(exn: Throwable): Stop =
+    if (Exn.is_interrupt(exn)) Stop.Cancelled else Stop.Failed
+
+  /** Wait for the result.  Other threads change `state`; only this one reports the states
+    * of the check, outside the monitor.  It does not see a change that is undone before it
+    * wakes up. */
+  private[isabelle] def follow(
+    state: Synchronized[Await_State],
+    sent: Check_Transitions.Waiting
+  ): Exn.Result[Await_Result] = {
+    def next(assigned: Boolean, leave: Stop => Unit): Await_State =
+      try {
+        state.guarded_access(st =>
+          if (st.result.isDefined || st.assigned != assigned) Some((st, st)) else None)
+      }
+      catch { case exn: Throwable => leave(stop(exn)); throw exn }
+
+    @tailrec def loop(waiting: Check_Transitions.Waiting): Exn.Result[Await_Result] = {
+      val st = next(false, waiting.stopped)
+      if (st.assigned) {
+        val checking = waiting.checking()
+        val st1 = next(true, why => checking.stopped(why, state.value.commands))
+        if (st1.assigned) {
+          st1.stop match {
+            case None => checking.settled(st1.commands)
+            case Some(why) => checking.stopped(why, st1.commands)
+          }
+          st1.result.get
+        }
+        else loop(checking.waiting(st1.commands))
+      }
+      else {
+        waiting.stopped(st.stop.getOrElse(Stop.Failed))
+        st.result.get
+      }
+    }
+    loop(sent)
   }
 }
 
@@ -175,7 +229,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
      this lock through reconciliation, submission and any prover wait. PIDE's
      manager and result callbacks never take it. External filesystem tools do
      not take it either: conflict detection is best effort, not exclusion. */
-  private val lock = new java.util.concurrent.locks.ReentrantLock(true)
+  private val lock = new Model_Lock
 
   /** Model access belongs to a transaction. Do not retain this handle outside
     * its callback; it is an API convention, not a type-level lifetime proof. */
@@ -245,16 +299,14 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
       MCP_Document_Models.this.set_text(name, text)
     def remove(name: Document.Node.Name): Boolean =
       MCP_Document_Models.this.remove(name)
-    def flush(): Unit = { MCP_Document_Models.this.flush(); () }
   }
 
   private lazy val txn = new Txn()
 
   /** Run `body` with the document held. */
-  def transaction[A](body: Txn => A): A = {
-    lock.lockInterruptibly()
-    try body(txn) finally lock.unlock()
-  }
+  def transaction[A](body: Txn => A,
+      transitions: Lock_Transitions = Lock_Transitions.Ignore): A =
+    lock.hold(transitions) { body(txn) }
 
   /** Read-only PIDE snapshot. It may be outdated during an operation; callers
     * must use PIDE's snapshot/version semantics rather than infer completion. */
@@ -285,10 +337,10 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
 
   /* pushing edits */
 
-  /** Hand every model's pending edits to the session.  Returns false when there
-    * was nothing to push, which is the case a self-write has to reach: no edits
+  /** Hand every model's pending edits to the session.  Returns their number, 0 when
+    * there was nothing to push, which is the case a self-write has to reach: no edits
     * means no new document version and so no re-checking at all. */
-  private def flush(): Boolean = {
+  private def flush(): Int = {
     val edits =
       state.change_result { models =>
         val flushed =
@@ -298,8 +350,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
           } yield (edits, name -> model1)
         (flushed.flatMap(_._1), models ++ flushed.map(_._2))
       }
-    if (edits.isEmpty) false
-    else { pide_session.update(Document.Blobs.empty, edits); true }
+    if (edits.nonEmpty) pide_session.update(Document.Blobs.empty, edits)
+    edits.length
   }
 
   private def change_model(
@@ -445,7 +497,8 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
   private def watchdog_timeout: Time =
     Time.seconds(pide_session.session_options.real("headless_prover_watchdog_timeout"))
 
-  /** Wait until every source node in `name`'s closure has settled, or until the
+  /** Hand the pending edits to the session, for example those of a cancelled request, so
+    * that the prover has the text in memory.  Then wait until every source node in `name`'s closure has settled, or until the
     * request deadline or the watchdog stops us.  A port of Headless's bounded
     * wait, without its load staging: that staging is gated on a commit function
     * we never supply, so it already degenerated to "everything at once".
@@ -457,12 +510,20 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     name: Document.Node.Name,
     check_limit: Time => Int,
     progress: Progress,
-    wait_budget: Option[Time] = None
+    wait_budget: => Option[Time] = None,
+    transitions: Check_Transitions = Check_Transitions.Ignore
   ): MCP_Document_Models.Await_Result = {
     val delay = check_delay
+    val watchdog = watchdog_timeout
+    val sending = transitions.sending(get(name).map(_.revision).getOrElse(""))
+    val edits =
+      try flush()
+      catch { case exn: Throwable => sending.stopped(MCP_Document_Models.stop(exn)); throw exn }
+    val waiting = sending.sent(edits)
+
     val limit = check_limit(delay)
     val await_state =
-      Synchronized(MCP_Document_Models.Await_State(List(name), watchdog_timeout))
+      Synchronized(MCP_Document_Models.Await_State(List(name), watchdog))
 
     def check_state(beyond_limit: Boolean = false): Unit = {
       val doc_state = pide_session.get_state()
@@ -470,10 +531,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         case Some(version) =>
           await_state.change(_.check(resources, doc_state, version, beyond_limit))
         case None =>
-          await_state.change(st =>
-            if (beyond_limit || st.watchdog)
-              st.fail("Checking incomplete: no assigned document version before the wait expired")
-            else st)
+          await_state.change(_.unassigned(beyond_limit))
       }
     }
 
@@ -492,7 +550,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
        would leave it repeating for the life of the process -- once per
        cancelled request, on the timer every other delay in Isabelle shares. */
     pide_session.commands_changed += consumer
-    try {
+    val captured = try {
       val check_progress = {
         var count = 0
         Event_Timer.request(resources.log, Time.now(), repeat = Some(delay)) {
@@ -508,7 +566,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
         // Poll-count rounding must never extend the request's remaining budget.
         val budget_timer = wait_budget.map(budget =>
           Event_Timer.request(resources.log, Time.now() + budget) { check_state(beyond_limit = true) })
-        try await_state.guarded_access(_.join)
+        try MCP_Document_Models.follow(await_state, waiting)
         finally budget_timer.foreach(_.cancel())
       }
       finally check_progress.cancel()
@@ -516,7 +574,7 @@ class MCP_Document_Models(val pide_session: MCP_Pide_Session) {
     finally { pide_session.commands_changed -= consumer }
 
     val result =
-      try Exn.release(await_state.guarded_access(_.join))
+      try Exn.release(captured)
       catch {
         // A cancelled request stops the prover; a wait that ran out of time does not.
         case exn: Throwable if Exn.is_interrupt(exn) => cancel_evaluation(name); throw exn

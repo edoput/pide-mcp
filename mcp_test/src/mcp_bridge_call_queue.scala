@@ -21,7 +21,7 @@ class Bridge_Call_Queue(check: () => Unit = () => ()) extends BridgeCallTransiti
   private val base = new Bridge_Call_Events("test")
   private val states = new LinkedBlockingQueue[String]
 
-  private def tell(state: String): Unit = { check(); states.put(state) }
+  private def tell(state: String): Unit = { check(); states.add(state) }
 
   /** The next state of the calls. */
   def next(): String =

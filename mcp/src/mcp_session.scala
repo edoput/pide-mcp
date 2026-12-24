@@ -15,7 +15,7 @@ import isabelle.mcp.pide.{BridgeDrainOutcome, BridgeFailure, BridgeOperation, Br
   PideBridge, PideBridgePolicy, PideBridgeV1, PideRootSelector, SessionPideTransport}
 import isabelle.mcp.application.McpApplication
 import isabelle.mcp.control.ScheduledDeadlineScheduler
-import isabelle.mcp.events.Bridge_Call_Events
+import isabelle.mcp.events.{Bridge_Call_Events, Model_Events, Model_Transitions}
 
 import scala.util.control.NonFatal
 import scala.concurrent.duration.FiniteDuration
@@ -105,7 +105,8 @@ object MCP_Session {
     /** The caller resolves the configured import once. Every input gets a fresh
       * live wrapper; image and source inputs differ only in their import text.
       */
-    def create(models: MCP_Document_Models, imported: Document.Node.Name): MCP_Root_Document = {
+    def create(models: MCP_Document_Models, imported: Document.Node.Name,
+        transitions: Model_Transitions = new Model_Events): MCP_Root_Document = {
       val session = models.pide_session
       val directory = File.path(Isabelle_System.tmp_dir("mcp-root-"))
       try {
@@ -118,7 +119,8 @@ object MCP_Session {
           "\nbegin\nend\n")
         val master = File.standard_path(directory)
         val node = session.resources.import_name(Sessions.DRAFT, session.master_directory(master), name)
-        new MCP_Root_Document(models, node, master, Some(directory), imported.theory)
+        new MCP_Root_Document(models, node, master, Some(directory), imported.theory,
+          transitions)
       }
       catch {
         case exn: Throwable =>
@@ -147,7 +149,8 @@ object MCP_Session {
     val node: Document.Node.Name,
     val masterDirectory: String,
     private val ownedDirectory: Option[Path] = None,
-    private val requestedTheory: String = ""
+    private val requestedTheory: String = "",
+    transitions: Model_Transitions = new Model_Events
   ) {
     def session: MCP_Pide_Session = models.pide_session
     private var released = false
@@ -174,7 +177,10 @@ object MCP_Session {
       *
       * This detached wait is for bootstrap. Client verification loads nothing
       * and has only its own request-bounded wait. */
-    def load(progress: Progress): Unit = models.transaction { _ =>
+    def load(progress: Progress): Unit =
+      models.transaction(_ => load_locked(progress), transitions.lock("server:root"))
+
+    private def load_locked(progress: Progress): Unit = {
       if (released) error("MCP root ownership has been released")
       available = false
       val resources = session.resources
@@ -187,7 +193,8 @@ object MCP_Session {
         txn.register(node, progress = progress)
       }
       // The document is fixed while PIDE processes the submitted edits.
-      val result = models.await(node, _ => 0, progress)
+      val result = models.await(node, _ => 0, progress,
+        transitions = transitions.check("server:root", () => prover_exit(session).isDefined))
       val nodes = result.nodes
       val failed = nodes.filterNot(_._2.ok)
       val incomplete = nodes.filterNot(_._2.consolidated)
@@ -219,13 +226,14 @@ object MCP_Session {
       available = true
     }
 
-    def release(): Unit = models.transaction { _ =>
-      if (!released) {
-        available = false
-        models.transaction(_.remove(node))
-        released = true
-      }
-    }
+    def release(): Unit =
+      models.transaction({ txn =>
+        if (!released) {
+          available = false
+          txn.remove(node)
+          released = true
+        }
+      }, transitions.lock("server:root"))
 
     /** Release may precede session termination; disposal follows the stop attempt
       * and removes only the private wrapper, never an imported source file.
@@ -240,6 +248,12 @@ object MCP_Session {
       }
     }
   }
+
+  private def prover_exit(session: MCP_Pide_Session): Option[Process_Result] =
+    session.phase match {
+      case Session.Terminated(result) => Some(result)
+      case _ => None
+    }
 
   /** Release the document root before stopping the prover. */
   private[mcp] def stopRootSession(session: MCP_Pide_Session, models: MCP_Document_Models,
@@ -424,7 +438,8 @@ object MCP_Session {
     bridgeProfile: McpBridgeProfile,
     progress: Progress = new Progress,
     on_stage: String => Unit = _ => (),
-    prover_died: Process_Result => Unit = _ => ()
+    prover_died: Process_Result => Unit = _ => (),
+    transitions: Model_Transitions = new Model_Events
   ): MCP_Session = {
     on_stage("session source dependencies")
     val resources = MCP_Server.startup_step("session source dependencies",
@@ -466,7 +481,7 @@ object MCP_Session {
       val root = MCP_Server.startup_step("root creation",
         "Cannot create live tool-root wrapper for " + quote(theory) +
         " in session " + quote(session_name)) {
-        MCP_Root_Document.create(models, imported)
+        MCP_Root_Document.create(models, imported, transitions)
       }
       ownedRoot = Some(root)
       on_stage("root processing")
@@ -479,7 +494,7 @@ object MCP_Session {
         // This expression is retried if lazy dependency discovery is interrupted.
         // Never latch a request's interrupt into the shared startup Progress.
         structure, progress => Sessions.deps(structure, progress = progress), store,
-        bridgePolicy, bridgeProfile, root)
+        bridgePolicy, bridgeProfile, root, transitions)
       ownedSession = Some(mcpSession)
 
       on_stage("bridge verification")
@@ -515,10 +530,12 @@ object MCP_Session {
     session_dirs: List[Path],
     theory: String,
     bridgeProfile: McpBridgeProfile,
-    progress: Progress = new Progress
+    progress: Progress = new Progress,
+    transitions: Model_Transitions = new Model_Events
   ): MCP_Session = {
     build(options, session_name, session_dirs, progress)
-    boot(options, session_name, session_dirs, theory, bridgeProfile, progress)
+    boot(options, session_name, session_dirs, theory, bridgeProfile, progress,
+      transitions = transitions)
   }
 }
 
@@ -533,7 +550,8 @@ class MCP_Session private(
   val store: Store,
   bridgePolicy: PideBridgePolicy,
   bridgeProfile: McpBridgeProfile,
-  private val rootDocument: MCP_Session.MCP_Root_Document
+  private val rootDocument: MCP_Session.MCP_Root_Document,
+  transitions: Model_Transitions
 ) extends MCP_Backend {
   /* Interrupted initializations are not cached. Waiters can be interrupted
      while another request computes a value, and each attempt owns its Progress. */
@@ -610,20 +628,18 @@ class MCP_Session private(
     direct_state.change_result(state =>
       (state.operations.toList, state.copy(closing = true)))
 
-  private val theory_mutation_probe = Synchronized[() => Unit](() => ())
-
-  private[mcp] def set_theory_mutation_probe(probe: () => Unit): Unit =
-    theory_mutation_probe.change(_ => probe)
-
-  private def serialized_theory_mutation[A](progress: Progress, address: String)(
+  private def serialized_theory_mutation[A](ctx: Tool_Context, address: String)(
       body: Document.Node.Name => A): A =
-    models.transaction { _ =>
-      theory_mutation_probe.value()
-      progress.expose_interrupt()
-      val node = theory_node(address, progress)
+    models.transaction({ _ =>
+      ctx.progress.expose_interrupt()
+      val node = theory_node(address, ctx.progress)
       try body(node)
-      finally { if (progress.stopped) models.cancel_evaluation(node) }
-    }
+      finally { if (ctx.progress.stopped) models.cancel_evaluation(node) }
+    }, transitions.lock(ctx.origin))
+
+  private def await(ctx: Tool_Context, node: Document.Node.Name): MCP_Document_Models.Await_Result =
+    models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget,
+      transitions.check(ctx.origin, () => prover_exit.isDefined))
 
   private val theory_registration_probe = Synchronized[() => Unit](() => ())
 
@@ -753,14 +769,13 @@ class MCP_Session private(
 
   def root_context(ctx: Tool_Context): MCP_Session.Result = {
     if (models.needs_recovery(rootDocument.node)) {
-      serialized_theory_mutation(ctx.progress, rootDocument.node.node) { node =>
+      serialized_theory_mutation(ctx, rootDocument.node.node) { node =>
         models.transaction { txn =>
           txn.require_imports(node, ctx.progress)
           txn.refresh(node, ctx.progress)
           txn.register(node, ctx.progress)
-          txn.flush()
         }
-        val result = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
+        val result = await(ctx, node)
         if (!result.ready_for_recovery) error("MCP root recovery is incomplete or failed")
       }
     }
@@ -865,18 +880,16 @@ class MCP_Session private(
     * everything is verified.  Warnings alone are never an error.
     *
     * The preconditions come first and change nothing (semantics/README.md, P0 to
-    * P5).  The flush then sends what is still pending, for example after a cancelled
-    * request, so the prover has the text in memory before the wait starts. */
+    * P5).  The wait then sends what is still pending. */
   private def verify_result(
     ctx: Tool_Context, node: Document.Node.Name,
       expected_revision: String, show: Set[Verify_Report.Show]): MCP_Session.Result = {
     models.transaction { txn =>
       txn.require_revision(node, expected_revision)
       txn.require_ancestors(node, ctx.progress)
-      txn.flush()
     }
     // The enclosing document transaction remains held during the wait.
-    val awaited = models.await(node, ctx.check_limit, ctx.progress, ctx.wait_budget)
+    val awaited = await(ctx, node)
     val checked = awaited.snapshot(node).node.source
     val text = Verify_Report.text(verify_buffer, awaited, revision_line(checked), show)
     if (Verify_Report.verified(awaited)) MCP_Session.Ok(text) else MCP_Session.Error(text)
@@ -931,7 +944,7 @@ class MCP_Session private(
   def read_theory(ctx: Tool_Context, file_path: String, offset: String,
       limit: String): MCP_Session.Result =
     capture_theory("read", file_path) {
-      serialized_theory_mutation(ctx.progress, file_path) { node =>
+      serialized_theory_mutation(ctx, file_path) { node =>
         if (is_image_node(node)) {
           /* No document copy to read: the prover has this theory from the heap
              and holds no text for it. Its source is on disk, so read that and
@@ -970,7 +983,7 @@ class MCP_Session private(
   def edit_theory(ctx: Tool_Context, file_path: String, old_string: String,
       new_string: String, replace_all: Boolean, expected_revision: String): MCP_Session.Result =
     capture_theory("edit", file_path) {
-      serialized_theory_mutation(ctx.progress, file_path) { node =>
+      serialized_theory_mutation(ctx, file_path) { node =>
       if (old_string.isEmpty) {
         MCP_Session.Error("Cannot edit " + quote(file_path) + ": old_string is empty")
       }
@@ -1041,7 +1054,7 @@ class MCP_Session private(
   def write_theory(ctx: Tool_Context, file_path: String,
       content: String, expected_revision: String): MCP_Session.Result =
     capture_theory("write", file_path) {
-      serialized_theory_mutation(ctx.progress, file_path) { node =>
+      serialized_theory_mutation(ctx, file_path) { node =>
         image_refusal("write", file_path, node) match {
           case Some(message) => MCP_Session.Error(message)
           case None =>
@@ -1104,7 +1117,7 @@ class MCP_Session private(
   def verify(ctx: Tool_Context, file_path: String, expected_revision: String,
       show: Set[Verify_Report.Show]): MCP_Session.Result = {
     val result = capture_theory("verify", file_path) {
-      serialized_theory_mutation(ctx.progress, file_path) { node =>
+      serialized_theory_mutation(ctx, file_path) { node =>
         if (is_image_node(node)) {
           /* Nothing to check: the prover has it from the heap already. Say so,
              rather than reporting an empty node set as a clean result. */
@@ -1234,11 +1247,7 @@ class MCP_Session private(
     }
   }
 
-  private def prover_exit: Option[Process_Result] =
-    session.phase match {
-      case Session.Terminated(result) => Some(result)
-      case _ => None
-    }
+  private def prover_exit: Option[Process_Result] = MCP_Session.prover_exit(session)
 
   def stop(): Unit = {
     val direct_operations = begin_direct_shutdown()

@@ -112,9 +112,13 @@ class MCP_System_Cancellation_Tests extends MCP_Session_Suite(
           "content" -> "theory SystemNew imports Pure begin end\n"))
       for ((name, input) <- cases) {
         val cancellation = new Test_Cancellation
-        session.set_theory_mutation_probe(() => cancellation.cancel())
-        try assert(!call(name, input, cancellation).ok, name)
-        finally session.set_theory_mutation_probe(() => ())
+        /* The request ends when it has the document lock, before it does anything. */
+        val result =
+          model_queue.during(state => if (state == "test lock: Holding") cancellation.cancel()) {
+            call(name, input, cancellation)
+          }
+        assert(!result.ok, name)
+        assert(cancellation.isCancelled, name)
         assertEquals(File.read(file), original, name)
         assert(!fresh.is_file, name)
         assertEquals(revision(expect_ok(call("read_theory", args))), rev, name)

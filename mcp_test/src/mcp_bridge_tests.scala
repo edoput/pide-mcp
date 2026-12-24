@@ -597,6 +597,40 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
     }
   }
 
+  spec_test("a check goes from state to state while its request holds the document lock",
+      covers = List("verify#T31")) {
+    with_fixture_dir("Check_States" -> slow_theory("Check_States", 3)) { dir =>
+      val path = thy_path(dir, "Check_States")
+      val a = revision(expect_ok(session.read_theory(Tool_Context.detached, path)))
+      def states(origin: String, deadline: Double, end: String,
+          cancellation: Test_Cancellation = new Test_Cancellation): Unit = {
+        model_queue.drain()
+        val ok =
+          session.verify(new Tool_Context(origin, cancellation, Time.seconds(deadline)), path, a).ok
+        assertEquals(ok, end == "Settled")
+        assertEquals(model_queue.drain(),
+          List("lock: Waiting", "lock: Holding", "check: Sending edits",
+            "check: Waiting for revision", "check: Checking", "check: " + end,
+            "lock: Released").map(origin + " " + _))
+      }
+      states("limited", 1, "Stopped: Time_Limit")
+      states("settled", 60, "Settled")
+
+      val file = Path.explode(path)
+      File.write(file, File.read(file).replace("begin", "begin\n"))
+      val b = revision(expect_ok(session.read_theory(Tool_Context.detached, path)))
+      val cancellation = new Test_Cancellation
+      model_queue.drain()
+      val checking = Future.fork(session.verify(
+        new Tool_Context("cancelled", cancellation, Time.seconds(60)), path, b))
+      model_queue.await("cancelled check: Checking")
+      cancellation.cancel()
+      assert(!checking.join.ok)
+      assertEquals(model_queue.drain(),
+        List("cancelled check: Stopped: Cancelled", "cancelled lock: Released"))
+    }
+  }
+
   spec_test("composed direct builtins serialize theory mutation and cancel a lock waiter",
       covers = List("connection_kernel#T12")) {
     with_fixture_dir("SerializedMutation" -> wave2_theory("SerializedMutation", wave2_good)) {
@@ -645,34 +679,25 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
             JSON.value(json, "result").flatMap(JSON.bool(_, "isError")) != Some(true) &&
               JSON.value(json, "error").isEmpty)
 
-        val entered = new CountDownLatch(1)
         val release = new CountDownLatch(1)
-        val first = new java.util.concurrent.atomic.AtomicBoolean(true)
-        session.set_theory_mutation_probe(() => {
-          if (first.compareAndSet(true, false)) {
-            entered.countDown()
-            if (!release.await(5, TimeUnit.SECONDS))
-              error("theory mutation fixture release timed out")
-          }
-        })
+        def hold_lock(state: String): Unit =
+          if (state == "\"first\" lock: Holding" && !release.await(5, TimeUnit.SECONDS))
+            error("theory mutation fixture release timed out")
 
-        try {
+        try model_queue.during(hold_lock) {
           kernel.handle(request(Some("init"), "initialize",
             Some(JSON.Object("protocolVersion" -> ProtocolRevision.V2025_03_26.value))))
           kernel.handle(request(None, "notifications/initialized"))
           /* Two mutating requests, distinguished by request id rather than by
              tool name: load_theory was a second name for this same body. */
           call("first", "verify", arguments)
-          assert(entered.await(5, TimeUnit.SECONDS),
-            "the first verify did not enter the mutation gate")
+          model_queue.await("\"first\" lock: Holding")
 
           call("cancelled-check", "verify", arguments)
-          eventually("the second verify was not admitted behind the first",
-              Time.seconds(2.0)) {
-            registry.snapshot.activeIds.contains(RequestId.string("cancelled-check"))
-          }
+          model_queue.await("\"cancelled-check\" lock: Waiting")
           kernel.handle(request(None, "notifications/cancelled",
             Some(JSON.Object("requestId" -> "cancelled-check", "reason" -> "gate fixture"))))
+          model_queue.await("\"cancelled-check\" lock: Cancelled")
           eventually("cancelled lock waiter retained connection capacity", Time.seconds(2.0)) {
             !registry.snapshot.activeIds.contains(RequestId.string("cancelled-check"))
           }
@@ -689,7 +714,6 @@ class MCP_Theory_Bridge_Tests extends MCP_Session_Suite(
         }
         finally {
           release.countDown()
-          session.set_theory_mutation_probe(() => ())
           kernel.drainAndClose()
         }
     }

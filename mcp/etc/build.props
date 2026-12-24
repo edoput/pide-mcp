@@ -46,6 +46,7 @@ sources = \
   src/events/server_state_events.scala \
   src/events/request_events.scala \
   src/events/bridge_call_events.scala \
+  src/events/model_events.scala \
   src/mcp_recording.scala \
   src/mcp_server.scala
 

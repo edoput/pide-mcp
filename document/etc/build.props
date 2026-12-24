@@ -2,6 +2,8 @@ title = Reusable PIDE document ownership
 module = lib/document.jar
 requirements = env:ISABELLE_SCALA_JAR
 sources = \
+  src/mcp_model_transitions.scala \
+  src/mcp_model_lock.scala \
   src/mcp_document_model.scala \
   src/mcp_document_models.scala \
   src/mcp_pide_session.scala
