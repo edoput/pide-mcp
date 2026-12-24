@@ -276,3 +276,5 @@ verify#T26              scala-unit                An information message on a co
 verify#T27              scala-unit                The outcome of a command is known also when its entry is not shown.
 verify#T28              scala-unit                A command that is neither proof nor diagnostic counts as theory, so each warning can be asked for.
 verify#T29              bridge                    A theory with options in its header is refused, the error names the theory and its options, also when only an import has them, and the prover evaluate
+verify#T30              scala-unit                The outermost use of the document lock is Waiting, then Holding or Cancelled, then Released, also when its body fails. The wait names who held the loc
+verify#T31              bridge,scala-unit         A check goes from Sending edits to Waiting for revision to Checking and has one end, Settled or Stopped with its reason, all while the request holds t

@@ -258,6 +258,21 @@ claims:
     of it. Without the options it checks.
   layers:
   - bridge
+- id: T30
+  kind: test
+  state: active
+  statement: The outermost use of the document lock is Waiting, then Holding or Cancelled,
+    then Released, also when its body fails. The wait names who held the lock.
+  layers:
+  - scala-unit
+- id: T31
+  kind: test
+  state: active
+  statement: A check goes from Sending edits to Waiting for revision to Checking and has
+    one end, Settled or Stopped with its reason, all while the request holds the lock.
+  layers:
+  - scala-unit
+  - bridge
 spec_refinements:
 - id: R1
   state: folded
@@ -318,6 +333,13 @@ if there is one; semantics/README.md has the tables. A rule for one single comma
 possible later. The function returns the outcome of each command, shown or not, and its
 caller chooses the commands, so that later work can count what was hidden and report a
 range. Formatters for theories are separate later work.
+
+The states of the document lock and of a check are interfaces in document
+(Lock_Transitions, Check_Transitions). The JFR events in isabelle.mcp.events are the
+production version, and Model_Queue is the one for tests. The timer and the callbacks of
+PIDE change only the state of the wait; the thread that waits calls all transitions, so
+they are in order and there is one end. Model_Transitions makes both for one session,
+since the events of a wait name the holder of the lock.
 
 Replacement diagnostic queries, structured reports and finer checking
 composition are deferred.
