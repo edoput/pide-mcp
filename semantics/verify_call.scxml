@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Semantics kept as of 2026-12-22; the multi-theory rule is decided by Edoardo on
-  2026-12-22.
+  2026-12-22. The death of the prover was added on 2026-12-24.
 
   The states of the server during one verify call. It talks to two others:
     #_client    the agent that called verify
@@ -34,6 +34,7 @@
   <state id="locked">
     <!-- There is one lock. No other tool can change the document model during the call. -->
     <transition event="lock.taken" target="checking_preconditions"/>
+    <transition event="prover.died" target="failed"/>
   </state>
 
   <state id="checking_preconditions">
@@ -51,6 +52,7 @@
       <assign location="perspective" expr="'full'"/>
       <send target="#_verifier" event="document.update"><param name="perspective" location="perspective"/></send>
     </transition>
+    <transition event="prover.died" target="failed"/>
   </state>
 
   <state id="rejected">
@@ -71,6 +73,7 @@
     <!-- OPEN QUESTION: whether the timeout covers this wait, or the range only. -->
     <transition event="deadline" target="reporting"/>
     <transition event="client.cancel" target="canceling"/>
+    <transition event="prover.died" target="failed"/>
   </state>
 
   <state id="waiting">
@@ -81,6 +84,7 @@
     <transition event="verifier.status" cond="_event.data.all_settled" target="reporting"/>
     <transition event="deadline" target="reporting"/>
     <transition event="client.cancel" target="canceling"/>
+    <transition event="prover.died" target="failed"/>
   </state>
 
   <state id="canceling">
@@ -92,6 +96,15 @@
     </onentry>
     <transition event="lock.released" target="idle"/>
   </state>
+
+  <final id="failed">
+    <!-- The prover died. The client gets the error -32003 and no report, and the server
+         quits, so there is no next call. A call that already reports or cancels goes on
+         as before. -->
+    <onentry>
+      <send target="#_client" event="verify.failed"><param name="returnCode" expr="_event.data"/></send>
+    </onentry>
+  </final>
 
   <state id="reporting">
     <!-- isError = not verified. -->

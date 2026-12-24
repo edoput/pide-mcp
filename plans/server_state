@@ -9,11 +9,15 @@ depends_on:
 allowed_modules:
 - spec
 - plans
+- semantics
 - CHANGELOG
 - README
+- document/src
 - mcp/etc
 - mcp/src
 - mcp_test
+- mcp/test
+- tools/planning_gate/tests
 invariants:
 - id: INV1
   statement: The server process has one state, in one lock; readiness is a view of it.
@@ -23,6 +27,10 @@ invariants:
     wait for them.
 - id: INV3
   statement: Neither the recording nor the log of the JVM writes to stdout.
+- id: INV4
+  statement: Only the main thread receives the messages of the reader, of the connection
+    and of the prover. It handles one at a time, and runs no tool. No sender waits, except
+    the reader for its own message.
 claims:
 - id: T1
   kind: test
@@ -74,6 +82,39 @@ claims:
     a connection that closed itself and a failed connection apart.
   layers:
   - scala-unit
+- id: T8
+  kind: test
+  state: active
+  statement: The death of the prover leads in one step from Ready to Quitting and from
+    Starting to Start failed, and changes no other state. When the start ends at the same
+    time, one of the two happens, and a failed start is reported once.
+  layers:
+  - scala-unit
+- id: T9
+  kind: test
+  state: active
+  statement: The death of the prover ends the main loop, while it waits and after the
+    message that it handles. A death that does not make the server quit, does not end the
+    loop. A failed output of a worker ends it too.
+  layers:
+  - scala-unit
+- id: T10
+  kind: test
+  state: active
+  statement: The death of a prover that is up is reported once, with its return code,
+    and a normal stop is not reported. A prover that is not up within the limit is a failed
+    start. After the death verify gives the error for it, and the stop does not wait for
+    the bridge.
+  layers:
+  - bridge
+- id: T11
+  kind: test
+  state: active
+  statement: When the prover of a real server dies, each request in flight gets one error
+    with code -32003, and the server exits with code 2, also when the client does not
+    read.
+  layers:
+  - e2e
 spec_refinements:
 - id: R1
   state: folded
@@ -81,6 +122,12 @@ spec_refinements:
   statement: Give the server process one explicit state and record its changes.
   spec_ids:
   - D-2026-12-23-server-state
+- id: R2
+  state: folded
+  folded_on: '2026-12-24'
+  statement: Quit when the prover dies, and limit the time of its start.
+  spec_ids:
+  - D-2026-12-24-prover-death
 done_command:
 - tools/isabelle
 - --
@@ -94,9 +141,30 @@ server_state — the states of the server process
     Starting(stage) -> Starting(next stage) | Ready | Start failed
     Starting | Ready | Start failed -> Quitting(cause) -> Stopped(exit code)
 
+    prover died: Ready -> Quitting(prover died), Starting -> Start failed
+
 Server_Transitions has one type for each state; its methods are the ways out. The
 production version writes the events (isabelle.mcp.events), a test puts the states into
 a queue. The transitions run with the lock for changes held, so they must not block.
 
 The server enters Quitting before it drains, so the time in Quitting has the drain and
 the stop of the prover. A second thread may also call quit: the first cause counts.
+
+Death of the prover
+-------------------
+
+    reader thread      -> message received | input closed | input failed
+    kernel             -> connection closed
+    PIDE phase changed -> prover died(return code)
+                          all into one mailbox -> main thread
+
+MCP_Pide_Resources subscribes to the phases of the session before the prover starts. Until
+the prover is up, start_session itself answers for it, with a limit of 60 s; the thread
+that starts the session waits, because only it knows when the heap is built. After that a
+change to Terminated without Shutdown before it is a death.
+
+Startup_Readiness.prover_died makes the change of state, and is the only place that calls
+a transition for it. The kernel then ends the requests, and the usual drain and stop
+follow. The time of 5 s for the forced exit starts with the death and not when the main
+thread receives it, because the main thread can be blocked in a reply. The forced exit
+skips the normal stop, so its recording is empty.

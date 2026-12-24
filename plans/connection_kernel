@@ -222,6 +222,14 @@ claims:
     transitions of the same request.
   layers:
   - scala-unit
+- id: T14
+  kind: test
+  state: active
+  statement: Ending all requests with one error gives each request in flight that error,
+    also in a batch, and admits no more. A request that completes at the same time has one
+    reply, its result or the error.
+  layers:
+  - scala-unit
 spec_refinements:
 - id: R1
   state: folded

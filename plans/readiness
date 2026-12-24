@@ -3,7 +3,7 @@ readiness — retained server obligations
 
 Status: retained contract; current carve-out verification pending.
 
-Keep existing Not_Ready, Ready and Failed behavior. initialize and builtin listing do not wait for prover startup. Retained prover-backed calls report readiness truthfully; later calls observe state changes. Tool declaration notifications and clean shutdown during startup remain required.
+Keep existing Not_Ready, Ready and Failed behavior. initialize and builtin listing do not wait for prover startup. Retained prover-backed calls report readiness truthfully; later calls observe state changes. Tool declaration notifications and clean shutdown during startup remain required. A prover that dies during the start, or is not up after 60 s, gives Failed; server_state#T8 and server_state#T10 check it.
 
 Verification obligations
 ------------------------

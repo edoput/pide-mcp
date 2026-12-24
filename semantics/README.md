@@ -172,6 +172,10 @@ When the client cancels the call, the postconditions do not hold: there is no re
 and the prover stops and drops the work on `t`. M does not change, and the next `verify`
 sends the text again.
 
+When the prover dies during the call, the postconditions do not hold either. The client
+gets the error -32003 and no report, and the server quits. A report that was already on
+its way can still arrive.
+
 Open questions:
 
 - Whether the timeout is for the range only, or also for the prefix.
@@ -204,6 +208,11 @@ stateDiagram-v2
     waiting --> canceling: client.cancel
     canceling --> idle: lock.released
     reporting --> idle: lock.released
+    locked --> failed: prover.died
+    checking_preconditions --> failed: prover.died
+    waiting_prefix --> failed: prover.died
+    waiting --> failed: prover.died
+    failed --> [*]
 ```
 
 The messages between the three participants:
@@ -238,6 +247,10 @@ sequenceDiagram
     opt the client cancels during a wait
         C->>S: client.cancel
         S->>V: document.cancel
+    end
+    opt the prover dies before the report
+        V->>S: prover.died
+        S->>C: verify.failed (-32003), and the server quits
     end
     Note over S: release the lock
 ```

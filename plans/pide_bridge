@@ -93,6 +93,13 @@ claims:
     error remains a successfully decoded A, while transport, protocol, remote-execution,
     timeout, cancellation, overload, and size failures are BridgeFailure values.
   category: design
+- id: D9
+  kind: design
+  statement: When the prover has ended, the stop skips the ML drain, because nothing
+    can acknowledge it. The bridge does not report the end of the prover itself; the
+    connection ends the requests, so that a client gets one error and not the failure
+    of a bridge call.
+  category: design
 - id: Q1
   kind: question
   state: resolved

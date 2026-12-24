@@ -35,6 +35,7 @@ connection_kernel#T10   e2e,scala-unit            Batch fixtures cover mixed req
 connection_kernel#T11   bridge,scala-unit         Concurrent tool catalogues, tool execution and context checks retain request-unique routes; distinguishable replies cannot cross, and cancellation lea
 connection_kernel#T12   bridge                    Concurrent theory operations are serialized around PIDE document mutation, cancellation while waiting is interruptible, and backend shutdown joins any
 connection_kernel#T13   scala-unit                A followed request passes through Admitted, then Running if a worker serves it, and has exactly one end, also when a cancellation and an answer race.
+connection_kernel#T14   scala-unit                Ending all requests with one error gives each request in flight that error, also in a batch, and admits no more. A request that completes at the same
 context_locator#A1      ml-unit                   Theory_Data attached to a registry-root theory inherits resolver declarations from its theory imports and can safely store the resolver functions need
 context_locator#A2      bridge,ml-unit            A loaded theory produces a global Proof.context when its target is resolved.
 context_locator#A3      bridge                    The server can bootstrap a private live PIDE wrapper importing exactly the -T selected theory, hold its document requirement until shutdown, and obser
@@ -121,6 +122,7 @@ pide_bridge#D5          unstated                  MCP_Tools defines the extensib
 pide_bridge#D6          unstated                  Reply limits count serialized YXML bytes and retain ML pre-publication and Scala pre-decoding protection. Request-byte enforcement was absent in the b
 pide_bridge#D7          unstated                  PideTransport reports byte delivery and termination but does not own Headless.Session.stop; the composition root owns Isabelle session termination and
 pide_bridge#D8          unstated                  PideBridge.call returns Either[BridgeFailure, A]; an operation-domain error remains a successfully decoded A, while transport, protocol, remote-execut
+pide_bridge#D9          unstated                  When the prover has ended, the stop skips the ML drain, because nothing can acknowledge it. The bridge does not report the end of the prover itself; t
 pide_bridge#Q1          unstated                  What separate serialized request and reply byte limits admit the committed legitimate-operation corpus while bounding accidental or hostile bridge-env
 pide_bridge#T1          bridge,scala-unit         Two distinguishable calls released in reverse order receive their own replies exactly once through the same bridge registry.
 pide_bridge#T2          scala-unit                A wrong-operation, wrong-version, malformed, or invalid-status reply with a known call ID atomically fails that matching call with ProtocolError and c
@@ -214,6 +216,10 @@ server_state#T4         scala-unit                A recording is saved as one ne
 server_state#T6         scala-unit                Pruning deletes only files with the name pattern of the server, keeps the newest and the one of a running server, and reports failures in one warning.
 server_state#T7         scala-unit                Another implementation of the transitions sees each state in order, and the server is already in that state.
 server_state#T5         scala-unit                The runtime reports one cause before it drains, and tells a closed input, a connection that closed itself and a failed connection apart.
+server_state#T8         scala-unit                The death of the prover leads in one step from Ready to Quitting and from Starting to Start failed, and changes no other state. When the start ends at
+server_state#T9         scala-unit                The death of the prover ends the main loop, while it waits and after the message that it handles. A death that does not make the server quit, does not
+server_state#T10        bridge                    The death of a prover that is up is reported once, with its return code, and a normal stop is not reported. A prover that is not up within the limit i
+server_state#T11        e2e                       When the prover of a real server dies, each request in flight gets one error with code -32003, and the server exits with code 2, also when the client
 session_dirs_errors#A1  unstated                  Root entries can be inspected for duplicates before constructing the complete session structure.
 session_dirs_errors#T1  scala-unit                fixture with two colliding roots; assert check() returns a Collision naming both root paths and lines, and does not throw.
 session_dirs_errors#A2  unstated                  Session entry positions identify the ROOT file and line for diagnostics.

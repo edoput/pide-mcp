@@ -101,6 +101,17 @@ prints a recording, and copies the one of a running server:
     jfr print --events jdk.ThreadDump FILE.jfr
     jcmd PID JFR.dump name=mcp filename=/ABSOLUTE/FILE.jfr
 
+Exit
+----
+The server stops with code 0 when the client closes its input. When the prover dies, the
+server ends each call in flight with the error -32003, writes "prover died" and the return
+code of the prover to stderr, and stops with code 2. Start the server again to go on. If
+the prover dies during the start, the server keeps running, and each call that needs the
+prover says why the start failed.
+
+If the server cannot stop within 5 s of the death, it ends itself and its recording stays
+empty.
+
 Startup diagnostics
 -------------------
 Run with -v to include Isabelle-resolved heap inputs on stderr:
